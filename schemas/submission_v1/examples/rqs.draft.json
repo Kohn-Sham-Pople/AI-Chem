@@ -16,6 +16,10 @@
     "rule_listing": {
       "path": null,
       "sha256": null
+    },
+    "queue_listing": {
+      "path": null,
+      "sha256": null
     }
   },
   "scope": "per_user_non_ar_cluster_wide",

@@ -17,12 +17,23 @@ def pinned_record(pin):
     return data
 
 
-def check_non_ar_rule(data, owner):
+def _cluster_queues(data):
+    """Parse the complete, unfiltered stdout of LC_ALL=C qconf -sql."""
+    names = data.splitlines()
+    require(names and all(re.fullmatch(rb'[A-Za-z0-9_][A-Za-z0-9_.-]*', name) for name in names)
+            and len(set(names)) == len(names), 'RQS_QUEUE_LIST_INVALID', exit_code=4)
+    return {name.decode('ascii') for name in names}
+
+
+def check_non_ar_rule(data, owner, queue_listing=None, *, submission_queue=None):
     """Conservative subset of qconf -srqs NAME: one complete enabled set.
 
     The first applicable rule must give this user 320 slots across queues, hosts,
     projects and PEs. An unfamiliar filter before it cannot safely be skipped.
     """
+    queues = None if queue_listing is None else _cluster_queues(queue_listing)
+    if queues is not None and submission_queue is not None:
+        require(submission_queue in queues, 'RQS_QUEUE_SCOPE_MISMATCH', exit_code=4)
     try:
         lines = [line.strip() for line in data.decode('utf-8').splitlines() if line.strip()]
     except UnicodeError:
@@ -47,8 +58,18 @@ def check_non_ar_rule(data, owner):
             users = rule[1]
             if re.fullmatch(r'[A-Za-z0-9_-]+', users) and users != owner:
                 continue
-            if users in ('{*}', owner, '{'+owner+'}') and rule[2:] == ['to','slots=320']:
-                return
+            if users in ('{*}', owner, '{'+owner+'}'):
+                limit = rule[2:]
+                if limit == ['to', 'slots=320']:
+                    return
+                if (len(limit) == 4 and limit[0] == 'queues' and limit[2] == 'to'
+                        and re.fullmatch(r'slots=[1-9][0-9]*', limit[3])):
+                    # A literal queue restriction is owner-wide only when that
+                    # queue exhausts the independently observed cluster inventory.
+                    require(queues is not None, 'RQS_RULE_UNVERIFIED', 'queue_listing', 4)
+                    require(queues == {limit[1]}, 'RQS_QUEUE_SCOPE_MISMATCH', exit_code=4)
+                    require(limit[3] == 'slots=320', 'RQS_CAP_MISMATCH', exit_code=4)
+                    return
         break
     raise InputError('RQS_RULE_UNVERIFIED', exit_code=4)
 
@@ -92,7 +113,8 @@ def check_environment(records, evidence, profile):
 def verify_source_records(evidence, profile):
     records = {role:pinned_record(pin) for role,pin in evidence['source_records'].items()}
     if evidence['kind'] == 'rqs':
-        check_non_ar_rule(records['rule_listing'], evidence['owner'])
+        check_non_ar_rule(records['rule_listing'], evidence['owner'], records.get('queue_listing'),
+                          submission_queue=profile['queue'])
     elif evidence['kind'] == 'dialect':
         check_dialect(records, evidence, profile)
     else:

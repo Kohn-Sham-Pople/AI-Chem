@@ -2,7 +2,11 @@
 
 The current RQS contract is version 3. It binds the owner, cluster and epoch to
 an enabled per-user limit for **non-AR running slots** across queues and PEs.
-The pinned rule listing must establish 320 slots. Native pending usage is false.
+The pinned rule listing must establish 320 slots. For a literal queue restriction,
+pin the separate, complete qconf -sql stdout in source_records.queue_listing.
+The named queue must exhaust the inventory. An earlier matching 160-slot rule
+blocks the 320-slot claim for its owner. Unfiltered v3 proofs still work without
+this optional pin. Native pending usage is false.
 Separate Controller policy conservative_all_active_v1 checks all supported active
 jobs plus unseen reservations and the 32-slot candidate. Known external AR jobs,
 unknown resource use or incomplete visibility block new dispatch.
@@ -18,7 +22,7 @@ scope, source records and the approved-only d-shell handoff.
 ## HPC revalidation without submission
 
 On the approved local CentOS 6.9 / Python 3.9.19 / linked SQLite 3.46.1 runtime,
-run the complete synthetic suite, including the preserved 591 test IDs:
+run the complete synthetic suite, including the preserved 635 test IDs:
 
 ```sh
 PYTHONPATH=src:tests "$AI_CHEM_PY" -B tools/synthetic_smoke.py --require-target

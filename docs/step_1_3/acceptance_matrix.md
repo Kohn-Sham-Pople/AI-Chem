@@ -21,13 +21,13 @@ PASS means automated synthetic evidence. Actual cluster checks remain NOT_RUN; n
 | S13-13 | Concurrent writers and CAS/DB failures | PASS | 3 (PASS) |
 | S13-14 | Strict dry-run and side-effect-free help | PASS | 2 (PASS) |
 | S13-15 | Actual SGE defaults/environment/CLI precedence | NOT_RUN | 25 (PASS) |
-| S13-16 | Native running-slot RQS evidence, target runtime and local pilot | NOT_RUN | 63 (PASS) |
+| S13-16 | Native running-slot RQS evidence, target runtime and local pilot | NOT_RUN | 91 (PASS) |
 | S13-17 | Actual approved verified-bundle submission | NOT_RUN | 0 (NOT_RUN) |
 | S13-18 | Restore/epoch/orphan evidence blocking | PASS | 4 (PASS) |
 
 Full parameterized test IDs and local blockers are in acceptance_matrix.json.
 
-Full suite: 635 passed, 0 failed, 0 not run; Step 1-2 267, Step 1-3 368.
+Full suite: 663 passed, 0 failed, 0 not run; Step 1-2 267, Step 1-3 396.
 
 Cloud Python 3.9.19 / linked SQLite 3.46.0 is test evidence, not exact HPC acceptance.
 

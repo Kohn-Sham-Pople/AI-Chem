@@ -41,6 +41,9 @@ rqs=obj(**dict(proof_base,schema_version={'const':3},kind={'const':'rqs'},
  source_records=obj(rule_listing=pin),scope={'const':'per_user_non_ar_cluster_wide'},enforcement={'const':'hard'},
  usage_basis={'const':'running_slots'},hard_cap={'const':320},pending_included={'const':False},
  enabled={'const':True},coverage_reviewed={'const':True}))
+# Unfiltered rules need no queue inventory. Validation requires this separate
+# pin when the rule derives cluster-wide coverage from a literal queue selector.
+rqs['properties']['source_records']['properties']['queue_listing']=pin
 dialect=obj(**dict(proof_base,schema_version={'const':2},source_records=obj(detail=pin,accounting=pin,capability_review=pin),
  ar_detail_policy=enum('explicit_only','verified_omission_means_non_ar'),kind={'const':'dialect'},dialect={'const':'sge_xml_v1'},client_version=S,job_name_max_length={'type':'integer','minimum':35,'maximum':1024},all_active_states={'const':True},requested_upper_slots={'const':True},full_name_accounting={'const':True},cli_clear_supported={'const':True},client_paths_sha256=H,qmaster_aliases=arr(dict(S,pattern=r'^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$'),1)))
 # Historical contract for querying already fenced jobs under their pinned profile.

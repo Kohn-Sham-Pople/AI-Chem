@@ -1,6 +1,6 @@
 # Outstanding external gates and supported boundaries
 
-- The user reports 591 tests on target, four lightweight pilots, verified d input,
+- The user reports 635 tests on target, four lightweight pilots, verified d input,
   parser/accounting PASS, matching LD_LIBRARY_PATH and master-node ldd, and a PATH
   difference. The remaining local checks are in [final HPC acceptance](final_hpc_acceptance.md).
 - Fixture dialect sge_xml_v1 now covers strict OGE 6.2u7 C/English dates only with
@@ -28,7 +28,9 @@
   native quota enforcement. A full owner snapshot and requested-upper-slot
   accounting reduce risk for Controller submissions but cannot serialize external
   writers. Observed AR or ambiguous usage blocks. The supported RQS reader accepts
-  an unpartitioned per-user rule in one enabled set; unrecognized earlier filters
+  an unpartitioned per-user rule in one enabled set, including a literal queue
+  proven to be the sole cluster queue by an independently pinned qconf -sql capture.
+  Changes to queues or rules require a fresh review. Unrecognized earlier filters
   require review of the actual format. The independent outstanding pilot cap is one.
 - Obsolete proof formats block new dispatch. Preserve immutable profile revisions,
   prior proof files and durable state. Fenced recovery can use the original dialect

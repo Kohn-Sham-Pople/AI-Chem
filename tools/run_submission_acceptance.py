@@ -17,7 +17,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = ROOT / 'docs/step_1_3/evidence/cloud_synthetic'
 BASE = 'b510177725075ce549ef5d5fca8bcf050ab8ed03'
-REGRESSION_BASE = '95bd7a514874814cd359c6bfe2deb12b9b47481d'
+REGRESSION_BASE = 'cdb6c7aff682976f5ada3ab5c8a997da3d99afbf'
 CHECKS = [
     ('S13-01', 'One dispatch and strict binding', ['test_s13_01_submit_once']),
     ('S13-02', 'Request redelivery and stable identity', ['test_s13_02_03', 'test_s13_02_science', 'test_restarted_client']),
@@ -40,7 +40,7 @@ CHECKS = [
 ]
 LOCAL = {
     'S13-15': 'HPC baseline comparison reports a PATH difference only. Retain LD_LIBRARY_PATH, Intel/MKL and master ldd results. For the actual d bundle, verify the approved job PATH and bind environment evidence to the selected command.',
-    'S13-16': 'User reports the exact target runtime, 591 tests, parser/accounting and four completed lightweight OGE pilots. Validate this revision and the scoped non-AR RQS and dialect records privately. Controller admission evaluates only the observed owner and does not prove cluster-wide AR safety.',
+    'S13-16': 'User reports the exact target runtime, 635 tests, parser/accounting and four completed lightweight OGE pilots. Validate this revision and the independent full queue and rule listings for queue-scoped non-AR RQS privately. Controller admission evaluates only the observed owner and does not prove cluster-wide AR safety.',
     'S13-17': 'No actual private Input/POTCAR was accessed; actual single-job d/f pilot and Cron require separate authorization.',
 }
 

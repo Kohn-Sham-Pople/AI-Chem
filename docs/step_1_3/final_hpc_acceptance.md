@@ -2,13 +2,13 @@
 
 운영자는 기존 네 경량 Pilot의 비공개 기록을 우선 사용한다. 이 절차는 사용자 계정에서
 코드와 증거를 검증하는 단계와, 연구실 규정에 따라 실제 계산을 승인하고 제출하는 단계를 구분한다.
-아래 표의 HPC 결과는 운영자가 확인한 기준 커밋 `95bd7a5`의 결과다.
+아래 표의 HPC 결과는 운영자가 확인한 기준 커밋 `cdb6c7a`의 결과다.
 
 | 항목 | 현재 확인 결과 | 이번 리비전의 종료 조건 |
 |---|---|---|
-| 런타임·회귀 | CentOS 6.9 / Python 3.9.19 / SQLite 3.46.1, 591 PASS | 변경 리비전에서 전체 Synthetic Suite 통과 |
+| 런타임·회귀 | CentOS 6.9 / Python 3.9.19 / SQLite 3.46.1, 635 PASS | 변경 리비전에서 전체 Synthetic Suite 통과 |
 | 스케줄러·Dialect | OGE 6.2u7, all.q, mpi_32 32, Parser·Accounting PASS, 경량 Pilot 4개 정상 종료 | 기존 capture와 capability review의 핀·범위·동일 Job 확인 |
-| Quota | 사용자 한도 320 slots | 현재 사용자에 적용되는 활성 non-AR running-slot 규칙 확인 |
+| Quota | 단일 all.q, 명시된 예외 계정 160 slots, 나머지 사용자별 320 slots | 현재 사용자에 적용되는 활성 non-AR running-slot 규칙 확인 |
 | d-shell 입력 | Bundle VERIFIED, 원본 run.sh 및 Scientific Input 보존 | 기존 bundle, manifest, run.sh의 정확한 핀 재검증 |
 | 실행 환경 | 비교 결과 PATH만 다름. LD_LIBRARY_PATH 일치, Intel/MKL 경로 접근·master ldd 통과 | 선택한 PATH 정책의 **실제 실행 환경** 일치 확인 |
 | 운영 | Live Submission 비활성 | 로컬 검증 중 live_enabled=false. 실제 d 작업은 별도 승인 후 1건 |
@@ -43,23 +43,47 @@ PASS여도 `dispatch_allowed=false`, `live_admission=NOT_CHECKED`다. 실제 제
 무엇을 확인했는지는 원래 기록에 연결한다. 서로 다른 근거가 필요한 필드에 한 결과를 복사하지 않는다.
 규칙, 경로, 스크립트, 실행 옵션 또는 근거가 바뀌면 영향을 받는 증거만 재검토한다.
 
-**RQS v3.** 기존 `qconf -srqs NAME` 전체 출력을 우선 사용한다. 없으면 현재 계정에서
-다음 읽기 명령을 사용한다. `RQS_NAME`은 첫 명령에서 확인한 실제 이름이다.
+**RQS v3.** 운영자는 규칙을 캡처한 클러스터·cell·epoch 및 관찰 시각을 기록하고,
+동일한 SGE 환경에서 전체 큐 목록을 독립적으로 캡처한다. 기준은 클러스터의 모든 큐를 열거하는 `qconf -sql`의 전체 stdout이다. 두 파일 모두 필터링하거나
+편집하지 않는다. 기존 캡처도 이 조건과 현재 구성이 확인되면 재사용할 수 있다.
+
+`LC_ALL=C qconf -srqsl`에서 실제 set 이름을 확인해 `RQS_NAME`으로 지정한다.
+`EVIDENCE_ROOT`는 Git 밖에서 이미 사용하는 비공개 저장 디렉터리의 절대경로다.
+리포지터리 루트에서 다음 명령으로 새 디렉터리에 읽기 전용 조회 결과를 보존한다.
+조회 오류나 stderr가 있으면 캡처를 폐기하고 해당 출력으로 증거를 등록하지 않는다.
 
 ```sh
-LC_ALL=C qconf -srqsl
-LC_ALL=C qconf -srqs "$RQS_NAME"
-LC_ALL=C qquota -u "$(id -un)"
+(
+  set -eu
+  umask 077
+  CAPTURE=$(mktemp -d "${EVIDENCE_ROOT:?}/rqs.XXXXXXXX")
+  printf 'Capture directory: %s\n' "$CAPTURE"
+  LC_ALL=C qconf -srqs "${RQS_NAME:?}" > "$CAPTURE/rules.txt" 2> "$CAPTURE/rules.err"
+  LC_ALL=C qconf -sql > "$CAPTURE/queues.txt" 2> "$CAPTURE/queues.err"
+  test ! -s "$CAPTURE/rules.err"
+  test ! -s "$CAPTURE/queues.err"
+  PYTHONPATH=src "${AI_CHEM_PY:?}" -B tools/check_rqs_coverage.py \
+    --rule-listing "$CAPTURE/rules.txt" --queue-listing "$CAPTURE/queues.txt"
+)
 ```
 
-`source_records.rule_listing`에는 해당 set의 전체 stanza를 핀한다. `qquota`는 현재 사용량
-대조용이며 빈 출력이나 한 번의 running 합계로 rule을 확정하지 않는다. 검증기는 그 set의
-활성 여부·규칙 순서와 사용자별, 큐/호스트/PE로 분할되지 않은 `slots=320`을 검사한다.
-`limit users {*} to slots=320`과 해당 계정에 직접 적용되는 동등한 단일 사용자 규칙을
-지원한다. 공동 한도 `users *`, 선행 예외나 해석할 수 없는 필터는 통과시키지 않는다.
-다른 활성 set의 더 낮은 한도는 실제 배치를 추가로 제한할 수 있다. 사이트 문법이 지원
-범위를 벗어나면 원본을 보존하고, 동등성을 보여주는 자료와 합성 fixture로 reader를 보완한다.
-읽기 권한이 없고 보존된 근거도 없으면 해당 gate만 보류한다.
+검증기는 **첫 번째로 해당 사용자에게 적용되는 규칙**을 평가한다. 이번 현장 규칙에서
+예외 계정은 160이 먼저 적용되어 `RQS_CAP_MISMATCH`(종료 코드 4)다. 다른 계정은
+`users {*} queues all.q to slots=320`이 적용되고 전체 목록이 정확히 `all.q` 한 줄일 때
+`rqs_coverage=PASS`(0)다. 다른 큐가 하나라도 있으면 이 규칙으로는 전체 320을 입증할 수 없다.
+여러 큐에 각각 320을 부여하는 규칙도 사용자 합계 320으로 취급하지 않는다.
+공유 사용자 한도, 큐 glob·host·PE·project 필터 또는 해석할 수 없는 선행 규칙은 보류한다.
+
+PASS 출력의 `rule_listing_sha256`과 `queue_listing_sha256`는 검사한 두 원본의 해시다.
+검토 권한자가 새 비공개 RQS v3 증거의 `source_records.rule_listing`에 `rules.txt`의
+절대경로와 해시를, `source_records.queue_listing`에 `queues.txt`의 절대경로와 해시를
+각각 `{"path": ..., "sha256": ...}` 형태로 등록한다. 이어서 해당 증거 자체의 해시와
+경로를 새 프로필 리비전의 `scheduler_rqs_evidence`에 핀하고 위의
+`check_submission_acceptance.py`로 확인한다. 기존 등록 리비전·승인 파일을 덮어쓰지 않는다.
+큐 필터가 없는 기존 v3 규칙에서는 큐 목록 핀이 선택 사항이다. 사용하지 않을 때는
+draft에서 `queue_listing` 키를 생략한다. 제출 전 검사는 핀된 바이트를
+다시 읽으므로 클러스터 큐의 추가·삭제, rule/cell/epoch 변경이 있을 때는 새 캡처와
+검토가 필요하다. 도구 자체는 승인 증거를 발급하지 않는다.
 
 증거 범위는 `per_user_non_ar_cluster_wide`, `running_slots`, `pending_included=false`이다.
 AR은 이 RQS의 적용 대상 밖이다. 운영자가 전체 클러스터에서 AR의 부재를 입증할 필요는 없다.
@@ -123,20 +147,20 @@ SGE client의 PATH와 별개이며 임의 env map, shell 확장 또는 `-V`를 �
 
 ## 남은 Blocker
 
-이번 Cloud 리비전은 Python 3.9.19 / SQLite 3.46.0에서 합성 테스트 **635 PASS**이며,
-기준 591개에 회귀 44개를 추가했다. 사용자 계정에서 다음 항목이 충족되면 해당 항목을 닫는다.
+이번 Cloud 리비전은 Python 3.9.19 / SQLite 3.46.0에서 합성 테스트 **663 PASS**이며,
+기준 635개에 회귀 28개를 추가했다. 사용자 계정에서 다음 항목이 충족되면 해당 항목을 닫는다.
 
 | 열린 항목 | 종료 근거 |
 |---|---|
 | 새 코드의 대상 HPC 결과 | 위 target suite 통과, 실제 계정·cluster 확인 |
-| RQS·Dialect 증거 핀 | 읽을 수 있는 전체 규칙, 동일 Pilot 두 캡처와 capability 검토 |
+| RQS·Dialect 증거 핀 | 읽을 수 있는 전체 규칙과 큐 목록, 동일 Pilot 두 캡처와 capability 검토 |
 | d 실행 환경 | 이번 정책에서 보고된 PATH 차이 해소 및 검증, 기존 라이브러리/노드 근거의 적용 범위 확인 |
 | 실제 제출 | 위 근거와 master-local state/lock 확인, 연구실 규정상 필요한 승인과 별도 d 1건 실행 권한 |
 | 제출 순간 조건 | 완전하고 신선한 owner 스냅샷, 외부 AR·불명확한 자원 없음, 320 슬롯과 단일 outstanding 제약 만족 |
 
 ## 최종 체크리스트와 실제 d Pilot
 
-- [ ] 위 표의 기준 증거(591 PASS·네 경량 Pilot 포함)를 실제 리비전, Job ID, 원시 기록에 연결했다.
+- [ ] 위 표의 기준 증거(635 PASS·네 경량 Pilot 포함)를 실제 리비전, Job ID, 원시 기록에 연결했다.
 - [ ] 대상 HPC에서 새 리비전 회귀 통과. RQS v3·Dialect v2의 읽기 전용 검증 통과.
 - [ ] d bundle과 보존된 원본 핀 일치. Effective Execution v2의 실제 PATH 비교 및 non-AR 검토 통과.
 - [ ] 동일 master-local DB/lock/ledger·epoch 및 복구 상태 확인. 기존 intent·fence·receipt 확인.
