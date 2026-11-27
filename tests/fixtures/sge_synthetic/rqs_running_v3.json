@@ -1,0 +1,28 @@
+{
+  "schema_version": 3,
+  "cluster_id": "synthetic_cluster",
+  "cluster_epoch": "epoch1",
+  "owner": "synthetic_owner",
+  "approval": {
+    "reviewer": "synthetic_reviewer",
+    "approved_at": "2000-01-01T00:00:00Z",
+    "note": "SYNTHETIC TEST ONLY - no real cluster approval"
+  },
+  "kind": "rqs",
+  "scheduler": "OGE",
+  "scheduler_version": "6.2u7",
+  "resource": "slots",
+  "scope": "per_user_non_ar_cluster_wide",
+  "enforcement": "hard",
+  "usage_basis": "running_slots",
+  "hard_cap": 320,
+  "pending_included": false,
+  "enabled": true,
+  "coverage_reviewed": true,
+  "source_records": {
+    "rule_listing": {
+      "path": "/SYNTHETIC/non_ar_rqs.txt",
+      "sha256": "c835a7ae4eeef1bedc2368542bc4245e47dc16a4d981a5cd246cc3e9a65eda8a"
+    }
+  }
+}

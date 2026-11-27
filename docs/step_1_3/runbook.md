@@ -1,9 +1,9 @@
 # Step 1-3 local registration, effective execution and single-job pilot
 
-For OGE 6.2u7 date/Accounting compatibility and exact read-only private parser
-checks, see [oge_6_2u7_parser_acceptance.md](oge_6_2u7_parser_acceptance.md).
-For the separate native RQS v2 / Controller Admission contracts, legacy migration
-and file-only HPC checks, see [rqs_admission_migration.md](rqs_admission_migration.md).
+For the current user-level HPC acceptance, evidence fields, PATH decision and
+approved-only d-shell procedure, use [the final acceptance checklist](final_hpc_acceptance.md).
+The [parser replay](oge_6_2u7_parser_acceptance.md) and
+[RQS migration check](rqs_admission_migration.md) can run on retained records.
 
 No command in this document was executed on an actual scheduler by cloud Codex.
 Real HPC pilot and Cron activation require **separate user authorization**. Cloud
@@ -120,7 +120,7 @@ This controller does not edit original/generated run.sh to make them match.
 
 The fixed command policy is -clear -terse -b n -S /bin/bash -r n -cwd -hard
 -q all.q -pe mpi_32 32 -N ac_FULLTOKEN -j y -o vasp.stdout -v the two identity
-variables, reviewed site options, ./run.sh. No -V is added silently. In particular:
+variables and optional literal PATH from profile.job_path, reviewed site options, ./run.sh. No -V is added silently. In particular:
 
 - -clear/default-request precedence can remove -V job environment inheritance.
 - -q all.q can remove f's node127 host restriction.
@@ -155,62 +155,21 @@ the fixed 32-zero symbolic token, actual manifest and final cwd; it is not a run
 instance. Actual dispatch replaces the token once after durable intent creation.
 The policy hash is not a test that the site implements those flags.
 
-## 4. Local evidence and separately authorized benign equivalence pilot
+## 4. Review the retained HPC evidence
 
-No pilot is authorized by this implementation. First collect actual local client
-version, help/man behavior, current default request files (site/user/cwd), JSV/site
-mandatory options, owner and qmaster alias, clock/timezone and storage properties.
-Do not install/modify RQS, scheduler config or crontab. RQS v2 evidence must
-establish an enabled, hard, per-user cluster-wide **running-slot** cap of 320
-for OGE 6.2u7, with reviewed coverage and pending_included=false. Native RQS does
-not cap queued requested slots or reject qsub solely because the running budget
-is full. The Controller independently enforces
-S_seen + S_unseen + S_requested <= 320, including pending/held/error requests.
-Neither a qstat snapshot nor that Controller check replaces native RQS against
-concurrent external submissions. Legacy v1 pending_included=true evidence blocks
-new dispatch with RQS_MIGRATION_REQUIRED; follow the migration guide without
-rewriting existing profiles, evidence, tokens or fences.
+The four completed lightweight jobs, parser/accounting results and environment
+comparison are the starting records. Follow [final HPC acceptance](final_hpc_acceptance.md)
+to bind RQS v3, dialect v2 and effective execution v2 to the supporting files.
+The approved PATH can be exported in the job's existing -v list. The immutable
+script, application inputs and the client environment have separate pins.
+Keep the recorded PATH mismatch open until candidate-specific evidence resolves it.
 
-The implemented sge_xml_v1 fixture dialect is a versioned tested contract, not a
-claim that the unknown installed SGE matches it. It accepts known namespace-free
-XML states, complete requested ranges, colon job detail fields and accounting with
-UTC epoch, explicit-offset ISO time or strict C/English OGE dates with an explicit
-approved UTC/Asia/Seoul profile timezone. Missing timezone/IANA data, ambiguous
-dates, unknown namespaces/versions, unrecognized states/arrays or incomplete serial/PE detail **block**; add
-a separately reviewed dialect adapter using approved local fixtures if necessary.
-Never loosen number parsing, drop -clear or guess missing resources to get a pass.
-
-After a **separate user approval** for a scheduler-only single-job probe:
-
-1. Create separate benign scripts in approved private probe storage. Never source
-   the original run.sh, which would execute MPI/VASP. A reviewer may manually
-   transcribe only necessary initialization statements into an init-only probe;
-   it must contain no MPI/VASP, external API or research-file writes.
-2. Compare baseline source-equivalent SGE directives and the candidate CLI policy
-   using the same reviewed init-only probe, one job at a time under site quota.
-   Record the intentional probe-script/cwd substitution; the production command
-   still accepts only verified Step 1-2 bundles. No benign-script exception is
-   added to the production submit API.
-3. Query **effective** queue/host selection, PE/slots, full token/env/cwd, defaults,
-   -V inheritance and rerun/stdout/walltime behavior from local scheduler detail.
-   Confirm all active held/error/suspended/deleting states and upper requested
-   slots are represented. Verify accounting preserves full name and groups PE
-   tasks; actual qacct nonrecord/error distinctions must be confirmed locally.
-4. Compare names/presence and approved per-variable hashes for relevant compiler,
-   MKL, LD_LIBRARY_PATH, PATH, thread settings and machinefile metadata. Do not
-   dump the entire environment or credentials. Keep the detailed comparison private;
-   hashes alone do not prove library ABI, and variable differences require review.
-5. If -V removal or host selection changes have not been shown equivalent and
-   explicitly approved, leave runtime_environment_equivalent unset/false and
-   live disabled. In particular do not automatically approve general all.q for f.
-6. Record exact local findings in the strict effective_execution evidence, binding
-   actual run.sh hash, production policy hash, client-env hash, actual changed
-   fields, local precedence pilot confirmation and a digest of the private report.
-   Include reviewer/time/reason. Reissue evidence if any pinned component changes.
-7. dialect evidence binds actual client version, exact paths digest and approved
-   qmaster aliases plus required capabilities and the confirmed full job-name limit
-   (at least 35 characters; token truncation is never accepted). The implementation never manufactures
-   a successful local dialect/pilot record. Sample proof data are synthetic only.
+An enabled per-user rule caps **non-AR running allocations** at 320. Both admission
+snapshots check every visible job for the owner, across queues, including manual,
+pending, held and error jobs. Observed AR, ambiguous usage and incomplete or stale
+observations block dispatch. An owner-wide snapshot cannot establish a bound on
+external AR jobs submitted later. No repeat pilot or administrator inquiry is
+part of the standard acceptance sequence.
 
 Only after those prerequisites and another explicit user authorization may a
 live_authorization record permit the **single_job_pilot**. Its profile_sha256 is
@@ -255,8 +214,8 @@ PYTHONPATH=src "$AI_CHEM_PY" -B -m ai_chem_input.submission show \
 ```
 
 qsub accepted does not mean VASP started, converged or scientifically succeeded.
-Verify token/name/env/cwd/PE/slots and exact job ID locally. Re-deliver the exact
-request/alias and restart the controller: same intent/run/job, no additional qsub.
+Verify token/name/env/cwd/PE/slots and exact job ID locally. Use show and, for uncertainty, reconcile the existing intent. Redelivery and restart
+coverage are exercised by the synthetic regression suite.
 A later f first-stage pilot needs separate approval; no B/C auto-advance exists.
 Register distinct f/d submission profile IDs/revisions and script/command-bound
 effective-execution proofs. One script-bound proof cannot approve both scripts.

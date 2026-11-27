@@ -18,7 +18,7 @@ from ai_chem_input.submission.preflight import execution_report,profile_authoriz
 class Crash(BaseException): pass
 
 
-def make_case(root,live=True,shell='d',cluster_timezone='UTC'):
+def make_case(root,live=True,shell='d',cluster_timezone='UTC',job_path=None):
     request,reg,e=setup(root,shell)
     source=Path(e['template']['source_dir'])
     data=(Path('tests/fixtures/synthetic')/('preserve_'+shell+'.sh.txt')).read_bytes()
@@ -49,6 +49,8 @@ def make_case(root,live=True,shell='d',cluster_timezone='UTC'):
       max_outstanding_controller_runs=1,live_enabled=live,snapshot_max_age_seconds=5,qsub_timeout_seconds=1,
       query_timeout_seconds=1,reconcile_grace_seconds=300,reconcile_max_observations=10,
       worker_budget_seconds=45,max_new_submissions=1,max_queries=100,paused=False,paused_restore=False,roots=p['roots'])
+    if job_path is not None:
+        profile['job_path']=job_path
     config=dict(schema_version=1,profile=profile,bundle_refs=dict(bundle=str(bundle),alias=str(bundle)))
     submit_req=dict(schema_version=1,request_id='submit1',calculation_id=request['calculation_id'],stage_id=request['stage_id'],
       bundle_ref='bundle',expected_manifest_sha256=verified['manifest_sha256'],submission_profile=dict(id=profile['id'],revision=1))
@@ -57,16 +59,32 @@ def make_case(root,live=True,shell='d',cluster_timezone='UTC'):
         document=dict(schema_version=1,kind=kind,cluster_id=profile['cluster_id'],cluster_epoch=profile['cluster_epoch'],owner=owner,approval=copy.deepcopy(profile['approval']))
         document.update(value)
         path=root/(field+'.json'); path.write_bytes(canonical(document)); profile[field]=dict(path=str(path),sha256=sha256(path.read_bytes()))
-    rqs=loads(Path('tests/fixtures/sge_synthetic/rqs_running_v2.json').read_bytes())
+    fixtures=Path('tests/fixtures/sge_synthetic')
+    def record(name,data):
+        path=root/name
+        path.write_bytes(data)
+        return dict(path=str(path),sha256=sha256(data))
+    rqs=loads((fixtures/'rqs_running_v3.json').read_bytes())
+    rqs['source_records']=dict(rule_listing=record('rules.txt',(fixtures/'non_ar_rqs.txt').read_bytes()))
     for key in ('cluster_id','cluster_epoch','owner','approval'): rqs.pop(key)
     pin('scheduler_rqs_evidence','rqs',rqs)
-    pin('dialect_evidence','dialect',dict(dialect='sge_xml_v1',client_version='SYNTHETIC_TEST_ONLY',job_name_max_length=80,all_active_states=True,requested_upper_slots=True,full_name_accounting=True,
+    pin('dialect_evidence','dialect',dict(schema_version=2,ar_detail_policy='explicit_only',
+        source_records=dict(detail=record('detail.txt',(fixtures/'oge_6_2u7_qstat_detail.txt').read_bytes().replace(b'synthetic_owner',owner.encode())),
+                            accounting=record('accounting.txt',(fixtures/'oge_6_2u7_qacct_single.txt').read_bytes().replace(b'synthetic_owner',owner.encode())),
+                            capability_review=record('dialect-review.txt',b'Synthetic capability review')),
+        dialect='sge_xml_v1',client_version='SYNTHETIC 6.2u7',job_name_max_length=80,all_active_states=True,requested_upper_slots=True,full_name_accounting=True,
         cli_clear_supported=True,client_paths_sha256=digest('sge-paths-v1',{k:profile[k+'_path'] for k in ('qsub','qstat','qacct')}),qmaster_aliases=profile['qmaster_aliases']))
     config_path.write_bytes(canonical(config)); planned=build_submission_plan(submit_req,str(config_path))
     report=execution_report(planned.bundle,profile)
-    pin('effective_execution_evidence','effective_execution',dict(script_sha256=report['script_sha256'],command_policy_sha256=report['command_policy_sha256'],
+    entry=':'.join(job_path or ['/usr/bin','/bin'])
+    measurement=dict(PATH_sha256=sha256(entry.encode()),LD_LIBRARY_PATH_sha256=sha256(b'/SYNTHETIC/lib'))
+    captures=dict(baseline_environment=record('baseline.json',canonical(measurement)),
+                  candidate_environment=record('candidate.json',canonical(dict(measurement,
+                      job_entry_PATH_sha256=sha256(entry.encode()),command_policy_sha256=report['command_policy_sha256']))),
+                  execution_review=record('execution-review.txt',b'Synthetic execution review'))
+    pin('effective_execution_evidence','effective_execution',dict(schema_version=2,source_records=captures,effective_non_ar=True,script_sha256=report['script_sha256'],command_policy_sha256=report['command_policy_sha256'],
         client_env_sha256=report['client_env_sha256'],defaults_reviewed=True,local_precedence_pilot=True,runtime_environment_equivalent=True,
-        approved_changes=report['changes'],evidence_digest='e'*64))
+        approved_changes=report['changes'],evidence_digest=captures['execution_review']['sha256']))
     pin('live_authorization','live_authorization',dict(mode='single_job_pilot',profile_sha256=profile_authorization_hash(profile)))
     config_path.write_bytes(canonical(config))
     return submit_req,config_path,config,bundle
@@ -114,7 +132,7 @@ class FakeScheduler(BoundedRunner):
             if matches:
                 j=matches[0]
                 output=('job_number: {job_id}\njob_name: {name}\nowner: {owner}\nsge_o_workdir: {cwd}\nsubmission_time: {qsub_time}\nparallel environment: {pe} range: {slots}\n'.format(**j)+
-                    'env_list: AI_CHEM_RUN_TOKEN='+j['token']+',AI_CHEM_MANIFEST_SHA256='+j['manifest']+'\n').encode()
+                    j.get('ar_line','ar_id: 0\n')+'env_list: AI_CHEM_RUN_TOKEN='+j['token']+',AI_CHEM_MANIFEST_SHA256='+j['manifest']+'\n').encode()
         elif spec.kind=='qacct' and self.mode in ('accounted','weak','multiple'):
             rows=[]
             for j in jobs:

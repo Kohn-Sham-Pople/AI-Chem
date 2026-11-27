@@ -2,7 +2,7 @@
   "type": "object",
   "properties": {
     "schema_version": {
-      "const": 2
+      "const": 3
     },
     "cluster_id": {
       "type": "string",
@@ -55,8 +55,37 @@
     "resource": {
       "const": "slots"
     },
+    "source_records": {
+      "type": "object",
+      "properties": {
+        "rule_listing": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^/[^\\r\\n]*$"
+            },
+            "sha256": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "path",
+            "sha256"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "rule_listing"
+      ],
+      "additionalProperties": false
+    },
     "scope": {
-      "const": "per_user_cluster_wide"
+      "const": "per_user_non_ar_cluster_wide"
     },
     "enforcement": {
       "const": "hard"
@@ -87,6 +116,7 @@
     "scheduler",
     "scheduler_version",
     "resource",
+    "source_records",
     "scope",
     "enforcement",
     "usage_basis",

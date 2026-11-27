@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "cluster_id": null,
   "cluster_epoch": null,
   "owner": null,
@@ -8,6 +8,21 @@
     "approved_at": null,
     "note": null
   },
+  "source_records": {
+    "detail": {
+      "path": null,
+      "sha256": null
+    },
+    "accounting": {
+      "path": null,
+      "sha256": null
+    },
+    "capability_review": {
+      "path": null,
+      "sha256": null
+    }
+  },
+  "ar_detail_policy": null,
   "kind": "dialect",
   "dialect": "sge_xml_v1",
   "client_version": null,

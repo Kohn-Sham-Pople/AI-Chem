@@ -1,12 +1,8 @@
 # Outstanding external gates and supported boundaries
 
-- S13-15 actual SGE option/default/-V/node equivalence, S13-16 exact target/local
-  scheduler-only pilot/RQS and S13-17 actual verified d/f submission are NOT_RUN.
-  These are cloud acceptance statuses. The user reports two completed OGE 6.2u7
-  scheduler pilots and the original 402 tests passing on the target. This parser
-  work still needs read-only local revalidation, including RQS v2 evidence and
-  Controller policy migration; it authorizes no further pilot or Cron activation.
-  See oge_6_2u7_parser_acceptance.md and rqs_admission_migration.md.
+- The user reports 591 tests on target, four lightweight pilots, verified d input,
+  parser/accounting PASS, matching LD_LIBRARY_PATH and master-node ldd, and a PATH
+  difference. The remaining local checks are in [final HPC acceptance](final_hpc_acceptance.md).
 - Fixture dialect sge_xml_v1 now covers strict OGE 6.2u7 C/English dates only with
   an explicit approved profile timezone. Missing IANA data, DST gaps/folds, unknown
   namespaces/states, unconfirmed pending/held coverage,
@@ -28,18 +24,15 @@
   the correctness guarantee. Restore is an operational pause/review contract.
 - Receipt/SGE identity evidence is not a scientific validator. qacct exit status,
   a disappeared job or elapsed grace never produces scientific success or retry.
-- Native RQS v2 evidence covers an enabled per-user cluster-wide hard cap of 320
-  running slots, with pending_included=false. It does not limit queued requests.
-  Coverage, first-match rules, exemptions and AR bypasses need private local
-  review; unknown coverage blocks. Controller conservative_all_active_v1 counts
-  pending/held/error jobs and unseen reservations independently. It cannot
-  atomically coordinate unrelated manual submitters; only the applicable native
-  hard cap protects scheduler running allocations. Pilot outstanding cap stays one.
-- Legacy RQS v1 evidence cannot authorize new dispatch. Re-attestation and a new
-  explicit profile revision are required; no automatic approval/DB migration is
-  performed. Old fenced intents retain identity recovery and never resubmit.
-  Legacy unfenced pending intents remain blocked for explicit operational review;
-  a revised profile cannot allocate a duplicate run of the same bundle/science.
+- RQS v3 covers 320 non-AR running slots for the owner. External AR is outside
+  native quota enforcement. A full owner snapshot and requested-upper-slot
+  accounting reduce risk for Controller submissions but cannot serialize external
+  writers. Observed AR or ambiguous usage blocks. The supported RQS reader accepts
+  an unpartitioned per-user rule in one enabled set; unrecognized earlier filters
+  require review of the actual format. The independent outstanding pilot cap is one.
+- Obsolete proof formats block new dispatch. Preserve immutable profile revisions,
+  prior proof files and durable state. Fenced recovery can use the original dialect
+  record; unfenced pending intents require review if their evidence is obsolete.
 - This Step adds no scheduling/backfill, monitoring loop, stage generation/advance,
   retry recipe, cancellation, VASP/MPI execution, SSH/HTTP client or notifications.
 - RQS/defaults/precedence evidence is trusted local operator attestation, not a

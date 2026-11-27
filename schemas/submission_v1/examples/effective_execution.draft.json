@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "cluster_id": null,
   "cluster_epoch": null,
   "owner": null,
@@ -8,6 +8,21 @@
     "approved_at": null,
     "note": null
   },
+  "source_records": {
+    "baseline_environment": {
+      "path": null,
+      "sha256": null
+    },
+    "candidate_environment": {
+      "path": null,
+      "sha256": null
+    },
+    "execution_review": {
+      "path": null,
+      "sha256": null
+    }
+  },
+  "effective_non_ar": null,
   "kind": "effective_execution",
   "script_sha256": null,
   "command_policy_sha256": null,

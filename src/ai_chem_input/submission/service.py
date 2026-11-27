@@ -72,10 +72,10 @@ def submit(request,config_path,dry_run=False,runner=None,fault=None,deadline=Non
                 alias_changed=store.alias(request,row)
                 if row['dispatch_fence']: return existing_result(request,row,alias_changed)
                 require(row['state']=='SUBMIT_PENDING','PENDING_STATE_INVALID',exit_code=9)
-            live_gates(plan); refresh(plan,deadline)
+            ar_policy=live_gates(plan); refresh(plan,deadline)
             if runner is None: validate_target_runtime()
             actual_runner=runner or BoundedRunner(p)
-            admission=check_admission(snapshot(p,actual_runner,plan.bundle.path,deadline),store.all_intents(),p,row['intent_id'] if row else None)
+            admission=check_admission(snapshot(p,actual_runner,plan.bundle.path,deadline,ar_policy),store.all_intents(),p,row['intent_id'] if row else None)
             if fault: fault('before_pending')
             if row is None: row=store.create_or_get_intent(plan)
             if fault: fault('pending')
@@ -83,8 +83,8 @@ def submit(request,config_path,dry_run=False,runner=None,fault=None,deadline=Non
             command_json,command_hash=intent_files(store,row,spec)
             if fault: fault('intent_files')
             # Rehash before the final fresh user-wide snapshot, not after it ages out.
-            refresh(plan,deadline); live_gates(plan)
-            latest=snapshot(p,actual_runner,plan.bundle.path,deadline)
+            refresh(plan,deadline); ar_policy=live_gates(plan)
+            latest=snapshot(p,actual_runner,plan.bundle.path,deadline,ar_policy)
             admission=check_admission(latest,store.all_intents(),p,row['intent_id'])
             evidence_dir=store.state/'submissions'/row['intent_id']/'admission'/uuid.uuid4().hex
             for name,stdout,stderr in latest.raw:

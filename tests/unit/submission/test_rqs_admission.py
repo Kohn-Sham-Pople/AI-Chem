@@ -11,7 +11,7 @@ from ai_chem_input.submission.sge import ACTIVE,parse_qstat
 
 
 def rqs():
-    return loads(Path('tests/fixtures/sge_synthetic/rqs_running_v2.json').read_bytes())
+    return loads(Path('tests/fixtures/sge_synthetic/rqs_running_v3.json').read_bytes())
 
 
 def profile():
@@ -50,7 +50,11 @@ def test_s13_16_rqs_running_only_evidence_is_valid():
     ('coverage_reviewed',False),('scheduler','SGE'),('scheduler_version','unknown'),
 ])
 def test_s13_16_rqs_rejects_wrong_or_ambiguous_guarantees(field,value):
-    evidence=rqs(); evidence[field]=value
+    evidence=rqs()
+    if field=='schema_version' and value==3:
+        # Changing only the version on a legacy approval cannot migrate it.
+        evidence=loads(Path('tests/fixtures/sge_synthetic/rqs_running_v2.json').read_bytes())
+    evidence[field]=value
     with pytest.raises(InputError): checked(evidence,'rqs')
 
 
@@ -110,7 +114,7 @@ def test_s13_16_public_drafts_are_unapproved_and_live_disabled():
     assert config['profile']['controller_admission_policy']=='conservative_all_active_v1'
     assert config['profile']['scheduler_rqs_evidence'] is None
     draft=loads((root/'rqs.draft.json').read_bytes())
-    assert draft['schema_version']==2
+    assert draft['schema_version']==3
     assert draft['approval']==dict(reviewer=None,approved_at=None,note=None)
     assert draft['pending_included'] is None and draft['coverage_reviewed'] is None
     with pytest.raises(InputError): checked(draft,'rqs')

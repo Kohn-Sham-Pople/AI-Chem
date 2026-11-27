@@ -17,7 +17,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = ROOT / 'docs/step_1_3/evidence/cloud_synthetic'
 BASE = 'b510177725075ce549ef5d5fca8bcf050ab8ed03'
-REGRESSION_BASE = 'db71e26309452eb5cf4223c3f954361435624f9b'
+REGRESSION_BASE = '95bd7a514874814cd359c6bfe2deb12b9b47481d'
 CHECKS = [
     ('S13-01', 'One dispatch and strict binding', ['test_s13_01_submit_once']),
     ('S13-02', 'Request redelivery and stable identity', ['test_s13_02_03', 'test_s13_02_science', 'test_restarted_client']),
@@ -39,8 +39,8 @@ CHECKS = [
     ('S13-18', 'Restore/epoch/orphan evidence blocking', ['test_s13_18_', 'test_restore_pause_']),
 ]
 LOCAL = {
-    'S13-15': 'Actual SGE defaults/JSV, -V inheritance, f node127 selection and Intel/MKL environment equivalence require private local evidence and explicit change approval.',
-    'S13-16': 'User reports the target runtime, OGE 6.2u7, two completed scheduler pilots and original 402 tests passing. RQS v2 requires private review of the enabled per-user cluster-wide running-slot cap (320), coverage/exemptions and a separately pinned conservative Controller Admission policy. Target runtime, parser/regression, migration and storage revalidation remain local; synthetic contract tests certify no actual RQS or pilot and authorize no further submission.',
+    'S13-15': 'HPC baseline comparison reports a PATH difference only. Retain LD_LIBRARY_PATH, Intel/MKL and master ldd results. For the actual d bundle, verify the approved job PATH and bind environment evidence to the selected command.',
+    'S13-16': 'User reports the exact target runtime, 591 tests, parser/accounting and four completed lightweight OGE pilots. Validate this revision and the scoped non-AR RQS and dialect records privately. Controller admission evaluates only the observed owner and does not prove cluster-wide AR safety.',
     'S13-17': 'No actual private Input/POTCAR was accessed; actual single-job d/f pilot and Cron require separate authorization.',
 }
 

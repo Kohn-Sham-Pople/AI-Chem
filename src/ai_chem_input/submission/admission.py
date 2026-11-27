@@ -11,19 +11,25 @@ def successful(outcome):
     return outcome.spawn_status=='PROCESS_STARTED' and outcome.returncode==0 and not outcome.timed_out and not outcome.output_overflow
 
 
-def snapshot(profile,runner,cwd,deadline=None):
+def snapshot(profile,runner,cwd,deadline=None,ar_detail_policy='explicit_only'):
     started=time.time()
     outcome=runner.query(command(profile,'qstat',cwd,['-xml','-u',profile['expected_owner']['name']]),deadline)
-    require(successful(outcome),'OBSERVATION_UNKNOWN',exit_code=4)
+    require(successful(outcome) and not outcome.stderr.strip(),'OBSERVATION_UNKNOWN',exit_code=4)
     raw=[('snapshot',outcome.stdout,outcome.stderr)]
-    jobs=list(parse_qstat(outcome.stdout,profile['expected_owner']['name']))
+    jobs=list(parse_qstat(outcome.stdout,profile['expected_owner']['name'],require_full_inventory=True))
     require(len(jobs)+1<=profile['max_queries'],'QUERY_LIMIT',exit_code=4)
     for job in jobs:
         detail=runner.query(command(profile,'qstat',cwd,['-j',job['job_id']]),deadline)
-        require(successful(detail),'OBSERVATION_UNKNOWN',exit_code=4)
+        require(successful(detail) and not detail.stderr.strip(),'OBSERVATION_UNKNOWN',exit_code=4)
         raw.append(('detail_'+job['job_id'],detail.stdout,detail.stderr))
         info=parse_detail(detail.stdout,cluster_timezone=profile['cluster_timezone'])
         require(info['job_id']==job['job_id'] and info['owner']==job['owner'] and info['name']==job['name'],'RESOURCE_UNKNOWN',exit_code=4)
+        statuses = (job['ar_status'], info['ar_status'])
+        require('ar' not in statuses, 'EXTERNAL_AR_JOB', exit_code=4)
+        require('unknown' not in statuses, 'AR_STATUS_UNKNOWN', exit_code=4)
+        require('non_ar' in statuses or ar_detail_policy == 'verified_omission_means_non_ar',
+                'AR_STATUS_UNKNOWN', exit_code=4)
+        job['ar_status'] = 'non_ar'
         job['slots']=max(job['slots'],info['slots'])
         # Identity dedup uses validated detail, not a truncated display name.
         job['token']=info['token']

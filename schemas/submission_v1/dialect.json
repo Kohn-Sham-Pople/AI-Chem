@@ -2,7 +2,7 @@
   "type": "object",
   "properties": {
     "schema_version": {
-      "const": 1
+      "const": 2
     },
     "cluster_id": {
       "type": "string",
@@ -42,6 +42,85 @@
         "note"
       ],
       "additionalProperties": false
+    },
+    "source_records": {
+      "type": "object",
+      "properties": {
+        "detail": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^/[^\\r\\n]*$"
+            },
+            "sha256": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "path",
+            "sha256"
+          ],
+          "additionalProperties": false
+        },
+        "accounting": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^/[^\\r\\n]*$"
+            },
+            "sha256": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "path",
+            "sha256"
+          ],
+          "additionalProperties": false
+        },
+        "capability_review": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^/[^\\r\\n]*$"
+            },
+            "sha256": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "path",
+            "sha256"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "detail",
+        "accounting",
+        "capability_review"
+      ],
+      "additionalProperties": false
+    },
+    "ar_detail_policy": {
+      "type": "string",
+      "minLength": 1,
+      "enum": [
+        "explicit_only",
+        "verified_omission_means_non_ar"
+      ]
     },
     "kind": {
       "const": "dialect"
@@ -92,6 +171,8 @@
     "cluster_epoch",
     "owner",
     "approval",
+    "source_records",
+    "ar_detail_policy",
     "kind",
     "dialect",
     "client_version",

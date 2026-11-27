@@ -42,7 +42,7 @@ def reconcile_submission(store,row,runner,deadline=None):
         return result('reconcile',state=row['state'],row=row)
     p=store.profile; require(p['live_enabled'],'LIVE_DISABLED',exit_code=4)
     verify_runtime_identity(p)
-    proof(p,'dialect_evidence','dialect')
+    proof(p,'dialect_evidence','dialect',for_reconciliation=True)
     record=loads(row['record_json']); cwd=record['bundle_path']; candidates=[]; raw=[]; unknown=False
     try:
         output=runner.query(command(p,'qstat',cwd,['-xml','-u',row['owner']]),deadline); raw.append(('qstat.xml',output.stdout,output.stderr))

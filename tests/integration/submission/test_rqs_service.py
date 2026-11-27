@@ -116,6 +116,12 @@ def test_s13_12_unseen_pending_still_obeys_single_job_pilot_limit(tmp_path):
 
 def test_s13_16_legacy_fence_recovery_survives_without_migrating_approval(tmp_path):
     req,path,c,bundle=make_case(tmp_path); new_doc=evidence(c)
+    dialect_pin=c['profile']['dialect_evidence']
+    old_dialect=loads(Path(dialect_pin['path']).read_bytes())
+    del old_dialect['source_records'],old_dialect['ar_detail_policy']
+    old_dialect['schema_version']=1
+    Path(dialect_pin['path']).write_bytes(canonical(old_dialect))
+    dialect_pin['sha256']=sha256(canonical(old_dialect))
     c['profile'].pop('controller_admission_policy'); repin(c,path,legacy(c))
     # Reconstruct a previously armed v1 intent without calling the new live gates.
     p=c['profile']; store=SubmissionStore(p); plan=build_submission_plan(req,str(path))

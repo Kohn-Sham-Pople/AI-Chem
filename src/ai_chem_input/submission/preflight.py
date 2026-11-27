@@ -6,7 +6,8 @@ import shlex
 from pathlib import Path
 from .models import checked,VerifiedBundle,SubmissionPlan
 from .identity import derive_calculation_key,derive_bundle_key,request_digest
-from .sge import command_policy,client_env
+from .sge import command_policy,client_env,job_path_value
+from .evidence import verify_source_records
 from .admission import CONTROLLER_ADMISSION_POLICY
 from ..config import load,loads
 from ..errors import require,InputError
@@ -18,6 +19,8 @@ from ..provenance import canonical,sha256,digest
 def load_config(path):
     data=read_small(safe_path(path)); value=checked(loads(data),'config')
     value['profile'].setdefault('live_enabled',False)
+    if 'job_path' in value['profile']:
+        job_path_value(value['profile'])
     for key in ('SGE_QMASTER_PORT','SGE_EXECD_PORT'):
         if key in value['profile']['sge_client_env']:
             require(1<=int(value['profile']['sge_client_env'][key])<=65535,'CLIENT_PORT_INVALID',exit_code=2)
@@ -54,22 +57,30 @@ def profile_authorization_hash(profile):
     return digest('live-authorization-v1',{k:v for k,v in profile.items() if k not in ('live_authorization','live_enabled')})
 
 
-def proof(profile,field,kind):
+def proof(profile,field,kind,*,for_reconciliation=False):
     pin=profile[field]; require(pin is not None,kind.upper()+'_UNVERIFIED',exit_code=4)
     data=read_small(safe_path(pin['path']))
     require(sha256(data)==pin['sha256'],'EVIDENCE_CHANGED',exit_code=4)
     value=loads(data)
+    contract = kind
+    if for_reconciliation and kind == 'dialect' and isinstance(value,dict) and value.get('schema_version') == 1:
+        contract = 'dialect_recovery_v1'
     if kind=='rqs':
         # A legacy approval cannot certify the corrected scheduler semantics.
         require(isinstance(value,dict),'RQS_EVIDENCE_INVALID',exit_code=4)
-        require(value.get('schema_version')!=1,'RQS_MIGRATION_REQUIRED',exit_code=4)
+        require(value.get('schema_version') not in (1,2),'RQS_MIGRATION_REQUIRED',exit_code=4)
         try: checked(value,kind)
         except InputError: raise InputError('RQS_EVIDENCE_INVALID',exit_code=4) from None
         require(value['hard_cap']==profile['user_quota_slots'],'RQS_CAP_MISMATCH',exit_code=4)
-    else: checked(value,kind)
+    else:
+        try: checked(value,contract)
+        except InputError:
+            raise InputError(kind.upper()+'_EVIDENCE_INVALID',exit_code=4) from None
     require(all(value[k]==profile[k] for k in ('cluster_id','cluster_epoch')) and value['owner']==profile['expected_owner']['name'],'EVIDENCE_SCOPE',exit_code=4)
     try: datetime.datetime.strptime(value['approval']['approved_at'],'%Y-%m-%dT%H:%M:%SZ')
     except ValueError: raise InputError('EVIDENCE_APPROVAL',exit_code=4) from None
+    if contract in ('rqs','dialect','effective_execution'):
+        verify_source_records(value,profile)
     return value
 
 
@@ -86,11 +97,16 @@ def execution_report(bundle,profile):
                 blockers.append('SCRIPT_DIRECTIVE_UNVERIFIED'); continue
             directives.append(words)
             if not words: continue
+            if any(arg == '-ar' or arg.startswith('-ar=') for arg in words):
+                blockers.append('AR_SUBMISSION_FORBIDDEN')
+            if any(arg.startswith('-') for arg in words[1:]) or line.rstrip().endswith(chr(92)):
+                blockers.append('SCRIPT_DIRECTIVE_UNVERIFIED')
             flag=words[0]
             if flag in source: blockers.append('SCRIPT_DIRECTIVE_UNVERIFIED')
             source[flag]=words[1:]
             if flag not in ('-S','-V','-cwd','-q','-pe','-N','-j','-o','-r','-l','-P','-A'):
                 blockers.append('SCRIPT_DIRECTIVE_UNVERIFIED')
+    if 'job_path' in profile: changes.add('job_path_exported')
     if '-V' in source: changes.add('export_all_removed')
     queue=source.get('-q',[])
     if queue and queue!=['all.q']:
@@ -112,7 +128,9 @@ def execution_report(bundle,profile):
         evidence=proof(profile,'effective_execution_evidence','effective_execution')
         require(all(evidence[k]==report[k] for k in ('script_sha256','command_policy_sha256','client_env_sha256')),'EXECUTION_EVIDENCE_MISMATCH',exit_code=4)
         require(set(evidence['approved_changes'])==changes and len(evidence['approved_changes'])==len(changes),'EXECUTION_CHANGE_UNAPPROVED',exit_code=4)
-    except (InputError,OSError,ValueError,KeyError):
+    except InputError as error:
+        report['blockers'].append(error.code)
+    except (OSError,ValueError,KeyError):
         report['blockers'].append('EXECUTION_EQUIVALENCE_UNVERIFIED')
     report['blockers']=sorted(set(report['blockers']))
     return report
@@ -141,12 +159,11 @@ def live_gates(plan):
     proof(p,'scheduler_rqs_evidence','rqs')
     require(p.get('controller_admission_policy')==CONTROLLER_ADMISSION_POLICY,'ADMISSION_POLICY_UNVERIFIED',exit_code=4)
     dialect=proof(p,'dialect_evidence','dialect')
-    require(dialect['client_paths_sha256']==digest('sge-paths-v1',{k:p[k+'_path'] for k in ('qsub','qstat','qacct')}) and dialect['qmaster_aliases']==p['qmaster_aliases'],'DIALECT_UNVERIFIED',exit_code=4)
     authorization=proof(p,'live_authorization','live_authorization')
     require(authorization['profile_sha256']==profile_authorization_hash(p),'LIVE_AUTHORIZATION_UNVERIFIED',exit_code=4)
     report=execution_report(plan.bundle,p)
     require(not report['blockers'],report['blockers'][0] if report['blockers'] else 'EXECUTION_EQUIVALENCE_UNVERIFIED',exit_code=4)
-    return p
+    return dialect['ar_detail_policy']
 
 
 def build_submission_plan(request,config_path,deadline=None):

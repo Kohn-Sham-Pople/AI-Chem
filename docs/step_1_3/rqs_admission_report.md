@@ -1,5 +1,7 @@
 # RQS evidence / Controller Admission separation report
 
+This document records an earlier revision. For current site results and open gates, see [final HPC acceptance](final_hpc_acceptance.md).
+
 Baseline: `db71e26309452eb5cf4223c3f954361435624f9b`.
 Delivery branch: `codex/step1-3-submission`; no main changes.
 

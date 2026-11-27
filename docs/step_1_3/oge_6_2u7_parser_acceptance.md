@@ -1,5 +1,7 @@
 # OGE 6.2u7 parser compatibility and read-only local acceptance
 
+This document records an earlier revision. For current site results and open gates, see [final HPC acceptance](final_hpc_acceptance.md).
+
 Patch baseline: `782e17921fc198e0ca9d50a62a9146324e526ff7` on
 `codex/step1-3-submission`. The operator reports CentOS 6.9, OGE 6.2u7,
 Python 3.9.19, linked SQLite 3.46.1, Asia/Seoul, two completed scheduler pilots,

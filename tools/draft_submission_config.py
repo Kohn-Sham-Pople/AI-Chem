@@ -14,6 +14,7 @@ root=Path('schemas/submission_v1'); target=root/'examples'; target.mkdir(exist_o
 for name in ('config','request','rqs','dialect','effective_execution','live_authorization'):
     value=draft(json.loads((root/(name+'.json')).read_text()),proof=name not in ('config','request'))
     if name=='config':
+        del value['profile']['job_path']  # Optional; [] would be an invalid PATH.
         value['profile']['live_enabled']=False
         value['profile']['paused']=True
         value['profile']['paused_restore']=True

@@ -23,11 +23,26 @@ def command(profile,kind,cwd,arguments):
                        1024*1024 if kind=='qsub' else 8*1024*1024)
 
 
+def job_path_value(profile):
+    """One literal -v assignment. Never expand HOME, variables or shell syntax."""
+    parts = profile['job_path']
+    require(isinstance(parts, list) and 1 <= len(parts) <= 64, 'JOB_PATH_INVALID', exit_code=4)
+    for part in parts:
+        require(isinstance(part, str) and re.fullmatch(r'/(?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9_+.-]+', part)
+                and not {'.', '..'}.intersection(part.split('/')), 'JOB_PATH_INVALID', exit_code=4)
+    value = ':'.join(parts)
+    require(len(value) <= 4096, 'JOB_PATH_INVALID', exit_code=4)
+    return value
+
+
 def build_qsub(profile,bundle_path,manifest_sha,token):
     require(re.fullmatch(r'[0-9a-f]{32}',token) is not None,'TOKEN_INVALID',exit_code=2)
     require(re.fullmatch(r'[0-9a-f]{64}',manifest_sha) is not None,'MANIFEST_INVALID',exit_code=2)
+    variables = 'AI_CHEM_RUN_TOKEN='+token+',AI_CHEM_MANIFEST_SHA256='+manifest_sha
+    if 'job_path' in profile:
+        variables += ',PATH=' + job_path_value(profile)
     args=['-clear','-terse','-b','n','-S','/bin/bash','-r','n','-cwd','-hard','-q','all.q','-pe','mpi_32','32',
-          '-N','ac_'+token,'-j','y','-o','vasp.stdout','-v','AI_CHEM_RUN_TOKEN='+token+',AI_CHEM_MANIFEST_SHA256='+manifest_sha,'./run.sh']
+          '-N','ac_'+token,'-j','y','-o','vasp.stdout','-v',variables,'./run.sh']
     site=profile.get('site_options',{})
     extra=[]
     for key,flag in (('project','-P'),('account','-A')):
@@ -79,9 +94,31 @@ def upper_slots(raw):
     return parts[-1]
 
 
-def parse_qstat(data,owner):
+def reservation_status(values):
+    """Read AR IDs in the supported XML/detail dialect without guessing at missing data."""
+    keys = {'advance_reservation', 'advance_reservation_id', 'reservation_id', 'ar_id', 'jb_ar', 'ar'}
+    markers = []
+    for key, value in values.items():
+        label = key.lower().replace(' ', '_')
+        if label in keys:
+            markers.append(value)
+        elif 'advance_reserv' in label or label.startswith(('ar_', 'jb_ar_')):
+            return 'unknown'
+    if not markers:
+        return 'absent'
+    if all(value == '0' for value in markers):
+        return 'non_ar'
+    if any(re.fullmatch(r'[1-9][0-9]*', value) for value in markers):
+        return 'ar'
+    return 'unknown'
+
+
+def parse_qstat(data,owner,*,require_full_inventory=False):
     root=xml_root(data); jobs={}
     require(len(root)>0 and all(group.tag in ('queue_info','job_info') and not group.attrib for group in root),'SGE_DIALECT_UNKNOWN',exit_code=4)
+    if require_full_inventory:
+        require(sorted(group.tag for group in root) == ['job_info','queue_info'],
+                'SNAPSHOT_INCOMPLETE', exit_code=4)
     require(all(node.tag=='job_list' for group in root for node in group),'SGE_DIALECT_UNKNOWN',exit_code=4)
     for node in (node for group in root for node in group):
         values={}
@@ -91,11 +128,14 @@ def parse_qstat(data,owner):
         require(all(k in values for k in ('JB_job_number','JB_name','JB_owner','state','slots')),'RESOURCE_UNKNOWN',exit_code=4)
         require(re.fullmatch(r'[1-9][0-9]*',values['JB_job_number']) and values['JB_owner']==owner and values['state'] in ACTIVE,'RESOURCE_UNKNOWN',exit_code=4)
         require(not values.get('tasks'),'ARRAY_UNSUPPORTED',exit_code=4)
-        slots=upper_slots(values.get('pe_range') or values['slots'])
-        job=dict(job_id=values['JB_job_number'],name=values['JB_name'],owner=owner,state=values['state'],slots=slots,
+        slots=upper_slots(values['slots'])
+        if 'pe_range' in values:
+            slots=max(slots,upper_slots(values['pe_range']))
+        job=dict(job_id=values['JB_job_number'],name=values['JB_name'],owner=owner,state=values['state'],slots=slots,ar_status=reservation_status(values),
                  token=values['JB_name'][3:] if re.fullmatch(r'ac_[0-9a-f]{32}',values['JB_name']) else None)
         if job['job_id'] in jobs:
             previous=jobs[job['job_id']]
+            require(previous['ar_status']==job['ar_status'],'AR_STATUS_UNKNOWN',exit_code=4)
             require(all(previous[k]==job[k] for k in ('name','owner')),'RESOURCE_UNKNOWN',exit_code=4)
         if job['job_id'] in jobs: job['slots']=max(job['slots'],jobs[job['job_id']]['slots'])
         jobs[job['job_id']]=job
@@ -179,7 +219,7 @@ def parse_detail(data,cluster_timezone=None):
         key,value=pair.split('=',1); require(key not in environment,'SGE_DETAIL_INCOMPLETE',exit_code=4); environment[key]=value
     return dict(job_id=f['job_number'],name=f['job_name'],owner=f['owner'],cwd=f['sge_o_workdir'],
         token=environment.get('AI_CHEM_RUN_TOKEN'),manifest=environment.get('AI_CHEM_MANIFEST_SHA256'),
-        pe=pe[1],slots=upper_slots(pe[2]),qsub_time=timestamp(f['submission_time'],cluster_timezone),terminal=False)
+        ar_status=reservation_status(f),pe=pe[1],slots=upper_slots(pe[2]),qsub_time=timestamp(f['submission_time'],cluster_timezone),terminal=False)
 
 
 def parse_accounting(data,cluster_timezone=None):

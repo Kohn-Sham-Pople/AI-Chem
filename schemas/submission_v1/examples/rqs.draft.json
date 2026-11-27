@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "cluster_id": null,
   "cluster_epoch": null,
   "owner": null,
@@ -12,7 +12,13 @@
   "scheduler": "OGE",
   "scheduler_version": "6.2u7",
   "resource": "slots",
-  "scope": "per_user_cluster_wide",
+  "source_records": {
+    "rule_listing": {
+      "path": null,
+      "sha256": null
+    }
+  },
+  "scope": "per_user_non_ar_cluster_wide",
   "enforcement": "hard",
   "usage_basis": "running_slots",
   "hard_cap": 320,

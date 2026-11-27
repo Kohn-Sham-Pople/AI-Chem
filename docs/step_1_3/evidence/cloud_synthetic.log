@@ -1,4 +1,48 @@
 CLOUD_SYNTHETIC_ONLY
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_11_ar_gate_on_final_observation[-explicit_only-AR_STATUS_UNKNOWN]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_11_ar_gate_on_final_observation[-verified_omission_means_non_ar-None]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_11_ar_gate_on_final_observation[advance_reservation: 45\n-verified_omission_means_non_ar-EXTERNAL_AR_JOB]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_11_ar_gate_on_final_observation[ar_id: 45\n-explicit_only-EXTERNAL_AR_JOB]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_11_ar_gate_on_final_observation[ar_id: ???\n-verified_omission_means_non_ar-AR_STATUS_UNKNOWN]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_11_missing_inventory_section_does_not_mean_zero_jobs[<job_info/>]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_11_missing_inventory_section_does_not_mean_zero_jobs[<queue_info/><queue_info/>]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_11_missing_inventory_section_does_not_mean_zero_jobs[<queue_info/>]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_11_xml_ar_or_larger_allocation_cannot_hide_behind_pe_range
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_15_job_path_bound_to_command_and_separate_from_client
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_15_literal_path_rejects_ambiguous_entries[paths0]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_15_literal_path_rejects_ambiguous_entries[paths10]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_15_literal_path_rejects_ambiguous_entries[paths11]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_15_literal_path_rejects_ambiguous_entries[paths1]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_15_literal_path_rejects_ambiguous_entries[paths2]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_15_literal_path_rejects_ambiguous_entries[paths3]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_15_literal_path_rejects_ambiguous_entries[paths4]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_15_literal_path_rejects_ambiguous_entries[paths5]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_15_literal_path_rejects_ambiguous_entries[paths6]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_15_literal_path_rejects_ambiguous_entries[paths7]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_15_literal_path_rejects_ambiguous_entries[paths8]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_15_literal_path_rejects_ambiguous_entries[paths9]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_15_preserved_script_cannot_smuggle_ar_options[#$ -ar 5]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_15_preserved_script_cannot_smuggle_ar_options[#$ -cwd -@ options]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_15_preserved_script_cannot_smuggle_ar_options[#$ -cwd -ar 5]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_15_repinning_mismatched_capture_cannot_clear_gate[LD_LIBRARY_PATH_sha256]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_15_repinning_mismatched_capture_cannot_clear_gate[PATH_sha256]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_15_repinning_mismatched_capture_cannot_clear_gate[command_policy_sha256]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_15_repinning_mismatched_capture_cannot_clear_gate[job_entry_PATH_sha256]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_16_dialect_rejects_unrelated_retained_accounting
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_16_legacy_dialect_only_usable_for_fenced_reconciliation
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_16_missing_or_changed_underlying_record_blocks[dialect_evidence-detail]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_16_missing_or_changed_underlying_record_blocks[effective_execution_evidence-execution_review]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_16_missing_or_changed_underlying_record_blocks[scheduler_rqs_evidence-rule_listing]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_16_offline_acceptance_does_not_issue_authorization
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_16_reviewed_native_non_ar_rule[limit name cap users alice to slots=320-True]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_16_reviewed_native_non_ar_rule[limit users * to slots=320-False]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_16_reviewed_native_non_ar_rule[limit users alice hosts {*} to slots=320-False]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_16_reviewed_native_non_ar_rule[limit users alice queues all.q to slots=320-False]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_16_reviewed_native_non_ar_rule[limit users bob to slots=320-False]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_16_reviewed_native_non_ar_rule[limit users bob to slots=640\nlimit users {alice} to slots=320-True]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_16_reviewed_native_non_ar_rule[limit users {*} to slots=320-True]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_16_reviewed_native_non_ar_rule[limit users {*} to slots=640\nlimit users {*} to slots=320-False]
+PASS tests/integration/submission/test_hpc_acceptance.py::test_s13_16_unmodified_rqs_v2_cannot_authorize_dispatch
 PASS tests/integration/submission/test_oge62_service.py::test_hpc_variable_isolation_does_not_relax_production_cluster_gate[SGE_CELL]
 PASS tests/integration/submission/test_oge62_service.py::test_hpc_variable_isolation_does_not_relax_production_cluster_gate[SGE_ROOT]
 PASS tests/integration/submission/test_oge62_service.py::test_oge_admission_snapshot_uses_cluster_timezone
