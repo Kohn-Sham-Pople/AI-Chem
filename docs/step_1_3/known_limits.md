@@ -4,8 +4,9 @@
   scheduler-only pilot/RQS and S13-17 actual verified d/f submission are NOT_RUN.
   These are cloud acceptance statuses. The user reports two completed OGE 6.2u7
   scheduler pilots and the original 402 tests passing on the target. This parser
-  patch still needs read-only local revalidation; it authorizes no further pilot
-  or Cron activation. See oge_6_2u7_parser_acceptance.md.
+  work still needs read-only local revalidation, including RQS v2 evidence and
+  Controller policy migration; it authorizes no further pilot or Cron activation.
+  See oge_6_2u7_parser_acceptance.md and rqs_admission_migration.md.
 - Fixture dialect sge_xml_v1 now covers strict OGE 6.2u7 C/English dates only with
   an explicit approved profile timezone. Missing IANA data, DST gaps/folds, unknown
   namespaces/states, unconfirmed pending/held coverage,
@@ -27,9 +28,18 @@
   the correctness guarantee. Restore is an operational pause/review contract.
 - Receipt/SGE identity evidence is not a scientific validator. qacct exit status,
   a disappeared job or elapsed grace never produces scientific success or retry.
-- Admission checks all known user-wide reservations/queues and requires hard RQS
-  evidence, but cannot atomically coordinate unrelated manual submitters; the
-  scheduler's native hard cap remains essential. Pilot outstanding cap stays one.
+- Native RQS v2 evidence covers an enabled per-user cluster-wide hard cap of 320
+  running slots, with pending_included=false. It does not limit queued requests.
+  Coverage, first-match rules, exemptions and AR bypasses need private local
+  review; unknown coverage blocks. Controller conservative_all_active_v1 counts
+  pending/held/error jobs and unseen reservations independently. It cannot
+  atomically coordinate unrelated manual submitters; only the applicable native
+  hard cap protects scheduler running allocations. Pilot outstanding cap stays one.
+- Legacy RQS v1 evidence cannot authorize new dispatch. Re-attestation and a new
+  explicit profile revision are required; no automatic approval/DB migration is
+  performed. Old fenced intents retain identity recovery and never resubmit.
+  Legacy unfenced pending intents remain blocked for explicit operational review;
+  a revised profile cannot allocate a duplicate run of the same bundle/science.
 - This Step adds no scheduling/backfill, monitoring loop, stage generation/advance,
   retry recipe, cancellation, VASP/MPI execution, SSH/HTTP client or notifications.
 - RQS/defaults/precedence evidence is trusted local operator attestation, not a

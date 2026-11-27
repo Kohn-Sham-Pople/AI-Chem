@@ -2,6 +2,8 @@
 
 For OGE 6.2u7 date/Accounting compatibility and exact read-only private parser
 checks, see [oge_6_2u7_parser_acceptance.md](oge_6_2u7_parser_acceptance.md).
+For the separate native RQS v2 / Controller Admission contracts, legacy migration
+and file-only HPC checks, see [rqs_admission_migration.md](rqs_admission_migration.md).
 
 No command in this document was executed on an actual scheduler by cloud Codex.
 Real HPC pilot and Cron activation require **separate user authorization**. Cloud
@@ -91,6 +93,11 @@ Complete profile fields from actual local records, not examples:
   the pilot automatically to ten jobs/nodes. Set explicit bounded timeouts/budgets:
   snapshot<=5s, qsub<=15s, query<=5s, worker typically45s, grace300s/observations10.
   Blocking I/O cannot be interrupted at an exact budget boundary.
+- controller_admission_policy: conservative_all_active_v1, mandatory for new
+  dispatch. It counts all observed active jobs, including Pending/Held/Error,
+  at their requested upper slots plus unseen controller reservations and the
+  candidate once. The field is optional in the schema solely to allow immutable
+  old profiles to be read for recovery; omission never permits new dispatch.
 - site_options, when needed: typed project/account IDs and optional HH:MM:SS
   walltime only. The builder replays -P/-A/-l h_rt explicitly. Unknown resource/site
   options or a source directive mismatch block. No free extra_args, priority,
@@ -153,8 +160,16 @@ The policy hash is not a test that the site implements those flags.
 No pilot is authorized by this implementation. First collect actual local client
 version, help/man behavior, current default request files (site/user/cwd), JSV/site
 mandatory options, owner and qmaster alias, clock/timezone and storage properties.
-Do not install/modify RQS, scheduler config or crontab. RQS evidence must establish
-an actual hard user-wide 320-slot cap including pending jobs; qstat is not that cap.
+Do not install/modify RQS, scheduler config or crontab. RQS v2 evidence must
+establish an enabled, hard, per-user cluster-wide **running-slot** cap of 320
+for OGE 6.2u7, with reviewed coverage and pending_included=false. Native RQS does
+not cap queued requested slots or reject qsub solely because the running budget
+is full. The Controller independently enforces
+S_seen + S_unseen + S_requested <= 320, including pending/held/error requests.
+Neither a qstat snapshot nor that Controller check replaces native RQS against
+concurrent external submissions. Legacy v1 pending_included=true evidence blocks
+new dispatch with RQS_MIGRATION_REQUIRED; follow the migration guide without
+rewriting existing profiles, evidence, tokens or fences.
 
 The implemented sge_xml_v1 fixture dialect is a versioned tested contract, not a
 claim that the unknown installed SGE matches it. It accepts known namespace-free

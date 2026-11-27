@@ -24,11 +24,20 @@ profile=obj(schema_version={'const':1},id=ID,revision=I,approval=approval,cluste
  snapshot_max_age_seconds={'type':'integer','minimum':1,'maximum':5},qsub_timeout_seconds={'type':'integer','minimum':1,'maximum':15},query_timeout_seconds={'type':'integer','minimum':1,'maximum':5},
  reconcile_grace_seconds=I,reconcile_max_observations=I,worker_budget_seconds={'type':'integer','minimum':20,'maximum':300},max_new_submissions={'const':1},max_queries={'type':'integer','minimum':1,'maximum':1000},paused=B,paused_restore=B,roots=roots)
 profile['properties']['site_options']=obj(project=null(ID),account=null(ID),walltime=null(dict(S,pattern=r'^[0-9]{1,4}:[0-5][0-9]:[0-5][0-9]$')))
+# Optional only so immutable legacy profiles remain readable for recovery.
+# New dispatch requires this exact controller policy in live_gates/admission.
+profile['properties']['controller_admission_policy']={'const':'conservative_all_active_v1'}
 profile['properties']['live_enabled']['default']=False
 profile['required'].remove('live_enabled')  # Loader default is false, never true.
 config=obj(schema_version={'const':1},profile=profile,bundle_refs=mapping(P))
 proof_base=dict(schema_version={'const':1},cluster_id=ID,cluster_epoch=ID,owner=ID,approval=approval)
-rqs=obj(**dict(proof_base,kind={'const':'rqs'},hard_cap={'const':320},pending_included={'const':True}))
+# RQS evidence has its own version, independent of config/profile/DB v1.
+# Native OGE quotas constrain scheduler running-slot allocation, not qsub intake.
+rqs=obj(**dict(proof_base,schema_version={'const':2},kind={'const':'rqs'},
+ scheduler={'const':'OGE'},scheduler_version={'const':'6.2u7'},resource={'const':'slots'},
+ scope={'const':'per_user_cluster_wide'},enforcement={'const':'hard'},
+ usage_basis={'const':'running_slots'},hard_cap={'const':320},pending_included={'const':False},
+ enabled={'const':True},coverage_reviewed={'const':True}))
 dialect=obj(**dict(proof_base,kind={'const':'dialect'},dialect={'const':'sge_xml_v1'},client_version=S,job_name_max_length={'type':'integer','minimum':35,'maximum':1024},all_active_states={'const':True},requested_upper_slots={'const':True},full_name_accounting={'const':True},cli_clear_supported={'const':True},client_paths_sha256=H,qmaster_aliases=arr(dict(S,pattern=r'^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$'),1)))
 effective=obj(**dict(proof_base,kind={'const':'effective_execution'},script_sha256=H,command_policy_sha256=H,client_env_sha256=H,
  defaults_reviewed={'const':True},local_precedence_pilot={'const':True},runtime_environment_equivalent={'const':True},approved_changes=arr(enum('export_all_removed','node_selection_removed','queue_overridden','name_overridden','shell_overridden','cwd_overridden','rerun_overridden','stdout_overridden','join_overridden')),evidence_digest=H))

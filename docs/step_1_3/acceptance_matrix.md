@@ -16,18 +16,18 @@ PASS means automated synthetic evidence. Actual cluster checks remain NOT_RUN; n
 | S13-08 | Unknown/delayed observation never retries | PASS | 8 (PASS) |
 | S13-09 | Weak/multiple identity evidence | PASS | 13 (PASS) |
 | S13-10 | Strict scheduler parsers and bounded clients | PASS | 102 (PASS) |
-| S13-11 | User-wide 320-slot admission | PASS | 21 (PASS) |
-| S13-12 | Reservation/PE row deduplication | PASS | 6 (PASS) |
+| S13-11 | Controller user-wide 320-slot admission including pending/held/error | PASS | 65 (PASS) |
+| S13-12 | Reservation/PE row deduplication | PASS | 15 (PASS) |
 | S13-13 | Concurrent writers and CAS/DB failures | PASS | 3 (PASS) |
 | S13-14 | Strict dry-run and side-effect-free help | PASS | 2 (PASS) |
 | S13-15 | Actual SGE defaults/environment/CLI precedence | NOT_RUN | 5 (PASS) |
-| S13-16 | Exact target runtime and benign local SGE pilot | NOT_RUN | 0 (NOT_RUN) |
+| S13-16 | Native running-slot RQS evidence, target runtime and local pilot | NOT_RUN | 48 (PASS) |
 | S13-17 | Actual approved verified-bundle submission | NOT_RUN | 0 (NOT_RUN) |
 | S13-18 | Restore/epoch/orphan evidence blocking | PASS | 4 (PASS) |
 
 Full parameterized test IDs and local blockers are in acceptance_matrix.json.
 
-Full suite: 490 passed, 0 failed, 0 not run; Step 1-2 267, Step 1-3 223.
+Full suite: 591 passed, 0 failed, 0 not run; Step 1-2 267, Step 1-3 324.
 
 Cloud Python 3.9.19 / linked SQLite 3.46.0 is test evidence, not exact HPC acceptance.
 

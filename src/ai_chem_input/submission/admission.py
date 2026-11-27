@@ -4,6 +4,9 @@ from .sge import command,parse_qstat,parse_detail
 from ..errors import require,InputError
 
 
+CONTROLLER_ADMISSION_POLICY='conservative_all_active_v1'
+
+
 def successful(outcome):
     return outcome.spawn_status=='PROCESS_STARTED' and outcome.returncode==0 and not outcome.timed_out and not outcome.output_overflow
 
@@ -29,6 +32,13 @@ def snapshot(profile,runner,cwd,deadline=None):
 
 
 def check_admission(snapshot,reservations,profile,candidate_id=None,now=None):
+    """Controller budget, not native RQS usage: count every observed active job.
+
+    Pending/held/error jobs retain their requested upper slots here even though
+    they do not consume running slots in OGE's RQS. Unseen reservations are kept
+    until terminal evidence; the candidate is charged exactly once.
+    """
+    require(profile.get('controller_admission_policy')==CONTROLLER_ADMISSION_POLICY,'ADMISSION_POLICY_UNVERIFIED',exit_code=4)
     now=time.time() if now is None else now
     require(snapshot.complete and 0<=now-snapshot.captured_at<=profile['snapshot_max_age_seconds'],'SNAPSHOT_STALE',exit_code=4)
     require((snapshot.cluster_id,snapshot.cluster_epoch,snapshot.owner)==(profile['cluster_id'],profile['cluster_epoch'],profile['expected_owner']['name']),'SNAPSHOT_SCOPE',exit_code=4)
@@ -45,4 +55,6 @@ def check_admission(snapshot,reservations,profile,candidate_id=None,now=None):
         if row['token'] not in tokens: unseen+=row['slots']
     require(outstanding<profile['max_outstanding_controller_runs'],'PILOT_LIMIT',exit_code=4)
     require(seen+unseen+profile['slots']<=profile['user_quota_slots'],'QUOTA_EXCEEDED',exit_code=4)
-    return dict(S_seen=seen,S_unseen=unseen,requested=profile['slots'],cap=profile['user_quota_slots'],snapshot_at=snapshot.captured_at,permitted=True)
+    return dict(controller_admission_policy=CONTROLLER_ADMISSION_POLICY,
+                S_seen=seen,S_unseen=unseen,S_requested=profile['slots'],requested=profile['slots'],
+                cap=profile['user_quota_slots'],snapshot_at=snapshot.captured_at,permitted=True)

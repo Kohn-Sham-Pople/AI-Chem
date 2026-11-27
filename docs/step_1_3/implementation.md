@@ -13,6 +13,17 @@ synthetic [manifest shape](synthetic_manifest_shape.json), and the
 individual test IDs and exact automated evidence; [known_limits.md](known_limits.md)
 lists the unverified boundaries.
 
+The RQS/Controller separation continues from db71e26309452eb5cf4223c3f954361435624f9b.
+RQS evidence alone advances to schema_version=2: the reviewed OGE 6.2u7 native
+guarantee is a hard per-user running-slot cap of 320, pending_included=false.
+The independent conservative_all_active_v1 Controller policy retains the existing
+all-active requested-slot plus unseen-reservation budget. Its ID and S_requested
+(with the existing requested alias) are recorded with admission decisions. New
+dispatch requires both contracts. Config/profile/DB versions remain 1; the optional
+profile policy field keeps old immutable profiles readable for fenced recovery.
+Legacy approvals cannot be automatically converted. See
+[migration and revalidation](rqs_admission_migration.md).
+
 | Task | Implemented responsibility | Evidence |
 |---|---|---|
 | T13-01 | Actual Step 1-2 API/manifest/state/root audit and read-only adapter | compatibility map; original suite; integrity tests |

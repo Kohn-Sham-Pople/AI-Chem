@@ -434,6 +434,9 @@
             "walltime"
           ],
           "additionalProperties": false
+        },
+        "controller_admission_policy": {
+          "const": "conservative_all_active_v1"
         }
       },
       "required": [

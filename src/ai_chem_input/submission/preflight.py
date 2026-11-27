@@ -7,6 +7,7 @@ from pathlib import Path
 from .models import checked,VerifiedBundle,SubmissionPlan
 from .identity import derive_calculation_key,derive_bundle_key,request_digest
 from .sge import command_policy,client_env
+from .admission import CONTROLLER_ADMISSION_POLICY
 from ..config import load,loads
 from ..errors import require,InputError
 from ..paths import safe_path,under,guard_roots,read_small,inspect
@@ -57,7 +58,15 @@ def proof(profile,field,kind):
     pin=profile[field]; require(pin is not None,kind.upper()+'_UNVERIFIED',exit_code=4)
     data=read_small(safe_path(pin['path']))
     require(sha256(data)==pin['sha256'],'EVIDENCE_CHANGED',exit_code=4)
-    value=checked(loads(data),kind)
+    value=loads(data)
+    if kind=='rqs':
+        # A legacy approval cannot certify the corrected scheduler semantics.
+        require(isinstance(value,dict),'RQS_EVIDENCE_INVALID',exit_code=4)
+        require(value.get('schema_version')!=1,'RQS_MIGRATION_REQUIRED',exit_code=4)
+        try: checked(value,kind)
+        except InputError: raise InputError('RQS_EVIDENCE_INVALID',exit_code=4) from None
+        require(value['hard_cap']==profile['user_quota_slots'],'RQS_CAP_MISMATCH',exit_code=4)
+    else: checked(value,kind)
     require(all(value[k]==profile[k] for k in ('cluster_id','cluster_epoch')) and value['owner']==profile['expected_owner']['name'],'EVIDENCE_SCOPE',exit_code=4)
     try: datetime.datetime.strptime(value['approval']['approved_at'],'%Y-%m-%dT%H:%M:%SZ')
     except ValueError: raise InputError('EVIDENCE_APPROVAL',exit_code=4) from None
@@ -130,6 +139,7 @@ def live_gates(plan):
     for kind in ('qsub','qstat','qacct'):
         path=safe_path(p[kind+'_path']); require(path.name==kind and path.is_file() and os.access(str(path),os.R_OK|os.X_OK),'CLIENT_UNAVAILABLE',exit_code=4)
     proof(p,'scheduler_rqs_evidence','rqs')
+    require(p.get('controller_admission_policy')==CONTROLLER_ADMISSION_POLICY,'ADMISSION_POLICY_UNVERIFIED',exit_code=4)
     dialect=proof(p,'dialect_evidence','dialect')
     require(dialect['client_paths_sha256']==digest('sge-paths-v1',{k:p[k+'_path'] for k in ('qsub','qstat','qacct')}) and dialect['qmaster_aliases']==p['qmaster_aliases'],'DIALECT_UNVERIFIED',exit_code=4)
     authorization=proof(p,'live_authorization','live_authorization')

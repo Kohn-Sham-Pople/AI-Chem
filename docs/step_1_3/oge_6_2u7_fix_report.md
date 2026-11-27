@@ -3,6 +3,10 @@
 Baseline: `782e17921fc198e0ca9d50a62a9146324e526ff7`.
 Branch: `codex/step1-3-submission`.
 
+This is the historical 490-test parser repair report. The subsequent RQS v2 /
+Controller policy contract and current verification are described in
+[rqs_admission_migration.md](rqs_admission_migration.md) and the acceptance matrix.
+
 ## Changes
 
 - sge.py: Accounting's whitespace delimiter no longer swallows the date's colon.
@@ -71,7 +75,8 @@ intents keep their immutable profile and original run/token. Preserve approved
 cluster/epoch/owner/client version/path/alias evidence and exact hashes locally.
 No evidence, profile content, approval or fence is automatically rewritten.
 
-Actual -V/node127/default/JSV/library equivalence, hard RQS/pending policy, verified
+Actual -V/node127/default/JSV/library equivalence, native running-slot RQS and
+independent Controller pending policy, verified
 bundle pilot and Cron remain separate gates. The two reported scheduler pilots
 alone do not authorize those operations. live_enabled defaults false, and an
 armed/uncertain intent is never automatically resubmitted after timeout/crash.

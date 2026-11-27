@@ -17,6 +17,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = ROOT / 'docs/step_1_3/evidence/cloud_synthetic'
 BASE = 'b510177725075ce549ef5d5fca8bcf050ab8ed03'
+REGRESSION_BASE = 'db71e26309452eb5cf4223c3f954361435624f9b'
 CHECKS = [
     ('S13-01', 'One dispatch and strict binding', ['test_s13_01_submit_once']),
     ('S13-02', 'Request redelivery and stable identity', ['test_s13_02_03', 'test_s13_02_science', 'test_restarted_client']),
@@ -28,18 +29,18 @@ CHECKS = [
     ('S13-08', 'Unknown/delayed observation never retries', ['test_s13_08_', 'test_s13_05_08_']),
     ('S13-09', 'Weak/multiple identity evidence', ['test_s13_08_09_', 'test_accounting_timestamp', 'test_oge_dates_do_not_bypass']),
     ('S13-10', 'Strict scheduler parsers and bounded clients', ['test_s13_10_', 'test_bounded_synthetic', 'test_independent_output', 'test_timeout_and_no_shell', 'test_definite_', '/test_oge62.py::']),
-    ('S13-11', 'User-wide 320-slot admission', ['test_s13_11_', 'test_live_gates_are_fail_closed', 'test_oge_admission_snapshot', 'test_hpc_variable_isolation']),
+    ('S13-11', 'Controller user-wide 320-slot admission including pending/held/error', ['test_s13_11_', 'test_live_gates_are_fail_closed', 'test_oge_admission_snapshot', 'test_hpc_variable_isolation']),
     ('S13-12', 'Reservation/PE row deduplication', ['test_s13_12_', 'test_hand_authored_sge', 'test_oge_pe_task_needs', 'test_oge_conflicting_masters']),
     ('S13-13', 'Concurrent writers and CAS/DB failures', ['test_s13_13_']),
     ('S13-14', 'Strict dry-run and side-effect-free help', ['test_s13_14_', 'test_help_is_']),
     ('S13-15', 'Actual SGE defaults/environment/CLI precedence', ['test_s13_15_', 'test_default_live_false', 'test_qmaster_change']),
-    ('S13-16', 'Exact target runtime and benign local SGE pilot', []),
+    ('S13-16', 'Native running-slot RQS evidence, target runtime and local pilot', ['test_s13_16_']),
     ('S13-17', 'Actual approved verified-bundle submission', []),
     ('S13-18', 'Restore/epoch/orphan evidence blocking', ['test_s13_18_', 'test_restore_pause_']),
 ]
 LOCAL = {
     'S13-15': 'Actual SGE defaults/JSV, -V inheritance, f node127 selection and Intel/MKL environment equivalence require private local evidence and explicit change approval.',
-    'S13-16': 'User reports the target runtime, OGE 6.2u7, two completed scheduler pilots and original 402 tests passing. This patch still requires local parser/regression and private capability/RQS/storage revalidation; cloud does not certify it or authorize another pilot.',
+    'S13-16': 'User reports the target runtime, OGE 6.2u7, two completed scheduler pilots and original 402 tests passing. RQS v2 requires private review of the enabled per-user cluster-wide running-slot cap (320), coverage/exemptions and a separately pinned conservative Controller Admission policy. Target runtime, parser/regression, migration and storage revalidation remain local; synthetic contract tests certify no actual RQS or pilot and authorize no further submission.',
     'S13-17': 'No actual private Input/POTCAR was accessed; actual single-job d/f pilot and Cron require separate authorization.',
 }
 
@@ -85,6 +86,7 @@ def main():
                            automated_status=automated, test_ids=[r['test_id'] for r in matched],
                            local_blocker=LOCAL.get(check)))
     report = dict(schema_version=1, scope='CLOUD_SYNTHETIC_ONLY', base_commit=BASE,
+                  regression_base_commit=REGRESSION_BASE,
                   started_at=started, python=platform.python_version(), linked_sqlite=sqlite3.sqlite_version,
                   system=platform.system(), machine=platform.machine(), implementation_tree_sha256=source_digest(),
                   pytest_exit_code=int(code), test_count=len(tests),

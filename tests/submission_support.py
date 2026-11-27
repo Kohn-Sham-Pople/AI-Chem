@@ -45,6 +45,7 @@ def make_case(root,live=True,shell='d',cluster_timezone='UTC'):
       sge_client_env=dict(SGE_ROOT=str(sge_root),SGE_CELL='default',PATH='/usr/bin:/bin',HOME=os.environ['HOME']),
       queue='all.q',pe='mpi_32',slots=32,user_quota_slots=320,scheduler_rqs_evidence=None,dialect_evidence=None,
       effective_execution_evidence=None,live_authorization=None,queue_pending_policy='single_job_pilot',
+      controller_admission_policy='conservative_all_active_v1',
       max_outstanding_controller_runs=1,live_enabled=live,snapshot_max_age_seconds=5,qsub_timeout_seconds=1,
       query_timeout_seconds=1,reconcile_grace_seconds=300,reconcile_max_observations=10,
       worker_budget_seconds=45,max_new_submissions=1,max_queries=100,paused=False,paused_restore=False,roots=p['roots'])
@@ -53,9 +54,12 @@ def make_case(root,live=True,shell='d',cluster_timezone='UTC'):
       bundle_ref='bundle',expected_manifest_sha256=verified['manifest_sha256'],submission_profile=dict(id=profile['id'],revision=1))
     config_path=root/'submission.json'
     def pin(field,kind,value):
-        document=dict(schema_version=1,kind=kind,cluster_id=profile['cluster_id'],cluster_epoch=profile['cluster_epoch'],owner=owner,approval=copy.deepcopy(profile['approval']),**value)
+        document=dict(schema_version=1,kind=kind,cluster_id=profile['cluster_id'],cluster_epoch=profile['cluster_epoch'],owner=owner,approval=copy.deepcopy(profile['approval']))
+        document.update(value)
         path=root/(field+'.json'); path.write_bytes(canonical(document)); profile[field]=dict(path=str(path),sha256=sha256(path.read_bytes()))
-    pin('scheduler_rqs_evidence','rqs',dict(hard_cap=320,pending_included=True))
+    rqs=loads(Path('tests/fixtures/sge_synthetic/rqs_running_v2.json').read_bytes())
+    for key in ('cluster_id','cluster_epoch','owner','approval'): rqs.pop(key)
+    pin('scheduler_rqs_evidence','rqs',rqs)
     pin('dialect_evidence','dialect',dict(dialect='sge_xml_v1',client_version='SYNTHETIC_TEST_ONLY',job_name_max_length=80,all_active_states=True,requested_upper_slots=True,full_name_accounting=True,
         cli_clear_supported=True,client_paths_sha256=digest('sge-paths-v1',{k:profile[k+'_path'] for k in ('qsub','qstat','qacct')}),qmaster_aliases=profile['qmaster_aliases']))
     config_path.write_bytes(canonical(config)); planned=build_submission_plan(submit_req,str(config_path))
@@ -97,11 +101,12 @@ class FakeScheduler(BoundedRunner):
             duplicate=copy.deepcopy(jobs[0]); duplicate['job_id']='9999'; jobs.append(duplicate)
         output=b''
         if spec.kind=='qstat' and '-xml' in args:
-            xml=ET.Element('job_info'); group=ET.SubElement(xml,'queue_info')
+            xml=ET.Element('job_info'); group=ET.SubElement(xml,'queue_info'); pending=ET.SubElement(xml,'job_info')
             if self.mode not in ('delay','accounted'):
                 for j in jobs:
-                    node=ET.SubElement(group,'job_list',state='running')
-                    for key,value in dict(JB_job_number=j['job_id'],JB_name=j['name'],JB_owner=j['owner'],state='r',slots=str(j['slots']),pe_range=str(j['slots'])).items():
+                    state=j.get('state','r'); waiting=state in ('qw','hqw','Eqw','h','E','Rq','hRqw')
+                    node=ET.SubElement(pending if waiting else group,'job_list',state='pending' if waiting else 'running')
+                    for key,value in dict(JB_job_number=j['job_id'],JB_name=j['name'],JB_owner=j['owner'],state=state,slots=str(j['slots']),pe_range=str(j['slots'])).items():
                         ET.SubElement(node,key).text=value
             output=ET.tostring(xml)
         elif spec.kind=='qstat':

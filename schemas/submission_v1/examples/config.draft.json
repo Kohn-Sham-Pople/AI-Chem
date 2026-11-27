@@ -63,7 +63,8 @@
       "project": null,
       "account": null,
       "walltime": null
-    }
+    },
+    "controller_admission_policy": "conservative_all_active_v1"
   },
   "bundle_refs": {}
 }

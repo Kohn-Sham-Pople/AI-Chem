@@ -152,7 +152,8 @@ non-submission. No accounting exit code is scientific success or retry evidence.
   accounting master/task behavior against approved OGE 6.2u7 observations. Preserve
   reviewed private capability evidence and its exact hash pin. No auto-registration.
 - The two reported successful scheduler pilots do not establish preserve_source
-  -V/node127/default/JSV/Intel/MKL equivalence, hard RQS/pending-policy approval or
+  -V/node127/default/JSV/Intel/MKL equivalence, native running-slot RQS evidence or
+  independent Controller pending/held/error Admission policy approval or
   actual verified-bundle/VASP pilot acceptance by themselves. Retain those gates.
 - live_enabled stays false by default. Actual submission, an additional pilot or
   Cron activation is not authorized by this parser repair. Never reset an armed

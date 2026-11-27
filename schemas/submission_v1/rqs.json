@@ -2,7 +2,7 @@
   "type": "object",
   "properties": {
     "schema_version": {
-      "const": 1
+      "const": 2
     },
     "cluster_id": {
       "type": "string",
@@ -46,10 +46,34 @@
     "kind": {
       "const": "rqs"
     },
+    "scheduler": {
+      "const": "OGE"
+    },
+    "scheduler_version": {
+      "const": "6.2u7"
+    },
+    "resource": {
+      "const": "slots"
+    },
+    "scope": {
+      "const": "per_user_cluster_wide"
+    },
+    "enforcement": {
+      "const": "hard"
+    },
+    "usage_basis": {
+      "const": "running_slots"
+    },
     "hard_cap": {
       "const": 320
     },
     "pending_included": {
+      "const": false
+    },
+    "enabled": {
+      "const": true
+    },
+    "coverage_reviewed": {
       "const": true
     }
   },
@@ -60,8 +84,16 @@
     "owner",
     "approval",
     "kind",
+    "scheduler",
+    "scheduler_version",
+    "resource",
+    "scope",
+    "enforcement",
+    "usage_basis",
     "hard_cap",
-    "pending_included"
+    "pending_included",
+    "enabled",
+    "coverage_reviewed"
   ],
   "additionalProperties": false,
   "$schema": "https://json-schema.org/draft/2020-12/schema"
