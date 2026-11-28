@@ -5,7 +5,7 @@ from ..config import loads
 from ..errors import InputError, require
 from ..paths import read_small
 from ..provenance import digest, sha256
-from .sge import job_path_value, parse_accounting, parse_detail
+from .sge import combined_ar_fields, job_path_value, parse_accounting, parse_detail
 
 
 def pinned_record(pin):
@@ -74,7 +74,7 @@ def check_non_ar_rule(data, owner, queue_listing=None, *, submission_queue=None)
     raise InputError('RQS_RULE_UNVERIFIED', exit_code=4)
 
 
-def check_dialect(records, evidence, profile):
+def check_dialect(records, evidence, profile, *, for_reconciliation=False):
     zone = profile['cluster_timezone']
     detail = parse_detail(records['detail'], zone)
     accounting = parse_accounting(records['accounting'], zone)
@@ -84,6 +84,12 @@ def check_dialect(records, evidence, profile):
             and detail['slots'] == 32 and re.fullmatch(r'ac_[0-9a-f]{32}', detail['name'])
             and detail['token'] == detail['name'][3:] and re.fullmatch(r'[0-9a-f]{64}', detail['manifest'] or ''),
             'DIALECT_CAPTURE_MISMATCH', exit_code=4)
+    status = combined_ar_fields(detail, accounting[0])['ar_status']
+    require(status != 'ar', 'DIALECT_AR_JOB', exit_code=4)
+    # A historic pilot with no AR fields can still validate the identity
+    # dialect for fenced recovery; it cannot establish a new non-AR proof.
+    require(status == 'non_ar' or (for_reconciliation and status == 'absent'),
+            'AR_STATUS_UNKNOWN', exit_code=4)
     paths = {k:profile[k+'_path'] for k in ('qsub','qstat','qacct')}
     require(re.search(r'(?<![\w.])6\.2u7(?![\w.])', evidence['client_version'])
             and evidence['client_paths_sha256'] == digest('sge-paths-v1', paths)
@@ -110,12 +116,12 @@ def check_environment(records, evidence, profile):
                 'JOB_PATH_EXPORT_UNVERIFIED', exit_code=4)
 
 
-def verify_source_records(evidence, profile):
+def verify_source_records(evidence, profile, *, for_reconciliation=False):
     records = {role:pinned_record(pin) for role,pin in evidence['source_records'].items()}
     if evidence['kind'] == 'rqs':
         check_non_ar_rule(records['rule_listing'], evidence['owner'], records.get('queue_listing'),
                           submission_queue=profile['queue'])
     elif evidence['kind'] == 'dialect':
-        check_dialect(records, evidence, profile)
+        check_dialect(records, evidence, profile, for_reconciliation=for_reconciliation)
     else:
         check_environment(records, evidence, profile)

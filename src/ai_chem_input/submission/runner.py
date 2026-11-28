@@ -29,6 +29,10 @@ class BoundedRunner:
     def dispatch(self,permit,command,deadline=None):
         require(command.kind=='qsub','COMMAND_FORBIDDEN',exit_code=4)
         require(permit.command_digest==command_digest(command),'DISPATCH_COMMAND_MISMATCH',exit_code=9)
+        # Reject reservation requests and option/directive indirection even for
+        # a caller presenting an otherwise command-bound dispatch permit.
+        require(not any(arg.split('=', 1)[0] in ('-ar', '-@', '-C', '-jsv') for arg in command.argv[1:]),
+                'AR_SUBMISSION_FORBIDDEN', exit_code=4)
         permit.consume()
         return self._run(command,deadline)
     def _run(self,command,deadline=None):

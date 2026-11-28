@@ -1,6 +1,6 @@
 import time
 from .models import SchedulerSnapshot
-from .sge import command,parse_qstat,parse_detail
+from .sge import command,parse_qstat,parse_detail,combined_ar_fields
 from ..errors import require,InputError
 
 
@@ -24,10 +24,9 @@ def snapshot(profile,runner,cwd,deadline=None,ar_detail_policy='explicit_only'):
         raw.append(('detail_'+job['job_id'],detail.stdout,detail.stderr))
         info=parse_detail(detail.stdout,cluster_timezone=profile['cluster_timezone'])
         require(info['job_id']==job['job_id'] and info['owner']==job['owner'] and info['name']==job['name'],'RESOURCE_UNKNOWN',exit_code=4)
-        statuses = (job['ar_status'], info['ar_status'])
-        require('ar' not in statuses, 'EXTERNAL_AR_JOB', exit_code=4)
-        require('unknown' not in statuses, 'AR_STATUS_UNKNOWN', exit_code=4)
-        require('non_ar' in statuses or ar_detail_policy == 'verified_omission_means_non_ar',
+        status = combined_ar_fields(job, info)['ar_status']
+        require(status != 'ar', 'EXTERNAL_AR_JOB', exit_code=4)
+        require(status == 'non_ar' or (status == 'absent' and ar_detail_policy == 'verified_omission_means_non_ar'),
                 'AR_STATUS_UNKNOWN', exit_code=4)
         job['ar_status'] = 'non_ar'
         job['slots']=max(job['slots'],info['slots'])

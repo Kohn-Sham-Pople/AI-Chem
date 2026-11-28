@@ -32,5 +32,6 @@
   "full_name_accounting": null,
   "cli_clear_supported": null,
   "client_paths_sha256": null,
-  "qmaster_aliases": []
+  "qmaster_aliases": [],
+  "ar_capabilities": null
 }

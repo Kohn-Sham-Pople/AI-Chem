@@ -38,6 +38,8 @@ def job_path_value(profile):
 def build_qsub(profile,bundle_path,manifest_sha,token):
     require(re.fullmatch(r'[0-9a-f]{32}',token) is not None,'TOKEN_INVALID',exit_code=2)
     require(re.fullmatch(r'[0-9a-f]{64}',manifest_sha) is not None,'MANIFEST_INVALID',exit_code=2)
+    require(profile.get('advance_reservation_policy', 'disabled') == 'disabled',
+            'AR_SUBMISSION_FORBIDDEN', exit_code=4)
     variables = 'AI_CHEM_RUN_TOKEN='+token+',AI_CHEM_MANIFEST_SHA256='+manifest_sha
     if 'job_path' in profile:
         variables += ',PATH=' + job_path_value(profile)
@@ -94,23 +96,45 @@ def upper_slots(raw):
     return parts[-1]
 
 
-def reservation_status(values):
-    """Read AR IDs in the supported XML/detail dialect without guessing at missing data."""
-    keys = {'advance_reservation', 'advance_reservation_id', 'reservation_id', 'ar_id', 'jb_ar', 'ar'}
-    markers = []
+def reservation_fields(values, *, accounting=False):
+    """Keep missing markers distinct from a confirmed non-AR observation."""
+    keys = {'advance_reservation', 'advance_reservation_id', 'reservation_id', 'ar_id', 'arid', 'jb_ar', 'ar'}
+    markers = set()
     for key, value in values.items():
         label = key.lower().replace(' ', '_')
         if label in keys:
-            markers.append(value)
-        elif 'advance_reserv' in label or label.startswith(('ar_', 'jb_ar_')):
-            return 'unknown'
+            if accounting and label == 'arid' and value == 'undefined':
+                value = '0'
+            markers.add(value)
+        elif 'advance_reserv' in label or label.startswith(('ar_', 'arid_', 'jb_ar_')):
+            return {'ar_status': 'unknown'}
     if not markers:
-        return 'absent'
-    if all(value == '0' for value in markers):
-        return 'non_ar'
-    if any(re.fullmatch(r'[1-9][0-9]*', value) for value in markers):
-        return 'ar'
-    return 'unknown'
+        return {'ar_status': 'absent'}
+    if markers == {'0'}:
+        return {'ar_status': 'non_ar'}
+    if len(markers) == 1:
+        marker = markers.pop()
+        if re.fullmatch(r'[1-9][0-9]*', marker):
+            return {'ar_status': 'ar', 'ar_id': marker}
+    return {'ar_status': 'unknown'}
+
+
+def reservation_status(values):
+    """Original status-only parser interface."""
+    return reservation_fields(values)['ar_status']
+
+
+def combined_ar_fields(*records):
+    observations = {(r['ar_status'], r.get('ar_id')) for r in records if r['ar_status'] != 'absent'}
+    if not observations:
+        return {'ar_status': 'absent'}
+    if len(observations) == 1:
+        status, identifier = observations.pop()
+        if status == 'ar' and identifier:
+            return {'ar_status': 'ar', 'ar_id': identifier}
+        if status == 'non_ar':
+            return {'ar_status': 'non_ar'}
+    return {'ar_status': 'unknown'}
 
 
 def parse_qstat(data,owner,*,require_full_inventory=False):
@@ -131,11 +155,11 @@ def parse_qstat(data,owner,*,require_full_inventory=False):
         slots=upper_slots(values['slots'])
         if 'pe_range' in values:
             slots=max(slots,upper_slots(values['pe_range']))
-        job=dict(job_id=values['JB_job_number'],name=values['JB_name'],owner=owner,state=values['state'],slots=slots,ar_status=reservation_status(values),
+        job=dict(job_id=values['JB_job_number'],name=values['JB_name'],owner=owner,state=values['state'],slots=slots,**reservation_fields(values),
                  token=values['JB_name'][3:] if re.fullmatch(r'ac_[0-9a-f]{32}',values['JB_name']) else None)
         if job['job_id'] in jobs:
             previous=jobs[job['job_id']]
-            require(previous['ar_status']==job['ar_status'],'AR_STATUS_UNKNOWN',exit_code=4)
+            require((previous['ar_status'],previous.get('ar_id'))==(job['ar_status'],job.get('ar_id')),'AR_STATUS_UNKNOWN',exit_code=4)
             require(all(previous[k]==job[k] for k in ('name','owner')),'RESOURCE_UNKNOWN',exit_code=4)
         if job['job_id'] in jobs: job['slots']=max(job['slots'],jobs[job['job_id']]['slots'])
         jobs[job['job_id']]=job
@@ -219,7 +243,7 @@ def parse_detail(data,cluster_timezone=None):
         key,value=pair.split('=',1); require(key not in environment,'SGE_DETAIL_INCOMPLETE',exit_code=4); environment[key]=value
     return dict(job_id=f['job_number'],name=f['job_name'],owner=f['owner'],cwd=f['sge_o_workdir'],
         token=environment.get('AI_CHEM_RUN_TOKEN'),manifest=environment.get('AI_CHEM_MANIFEST_SHA256'),
-        ar_status=reservation_status(f),pe=pe[1],slots=upper_slots(pe[2]),qsub_time=timestamp(f['submission_time'],cluster_timezone),terminal=False)
+        **reservation_fields(f),pe=pe[1],slots=upper_slots(pe[2]),qsub_time=timestamp(f['submission_time'],cluster_timezone),terminal=False)
 
 
 def parse_accounting(data,cluster_timezone=None):
@@ -231,7 +255,8 @@ def parse_accounting(data,cluster_timezone=None):
         require({'jobnumber','jobname','owner','qsub_time','slots','granted_pe'}<=set(f),'SGE_ACCOUNTING_INCOMPLETE',exit_code=4)
         require(re.fullmatch(r'[1-9][0-9]*',f['jobnumber']),'SGE_ACCOUNTING_INCOMPLETE',exit_code=4)
         record=dict(job_id=f['jobnumber'],name=f['jobname'],owner=f['owner'],qsub_time=timestamp(f['qsub_time'],cluster_timezone),
-                    slots=upper_slots(f['slots']),pe=f['granted_pe'],terminal=True)
+                    slots=upper_slots(f['slots']),pe=f['granted_pe'],terminal=True,
+                    **reservation_fields(f,accounting=True))
         key=(record['job_id'],record['name'],record['owner'],record['qsub_time'])
         require(f.get('taskid','undefined') in ('undefined','NONE','0'),'ARRAY_UNSUPPORTED',exit_code=4)
         # OGE 6.2u7 omits pe_taskid for its single summary/master record.
@@ -243,5 +268,11 @@ def parse_accounting(data,cluster_timezone=None):
     for entries in jobs.values():
         masters=[record for master,record in entries if master]
         require(masters and all(record==masters[0] for record in masters),'SGE_ACCOUNTING_INCOMPLETE',exit_code=4)
-        result.append(masters[0])
+        master = masters[0]
+        observation = combined_ar_fields(*(r for _, r in entries))
+        # A task row alone cannot certify an unmarked master as non-AR.
+        if observation['ar_status'] != 'non_ar' or master['ar_status'] == 'non_ar':
+            master.pop('ar_id', None)
+            master.update(observation)
+        result.append(master)
     return tuple(result)

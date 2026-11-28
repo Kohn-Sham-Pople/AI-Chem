@@ -163,6 +163,64 @@
       },
       "minItems": 1,
       "maxItems": 1000
+    },
+    "ar_capabilities": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "qrstat": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "available",
+                "unavailable",
+                "unknown"
+              ]
+            },
+            "qrstat_exit_code": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "visible_reservations": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "qrsub": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "available",
+                "unavailable",
+                "unknown"
+              ]
+            }
+          },
+          "required": [
+            "qrstat",
+            "qrstat_exit_code",
+            "visible_reservations",
+            "qrsub"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

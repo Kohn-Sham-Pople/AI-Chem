@@ -441,6 +441,10 @@
     },
     "controller_admission_policy": {
       "const": "conservative_all_active_v1"
+    },
+    "advance_reservation_policy": {
+      "const": "disabled",
+      "default": "disabled"
     }
   },
   "required": [

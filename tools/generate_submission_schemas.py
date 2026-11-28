@@ -32,6 +32,8 @@ profile['properties']['site_options']=obj(project=null(ID),account=null(ID),wall
 profile['properties']['controller_admission_policy']={'const':'conservative_all_active_v1'}
 profile['properties']['live_enabled']['default']=False
 profile['required'].remove('live_enabled')  # Loader default is false, never true.
+# Missing in historical profiles; do not normalize or change their identity.
+profile['properties']['advance_reservation_policy']={'const':'disabled','default':'disabled'}
 config=obj(schema_version={'const':1},profile=profile,bundle_refs=mapping(P))
 proof_base=dict(schema_version={'const':1},cluster_id=ID,cluster_epoch=ID,owner=ID,approval=approval)
 # RQS evidence has its own version, independent of config/profile/DB v1.
@@ -52,6 +54,11 @@ dialect_v1['properties']['schema_version']={'const':1}
 for key in ('source_records','ar_detail_policy'):
     del dialect_v1['properties'][key]
 dialect_v1['required']=list(dialect_v1['properties'])
+# Optional reviewer observations, independent of submission authorization.
+dialect['properties']['ar_capabilities']=null(obj(
+ qrstat=enum('available','unavailable','unknown'),qrstat_exit_code=null(dict(type='integer')),
+ visible_reservations=null(dict(type='integer',minimum=0)),
+ qrsub=enum('available','unavailable','unknown')))
 effective=obj(**dict(proof_base,schema_version={'const':2},source_records=obj(baseline_environment=pin,candidate_environment=pin,execution_review=pin),
  effective_non_ar={'const':True},kind={'const':'effective_execution'},script_sha256=H,command_policy_sha256=H,client_env_sha256=H,
  defaults_reviewed={'const':True},local_precedence_pilot={'const':True},runtime_environment_equivalent={'const':True},approved_changes=arr(enum('job_path_exported','export_all_removed','node_selection_removed','queue_overridden','name_overridden','shell_overridden','cwd_overridden','rerun_overridden','stdout_overridden','join_overridden')),evidence_digest=H))

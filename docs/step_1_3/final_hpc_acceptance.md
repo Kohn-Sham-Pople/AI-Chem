@@ -99,7 +99,7 @@ qacct 원문이다. `capability_review`에는 설치 버전, 승인된 절대 cl
 owner 전체 active-state 가시성(사용자 qstat 기본 필터 포함), 요청 슬롯 상한, 시간대·전체 이름,
 -clear와 현장 출력 형식의 근거를 연결한다. 검증기가 owner, full token/name, manifest 형식,
 job ID, PE/slots 및 제출 시각을 다시 대조한다. 기존 파서 확인 기록을 재사용한다.
-[보존된 캡처 검증 명령](oge_6_2u7_parser_acceptance.md)
+[보존된 캡처 검증 명령](oge_6_2u7_parser_acceptance.md) · [동일 작업의 AR 판정과 PATH 재검증](dialect_v2_ar_policy.md)
 
 `ar_detail_policy=explicit_only`에서는 XML/상세의 지원되는 AR ID 0이 non-AR를 나타낸다.
 양수·불명확한 값은 차단하며, 필드가 모두 누락돼도 차단한다. 실시간 제출용 XML에는

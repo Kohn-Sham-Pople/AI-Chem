@@ -64,7 +64,8 @@
       "account": null,
       "walltime": null
     },
-    "controller_admission_policy": "conservative_all_active_v1"
+    "controller_admission_policy": "conservative_all_active_v1",
+    "advance_reservation_policy": "disabled"
   },
   "bundle_refs": {}
 }

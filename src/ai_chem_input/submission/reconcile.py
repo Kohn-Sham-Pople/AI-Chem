@@ -4,7 +4,7 @@ from pathlib import Path
 from .models import result
 from .preflight import proof,verify_runtime_identity
 from .receipts import read_outcome,publish
-from .sge import command,parse_qstat,parse_detail,parse_accounting
+from .sge import combined_ar_fields,command,parse_qstat,parse_detail,parse_accounting
 from .admission import successful
 from ..errors import require,InputError
 from ..provenance import canonical
@@ -18,6 +18,7 @@ def outcome_state(receipt):
 
 def strong_candidate(candidate,row,captured):
     record=loads(row['record_json'])
+    if candidate.get('ar_status') in ('ar', 'unknown'): return False
     if candidate.get('name')!='ac_'+row['token']: return False
     if candidate.get('owner')!=row['owner'] or candidate.get('pe')!='mpi_32' or candidate.get('slots')!=32: return False
     timestamp=candidate.get('qsub_time')
@@ -53,7 +54,11 @@ def reconcile_submission(store,row,runner,deadline=None):
         for job in relevant:
             detail=runner.query(command(p,'qstat',cwd,['-j',job['job_id']]),deadline); raw.append(('detail_'+job['job_id'],detail.stdout,detail.stderr))
             require(successful(detail),'OBSERVATION_UNKNOWN',exit_code=4)
-            candidates.append(parse_detail(detail.stdout,cluster_timezone=p['cluster_timezone']))
+            observed = parse_detail(detail.stdout,cluster_timezone=p['cluster_timezone'])
+            ar = combined_ar_fields(job, observed)
+            observed.pop('ar_id', None)
+            observed.update(ar)
+            candidates.append(observed)
         # Also query accounting: a fast terminal job may never appear in qstat.
         accounted=runner.query(command(p,'qacct',cwd,['-o',row['owner'],'-j',row.get('job_id') or 'ac_'+row['token']]),deadline)
         raw.append(('qacct',accounted.stdout,accounted.stderr))

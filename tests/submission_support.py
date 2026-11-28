@@ -18,10 +18,12 @@ from ai_chem_input.submission.preflight import execution_report,profile_authoriz
 class Crash(BaseException): pass
 
 
-def make_case(root,live=True,shell='d',cluster_timezone='UTC',job_path=None):
+def make_case(root,live=True,shell='d',cluster_timezone='UTC',job_path=None,extra_directive=None):
     request,reg,e=setup(root,shell)
     source=Path(e['template']['source_dir'])
     data=(Path('tests/fixtures/synthetic')/('preserve_'+shell+'.sh.txt')).read_bytes()
+    if extra_directive is not None:
+        data=data.replace(b'#$ -cwd', extra_directive+b'\n#$ -cwd')
     (source/'run.sh').write_bytes(data)
     p=copy.deepcopy(e['profile']); p.update(revision=2,run_script_mode='preserve_source')
     for key in ('launcher','environment','execution_review'): p.pop(key)
@@ -69,8 +71,8 @@ def make_case(root,live=True,shell='d',cluster_timezone='UTC',job_path=None):
     for key in ('cluster_id','cluster_epoch','owner','approval'): rqs.pop(key)
     pin('scheduler_rqs_evidence','rqs',rqs)
     pin('dialect_evidence','dialect',dict(schema_version=2,ar_detail_policy='explicit_only',
-        source_records=dict(detail=record('detail.txt',(fixtures/'oge_6_2u7_qstat_detail.txt').read_bytes().replace(b'synthetic_owner',owner.encode())),
-                            accounting=record('accounting.txt',(fixtures/'oge_6_2u7_qacct_single.txt').read_bytes().replace(b'synthetic_owner',owner.encode())),
+        source_records=dict(detail=record('dialect-detail.txt',(fixtures/'oge_6_2u7_qstat_detail.txt').read_bytes().replace(b'synthetic_owner',owner.encode())),
+                            accounting=record('dialect-accounting.txt',(fixtures/'oge_6_2u7_qacct_single.txt').read_bytes().replace(b'synthetic_owner',owner.encode()) + b'arid undefined\n'),
                             capability_review=record('dialect-review.txt',b'Synthetic capability review')),
         dialect='sge_xml_v1',client_version='SYNTHETIC 6.2u7',job_name_max_length=80,all_active_states=True,requested_upper_slots=True,full_name_accounting=True,
         cli_clear_supported=True,client_paths_sha256=digest('sge-paths-v1',{k:profile[k+'_path'] for k in ('qsub','qstat','qacct')}),qmaster_aliases=profile['qmaster_aliases']))

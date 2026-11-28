@@ -80,7 +80,7 @@ def proof(profile,field,kind,*,for_reconciliation=False):
     try: datetime.datetime.strptime(value['approval']['approved_at'],'%Y-%m-%dT%H:%M:%SZ')
     except ValueError: raise InputError('EVIDENCE_APPROVAL',exit_code=4) from None
     if contract in ('rqs','dialect','effective_execution'):
-        verify_source_records(value,profile)
+        verify_source_records(value,profile,for_reconciliation=for_reconciliation)
     return value
 
 
