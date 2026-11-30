@@ -207,3 +207,64 @@ def test_s13_16_unmodified_rqs_v2_cannot_authorize_dispatch(tmp_path):
     fake = FakeScheduler(c['profile'],tmp_path/'fake')
     assert submit(req,str(path),runner=fake)['issue_codes'] == ['RQS_MIGRATION_REQUIRED']
     assert not fake.calls
+
+
+@pytest.mark.parametrize('field,expected', [
+    ('PATH_sha256', 'EXECUTION_ENV_MISMATCH'),
+    ('job_entry_PATH_sha256', 'JOB_PATH_EXPORT_UNVERIFIED'),
+])
+def test_s13_15_job_tmpdir_comparison_cannot_release_dispatch(tmp_path, field, expected):
+    req, path, config, _ = make_case(tmp_path, job_path=['/usr/bin', '/bin'])
+    profile = config['profile']
+
+    def add_capture(document):
+        pin = document['source_records']['candidate_environment']
+        capture = loads(Path(pin['path']).read_bytes())
+        capture[field] = sha256(b'/tmp/102.1.all.q:/usr/bin:/bin')
+        capture['path_comparison'] = 'EXACT_SINGLE_JOB_TMPDIR_PREFIX'
+        update_pin(pin, canonical(capture))
+
+    change_proof(profile, 'effective_execution_evidence', add_capture)
+    save_synthetic(config, path)
+    fake = FakeScheduler(profile, tmp_path/'fake')
+    reply = submit(req, str(path), runner=fake)
+    assert reply['state'] == 'ADMISSION_BLOCKED' and expected in reply['issue_codes']
+    assert not fake.calls and not SubmissionStore(profile).all_intents()
+
+
+@pytest.mark.parametrize('shadow', ['executable', 'symlink'])
+def test_s13_15_writable_scratch_can_shadow_a_launcher(tmp_path, shadow):
+    import shutil
+
+    baseline = tmp_path/'reviewed-bin'
+    scratch = tmp_path/'tmp'/'102.1.all.q'
+    baseline.mkdir()
+    scratch.mkdir(mode=0o700, parents=True)
+    approved = baseline/'mpirun'
+    approved.touch(mode=0o700)
+    alternate = scratch/'mpirun'
+    if shadow == 'executable':
+        alternate.touch(mode=0o700)
+    else:
+        target = tmp_path/'other'
+        target.touch(mode=0o700)
+        alternate.symlink_to(target)
+    observed = str(scratch) + ':' + str(baseline)
+    assert shutil.which('mpirun', path=str(baseline)) == str(approved)
+    assert shutil.which('mpirun', path=observed) == str(alternate)
+
+    req, path, config, _ = make_case(tmp_path, job_path=[str(baseline)])
+    profile = config['profile']
+
+    def record_path(document):
+        pin = document['source_records']['candidate_environment']
+        capture = loads(Path(pin['path']).read_bytes())
+        capture['PATH_sha256'] = sha256(observed.encode())
+        update_pin(pin, canonical(capture))
+
+    change_proof(profile, 'effective_execution_evidence', record_path)
+    save_synthetic(config, path)
+    fake = FakeScheduler(profile, tmp_path/'fake')
+    reply = submit(req, str(path), runner=fake)
+    assert reply['state'] == 'ADMISSION_BLOCKED' and 'EXECUTION_ENV_MISMATCH' in reply['issue_codes']
+    assert not fake.calls and not SubmissionStore(profile).all_intents()

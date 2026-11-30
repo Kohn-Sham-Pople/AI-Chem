@@ -109,7 +109,7 @@ running/queued를 담는 queue_info와 job_info가 각각 한 번씩 있어야 �
 있을 때만 `verified_omission_means_non_ar`를 선택한다. non-AR Pilot 하나의 필드 누락은
 그 근거가 될 수 없다. 명확한 사용량·AR 상태를 읽을 수 없는 개별 작업은 조회 당시 blocker다.
 
-**Effective Execution v2.** d 전용 새 프로필에 `job_path`를 순서가 있는 절대 디렉터리
+**Effective Execution v2.** 작업별 TMPDIR가 PATH 앞에 붙은 경우에는 [원인 조사 및 기존 캡처 재검증 절차](dynamic_tmpdir_path.md)를 따른다. d 전용 새 프로필에 `job_path`를 순서가 있는 절대 디렉터리
 배열로 등록할 수 있다. 원본 job의 **진입 시점**과 run.sh의 PATH 추가/재배열을 구분한다.
 승인된 검색 순서, 디렉터리 소유권·쓰기 권한, 실제 mpirun 및 프로그램 해석 경로를 확인한다.
 Controller가 동일한 단일 `-v` 인수에 두 identity 값과 `PATH=dir1:dir2:...`를 보낸다.
