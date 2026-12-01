@@ -16,15 +16,23 @@ from ..prepare import verify_bundle
 from ..provenance import canonical,sha256,digest
 
 
+def load_request(path):
+    return checked(load(path), 'request')
+
+
 def load_config(path):
     data=read_small(safe_path(path)); value=checked(loads(data),'config')
     value['profile'].setdefault('live_enabled',False)
-    if 'job_path' in value['profile']:
-        job_path_value(value['profile'])
-    for key in ('SGE_QMASTER_PORT','SGE_EXECD_PORT'):
-        if key in value['profile']['sge_client_env']:
-            require(1<=int(value['profile']['sge_client_env'][key])<=65535,'CLIENT_PORT_INVALID',exit_code=2)
+    validate_config_settings(value['profile'])
     return value,sha256(data)
+
+
+def validate_config_settings(profile):
+    if 'job_path' in profile:
+        job_path_value(profile)
+    for key in ('SGE_QMASTER_PORT','SGE_EXECD_PORT'):
+        if key in profile['sge_client_env']:
+            require(1<=int(profile['sge_client_env'][key])<=65535,'CLIENT_PORT_INVALID',exit_code=2)
 
 
 def verify_prepared_bundle(ref,expected_manifest,profile,deadline=None):
@@ -166,12 +174,26 @@ def live_gates(plan):
     return dialect['ar_detail_policy']
 
 
+def check_profile_reference(request, profile):
+    require(request['submission_profile'] == {k: profile[k] for k in ('id', 'revision')},
+            'PROFILE_REF', exit_code=2)
+
+
+def verify_request_bundle(request, config, deadline=None):
+    profile = config['profile']
+    guard_roots(profile['roots'])
+    require(request['bundle_ref'] in config['bundle_refs'], 'BUNDLE_REF', exit_code=2)
+    bundle = verify_prepared_bundle(config['bundle_refs'][request['bundle_ref']],
+                                    request['expected_manifest_sha256'], profile, deadline)
+    require(request['stage_id'] == loads(bundle.manifest_json)['identity']['stage_id'],
+            'PREPARATION_IDENTITY', exit_code=3)
+    return bundle
+
+
 def build_submission_plan(request,config_path,deadline=None):
-    checked(request,'request'); c,pin=load_config(config_path); p=c['profile']; guard_roots(p['roots'])
-    require(request['submission_profile']=={k:p[k] for k in ('id','revision')},'PROFILE_REF',exit_code=2)
-    require(request['bundle_ref'] in c['bundle_refs'],'BUNDLE_REF',exit_code=2)
-    bundle=verify_prepared_bundle(c['bundle_refs'][request['bundle_ref']],request['expected_manifest_sha256'],p,deadline)
-    require(request['stage_id']==loads(bundle.manifest_json)['identity']['stage_id'],'PREPARATION_IDENTITY',exit_code=3)
+    checked(request,'request'); c,pin=load_config(config_path); p=c['profile']
+    check_profile_reference(request, p)
+    bundle = verify_request_bundle(request, c, deadline)
     calculation=derive_calculation_key(bundle); location=derive_bundle_key(bundle,p)
     return SubmissionPlan(canonical(request),canonical(c),str(safe_path(config_path)),pin,bundle,calculation,location,
                           request_digest(bundle,p,calculation,location),canonical(execution_report(bundle,p)))

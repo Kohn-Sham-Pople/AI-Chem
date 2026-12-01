@@ -1,0 +1,164 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "operation": {
+      "const": "preview"
+    },
+    "state": {
+      "type": "string",
+      "minLength": 1,
+      "enum": [
+        "DRAFT_PREVIEW_VALID",
+        "DRAFT_PREVIEW_INVALID"
+      ]
+    },
+    "approval_status": {
+      "const": "PENDING"
+    },
+    "dispatch_allowed": {
+      "const": false
+    },
+    "draft_schema": {
+      "type": "string",
+      "minLength": 1,
+      "enum": [
+        "PASS",
+        "FAIL",
+        "NOT_CHECKED"
+      ]
+    },
+    "request_schema": {
+      "type": "string",
+      "minLength": 1,
+      "enum": [
+        "PASS",
+        "FAIL",
+        "NOT_CHECKED"
+      ]
+    },
+    "profile_reference": {
+      "type": "string",
+      "minLength": 1,
+      "enum": [
+        "PASS",
+        "FAIL",
+        "NOT_CHECKED"
+      ]
+    },
+    "bundle_verification": {
+      "type": "string",
+      "minLength": 1,
+      "enum": [
+        "PASS",
+        "FAIL",
+        "NOT_CHECKED"
+      ]
+    },
+    "execution_analysis": {
+      "type": "string",
+      "minLength": 1,
+      "enum": [
+        "COMPLETE",
+        "FAIL",
+        "NOT_CHECKED"
+      ]
+    },
+    "execution_changes": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+          },
+          "minItems": 0,
+          "maxItems": 1000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "execution_blockers": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+          },
+          "minItems": 0,
+          "maxItems": 1000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "check": {
+            "type": "string",
+            "minLength": 1,
+            "enum": [
+              "draft_schema",
+              "request_schema",
+              "profile_reference",
+              "bundle_verification",
+              "execution_analysis"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "check",
+          "code",
+          "field"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 1000
+    }
+  },
+  "required": [
+    "schema_version",
+    "operation",
+    "state",
+    "approval_status",
+    "dispatch_allowed",
+    "draft_schema",
+    "request_schema",
+    "profile_reference",
+    "bundle_verification",
+    "execution_analysis",
+    "execution_changes",
+    "execution_blockers",
+    "issues"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

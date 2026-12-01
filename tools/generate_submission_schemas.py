@@ -1,4 +1,5 @@
 """Additive submission-only schemas. Does not regenerate Step 1-2 contracts."""
+from copy import deepcopy
 import json
 from pathlib import Path
 S={'type':'string','minLength':1}; B={'type':'boolean'}; I={'type':'integer','minimum':1}
@@ -35,6 +36,23 @@ profile['required'].remove('live_enabled')  # Loader default is false, never tru
 # Missing in historical profiles; do not normalize or change their identity.
 profile['properties']['advance_reservation_policy']={'const':'disabled','default':'disabled'}
 config=obj(schema_version={'const':1},profile=profile,bundle_refs=mapping(P))
+# Preview accepts only an explicitly offline profile awaiting its entire review.
+draft_config = deepcopy(config)
+draft_profile = draft_config['properties']['profile']
+draft_profile['properties']['approval'] = obj(**{k: {'type': 'null'} for k in approval['properties']})
+draft_profile['properties']['live_enabled'] = {'const': False}
+draft_profile['required'].append('live_enabled')
+
+preview_check = enum('PASS', 'FAIL', 'NOT_CHECKED')
+preview_result = obj(
+    schema_version={'const': 1}, operation={'const': 'preview'},
+    state=enum('DRAFT_PREVIEW_VALID', 'DRAFT_PREVIEW_INVALID'),
+    approval_status={'const': 'PENDING'}, dispatch_allowed={'const': False},
+    draft_schema=preview_check, request_schema=preview_check, profile_reference=preview_check,
+    bundle_verification=preview_check, execution_analysis=enum('COMPLETE', 'FAIL', 'NOT_CHECKED'),
+    execution_changes=null(arr(ID)), execution_blockers=null(arr(ID)),
+    issues=arr(obj(check=enum('draft_schema', 'request_schema', 'profile_reference',
+                              'bundle_verification', 'execution_analysis'), code=ID, field=null(S))))
 proof_base=dict(schema_version={'const':1},cluster_id=ID,cluster_epoch=ID,owner=ID,approval=approval)
 # RQS evidence has its own version, independent of config/profile/DB v1.
 # Native OGE quotas constrain scheduler running-slot allocation, not qsub intake.
@@ -68,7 +86,7 @@ result['properties']['planned_argv']=arr(S); result['properties']['execution_blo
 stream=obj(size_bytes={'type':'integer','minimum':0,'maximum':1048576},sha256=H)
 receipt=obj(schema_version={'const':1},intent_id=ID,run_instance_id=S,token=dict(S,pattern=r'^[0-9a-f]{32}$'),cluster_id=ID,cluster_epoch=ID,owner=ID,request_digest=H,intent_sha256=H,command_digest=H,cwd_digest=H,manifest_sha256=H,
  started_at=dict(S,pattern=r'^[0-9]+(?:\.[0-9]+)?$'),finished_at=dict(S,pattern=r'^[0-9]+(?:\.[0-9]+)?$'),spawn_status=enum('SPAWN_FAILED','PROCESS_STARTED','SPAWN_UNKNOWN'),returncode=null({'type':'integer'}),signal=null(I),timed_out=B,output_overflow=B,stdout=stream,stderr=stream,parsed_job_id=null(dict(S,pattern=r'^[1-9][0-9]*$')))
-catalog=dict(dispatch_result=receipt,request=request,profile=profile,config=config,rqs=rqs,dialect=dialect,dialect_recovery_v1=dialect_v1,effective_execution=effective,live_authorization=authorization,result=result)
+catalog=dict(draft_config=draft_config,preview_result=preview_result,dispatch_result=receipt,request=request,profile=profile,config=config,rqs=rqs,dialect=dialect,dialect_recovery_v1=dialect_v1,effective_execution=effective,live_authorization=authorization,result=result)
 for folder in (Path('schemas/submission_v1'),Path('src/ai_chem_input/submission/schemas')):
  folder.mkdir(parents=True,exist_ok=True)
  for name,value in catalog.items():

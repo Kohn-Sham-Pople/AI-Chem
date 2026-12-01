@@ -15,6 +15,8 @@
 
 ## 사용자 권한으로 실행할 명령
 
+승인 필드가 null인 원본 초안은 [승인 전 preview](draft_preview.md)로 검사한다. 아래 acceptance 검사와 submit dry-run은 운영 Config 스키마를 충족하는 파일에 사용한다.
+
 리포지터리 루트에서 승인된 로컬 Python을 `AI_CHEM_PY`로 지정한다.
 `SUBMIT_CONFIG`와 `SUBMIT_REQUEST`는 비공개 저장소의 새 프로필 리비전 및 기존 d bundle을 가리킨다.
 이 단계는 실제 qsub·VASP를 호출하지 않는다.

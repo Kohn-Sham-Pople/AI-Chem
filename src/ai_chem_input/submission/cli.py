@@ -2,12 +2,13 @@ import argparse
 import json
 import sqlite3
 import sys
-from .models import EXIT,checked,result
-from .preflight import load_config
+from .models import EXIT,result
+from .preflight import load_config,load_request
+from .preview import preview
 from .service import submit,reconcile,error_result
 from .store import SubmissionStore
 from .worker import once
-from ..config import load,identifier
+from ..config import identifier
 from ..errors import InputError
 
 class Parser(argparse.ArgumentParser):
@@ -18,11 +19,17 @@ def main(argv=None):
     try:
         parser=Parser(prog='ai-chem-input submission'); sub=parser.add_subparsers(dest='operation',required=True)
         q=sub.add_parser('submit'); q.add_argument('--config',required=True); q.add_argument('--request',required=True); q.add_argument('--dry-run',action='store_true')
+        q=sub.add_parser('preview', help='inspect an offline, unapproved submission draft')
+        q.add_argument('--config', required=True); q.add_argument('--request', required=True)
         q=sub.add_parser('show'); q.add_argument('--config',required=True); q.add_argument('--request-id',required=True)
         q=sub.add_parser('reconcile'); q.add_argument('--config',required=True); q.add_argument('--intent-id',required=True)
         q=sub.add_parser('worker'); q.add_argument('--config',required=True); q.add_argument('--once',action='store_true',required=True); q.add_argument('--max-new-submissions',type=int,default=1)
         args=parser.parse_args(argv)
-        if args.operation=='submit': response=submit(checked(load(args.request),'request'),args.config,args.dry_run)
+        if args.operation=='preview':
+            response, code = preview(args.config, args.request)
+            print(json.dumps(response, sort_keys=True))
+            return code
+        if args.operation=='submit': response=submit(load_request(args.request),args.config,args.dry_run)
         elif args.operation=='reconcile': response=reconcile(identifier(args.intent_id),args.config)
         elif args.operation=='worker': response=once(args.config,args.max_new_submissions)
         else:
