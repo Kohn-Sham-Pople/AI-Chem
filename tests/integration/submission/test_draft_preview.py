@@ -187,9 +187,11 @@ def test_preview_module_entrypoint(tmp_path):
 
     request, config, _ = draft_case(tmp_path)
     before = tree(tmp_path)
+    pythonpath = [str(Path('src').resolve())]
+    pythonpath.extend(path for path in os.environ.get('PYTHONPATH', '').split(os.pathsep) if path)
     completed = subprocess.run([sys.executable, '-B', '-m', 'ai_chem_input.submission', 'preview',
                                 '--config', str(config), '--request', str(request)],
-                               env=dict(os.environ, PYTHONPATH=str(Path('src').resolve())),
+                               env=dict(os.environ, PYTHONPATH=os.pathsep.join(pythonpath)),
                                capture_output=True, check=True)
     report = checked(json.loads(completed.stdout), 'preview_result')
     assert report['state'] == 'DRAFT_PREVIEW_VALID' and not completed.stderr
