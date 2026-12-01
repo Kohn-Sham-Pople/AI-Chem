@@ -8,7 +8,7 @@ entire baseline PATH. VASP was not executed. This establishes the observed
 difference; it does not identify the writer or the executable the d-shell would
 select. Keep the private captures and their original hashes.
 
-For the installed PE wrapper, Open MPI 1.10.7 agent selection and final dry-run, see the [d-shell MPI execution-chain review](mpi_execution_chain.md).
+Job 39343 subsequently established 32 hostname ranks on node119 and selection of the direct qrsh agent. Actual agent invocation is still unknown. The full PATH measurements belong to jobs 39330/39331. The [d-shell MPI execution-chain review](mpi_execution_chain.md) records the decision rule and remaining pilot conditions.
 
 ## Origin of the prefix
 

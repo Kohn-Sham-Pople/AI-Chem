@@ -149,12 +149,10 @@ SGE client의 PATH와 별개이며 임의 env map, shell 확장 또는 `-V`를 �
 
 ## 남은 Blocker
 
-이번 Cloud 리비전은 Python 3.9.19 / SQLite 3.46.0에서 합성 테스트 **663 PASS**이며,
-기준 635개에 회귀 28개를 추가했다. 사용자 계정에서 다음 항목이 충족되면 해당 항목을 닫는다.
+기준 커밋 `96192b1`의 HPC 회귀는 **744/744 PASS**, 원본 초안은 `DRAFT_PREVIEW_VALID`, bundle은 PASS다. 현재 확인된 초안의 실행 blocker는 `EFFECTIVE_EXECUTION_UNVERIFIED`다. 작업 39343의 MPI 결과와 Pilot에 남은 조건은 [실행 체인 판정 및 최소 체크리스트](mpi_execution_chain.md)에 정리했다.
 
 | 열린 항목 | 종료 근거 |
 |---|---|
-| 새 코드의 대상 HPC 결과 | 위 target suite 통과, 실제 계정·cluster 확인 |
 | RQS·Dialect 증거 핀 | 읽을 수 있는 전체 규칙과 큐 목록, 동일 Pilot 두 캡처와 capability 검토 |
 | d 실행 환경 | 이번 정책에서 보고된 PATH 차이 해소 및 검증, 기존 라이브러리/노드 근거의 적용 범위 확인 |
 | 실제 제출 | 위 근거와 master-local state/lock 확인, 연구실 규정상 필요한 승인과 별도 d 1건 실행 권한 |
