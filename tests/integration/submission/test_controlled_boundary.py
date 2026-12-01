@@ -73,8 +73,17 @@ def site(tmp_path, monkeypatch):
     return req, config_path, profile, policy, bundle
 
 
-def test_boundary_opt_in_binds_argv_and_never_dispatches(site):
+@pytest.mark.parametrize('user_mode', [False, True], ids=['strict', 'single-user'])
+def test_boundary_opt_in_binds_argv_and_never_dispatches(site, user_mode, request):
     req, path, profile, policy, bundle = site
+    if user_mode:
+        policy, spec = request.getfixturevalue('user_policy')
+        ref = Path(spec['policy']['path'])
+        ref.write_bytes(canonical(policy))
+        spec['policy'] = pin(ref)
+        config = loads(path.read_bytes())
+        config['profile'] = profile
+        path.write_bytes(canonical(config))
     token = 'b'*32
     original = (bundle/'run.sh').read_bytes()
     b.check_plan(build_submission_plan(req, str(path)).bundle, profile)
@@ -86,8 +95,12 @@ def test_boundary_opt_in_binds_argv_and_never_dispatches(site):
                              profile['controlled_boundary']['policy']['sha256'],token,policy['manifest_sha256'])
     dry = submit(req, str(path), dry_run=True)
     assert 'BOUNDARY_HANDOFF_UNVERIFIED' in dry['execution_blockers']
-    assert {'shell_overridden', 'stdout_overridden'} <= set(dry['execution_changes'])
-    assert Path(cmd.argv[cmd.argv.index('-o')+1]).parent == Path(profile['controlled_boundary']['policy']['path']).parent
+    assert 'shell_overridden' in dry['execution_changes']
+    if user_mode:
+        assert cmd.argv[cmd.argv.index('-o')+1] == 'vasp.stdout'
+    else:
+        assert 'stdout_overridden' in dry['execution_changes']
+        assert Path(cmd.argv[cmd.argv.index('-o')+1]).parent == Path(profile['controlled_boundary']['policy']['path']).parent
     # Exercise the hard hold even with evidence and live authorizations
     # re-pinned to this exact synthetic binary-job command policy.
     from ai_chem_input.submission.preflight import profile_authorization_hash
@@ -400,3 +413,152 @@ print(verify_bundle(Path(sys.argv[2]))['manifest_sha256'])
                              str(Path(b.__file__).resolve().parents[2]), str(bundle)],
                             check=True, capture_output=True, text=True)
     assert result.stdout.strip() == request['expected_manifest_sha256']
+
+
+@pytest.fixture
+def user_policy(site):
+    import sys
+    _, _, profile, policy, _ = site
+    policy.update(mode='single_user_handoff_v1', python=pin(Path(sys.executable).resolve()),
+                  source_root=str(Path(b.__file__).parents[2]), log_dir=str(Path(policy['cwd']).parent/'reports'), preload=None,
+                  bootstrap_files=[pin(Path(b.__file__))], shell=policy['executables']['qrsh'])
+    policy['executables'].update(shell=policy['shell'], wrapper_shell=policy['shell'])
+    for role in ('shell', 'wrapper_shell', 'ssh'):
+        policy['dependencies'][role] = policy['dependencies']['qrsh']
+    spec = profile['controlled_boundary']
+    spec['mode'] = policy['mode']
+    return policy, spec
+
+
+@pytest.mark.parametrize('fault', ['none','job','payload','wrapper','preload','policy'])
+def test_single_user_child_checks_job_before_measuring(site, job, user_policy, monkeypatch, fault):
+    from ai_chem_input.submission import handoff as h
+    _, _, profile, _, bundle = site
+    policy, spec = user_policy
+    _, env, args, tmp, _ = job
+    wrapper = Path(policy['executables']['rsh']['path'])
+    wrapper.write_bytes(b'#!/bin/bash\n# synthetic wrapper only\n')
+    policy['executables']['rsh'] = pin(wrapper)
+    (tmp/'rsh').symlink_to(wrapper)
+    policy_path = Path(spec['policy']['path'])
+    policy_path.write_bytes(canonical(policy))
+    spec['policy'] = pin(policy_path)
+    pe_config = Path(env['PE_HOSTFILE']).parent/'config'
+    pe_config.write_text(pe_config.read_text().replace(args[3], spec['policy']['sha256']))
+    args[3] = spec['policy']['sha256']
+    cmd = build_qsub(profile, bundle, args[-1], args[-2])
+    assert cmd.argv[cmd.argv.index('-o')+1] == 'vasp.stdout'
+    assert cmd.argv[-6:] == tuple(args)
+    assert cmd.argv[3:7] == ('-b','y','-shell','n')
+    # Translate the synthetic SGE scratch name for filesystem checks only.
+    original_lookup = b.lookup
+    monkeypatch.setattr(b, 'lookup', lambda name, dirs: original_lookup(
+        name, [str(tmp) if d == env['TMPDIR'] else d for d in dirs]))
+    protected = b.protected_target
+    monkeypatch.setattr(b, 'protected_target', lambda path:
+        Path(policy['shell']['path']) if str(path) == '/bin/bash' else protected(path))
+    monkeypatch.setattr(b, '_SYSTEM_PRELOAD_PATH', str(tmp.parent/'preload'))
+    checked_paths = []
+    def measure(p, path, loader, *, preload):
+        checked_paths.append(path)
+        assert preload is None and loader == Path(p['loader']['path'])
+        return {}
+    monkeypatch.setattr(b, '_measure_libraries', measure)
+    if fault == 'job': pe_config.write_text(pe_config.read_text().replace('pe_slots=32','pe_slots=1'))
+    if fault == 'payload': (bundle/'run.sh').write_bytes(b'changed')
+    if fault == 'wrapper':
+        (tmp/'rsh').unlink()
+        (tmp/'rsh').symlink_to(policy['shell']['path'])
+    if fault == 'preload': Path(b._SYSTEM_PRELOAD_PATH).write_bytes(b'/unreviewed\n')
+    if fault == 'policy': args[3] = '0'*64
+    report = dict(searches={})
+    if fault == 'none':
+        h.validate(args, env, report)
+        assert checked_paths == [env['PATH']]
+        assert report['searches']['rsh']['proposed'] == str(tmp/'rsh')
+    else:
+        codes = dict(job='BOUNDARY_SPOOL_IDENTITY',payload='PACKAGE_TAMPERED',wrapper='HANDOFF_PE_WRAPPER',
+                     preload='BOUNDARY_SYSTEM_PRELOAD',policy='BOUNDARY_POLICY_CHANGED')
+        with pytest.raises(InputError) as error:
+            h.validate(args, env, report)
+        assert error.value.code == codes[fault]
+        assert not checked_paths
+
+
+@pytest.mark.parametrize('fault', ['none','master','config','cache','library','capture','unmapped','inode','extra','missing_trace'])
+def test_single_user_preload_requires_node_scope_and_mapping(user_policy, tmp_path, monkeypatch, fault):
+    from ai_chem_input.submission import handoff as h
+    policy, _ = user_policy
+    def save(name, data):
+        path = tmp_path/name
+        path.write_bytes(data)
+        return pin(path)
+    lib = save('preload.so', b'synthetic bytes')
+    config = save('site-config', os.fsencode(lib['path']) + b'\n')
+    account = save('qacct', ('jobnumber 321\nhostname '+policy['host']+'\nowner '+
+                   pwd.getpwuid(policy['uid']).pw_name+'\nqname all.q\ngranted_pe mpi_32\nslots 32\nfailed 0\nexit_status 0\n').encode())
+    maps = b''
+    policy['bootstrap_files'].append(policy['loader'])
+    for p in (lib, policy['python'], policy['loader']):
+        st = Path(p['path']).stat()
+        maps += ('1000-2000 r-xp 00000000 %x:%x %d %s\n' %
+                 (os.major(st.st_dev),os.minor(st.st_dev),st.st_ino,p['path'])).encode()
+    evidence = policy['preload'] = dict(config=config, library=lib, maps=save('maps',maps), accounting=account,
+                                        cache=save('cache-record', b'synthetic cache'))
+    capture = dict(cache_sha256=evidence['cache']['sha256'], host=policy['host'], job_id='321', config_sha256=config['sha256'], library_sha256=lib['sha256'],
+                   python_sha256=policy['python']['sha256'], maps_sha256=evidence['maps']['sha256'], accounting_sha256=account['sha256'])
+    evidence['capture'] = save('capture', canonical(capture))
+    real_config = tmp_path/'etc-preload'
+    real_config.write_bytes(Path(config['path']).read_bytes())
+    monkeypatch.setattr(b,'_SYSTEM_PRELOAD_PATH',str(real_config))
+    real_cache = tmp_path/'loader-cache'
+    real_cache.write_bytes(b'synthetic cache')
+    monkeypatch.setattr(h,'_LOADER_CACHE',str(real_cache))
+    monkeypatch.setattr(b.socket,'gethostname',lambda: policy['host'])
+    current = h.mapped_files(maps)
+    monkeypatch.setattr(h,'live_mappings',lambda: current)
+    if fault == 'master':
+        evidence['accounting'] = save('qacct',Path(account['path']).read_bytes().replace(policy['host'].encode(),b'master'))
+        capture['accounting_sha256'] = evidence['accounting']['sha256']
+        evidence['capture'] = save('capture', canonical(capture))
+    if fault == 'cache': real_cache.write_bytes(b'other cache')
+    if fault == 'config': real_config.write_bytes(b'/other\n')
+    if fault == 'library': Path(lib['path']).write_bytes(b'changed')
+    if fault == 'capture': Path(evidence['capture']['path']).write_bytes(b'{}')
+    if fault == 'unmapped': del current[lib['path']]
+    if fault == 'inode': current[lib['path']] = (0,0,0)
+    if fault == 'extra': current['/unknown.so'] = (0,0,1)
+    if fault in ('none', 'missing_trace'):
+        actual = h.node_preload(policy)
+        assert actual == Path(lib['path'])
+        if fault == 'none':
+            assert b.parse_loader_list((str(actual)+' (0x12)\n').encode(), None, preload=actual) == {}
+        else:
+            with pytest.raises(InputError, match='HANDOFF_PRELOAD_RESOLUTION'):
+                b.parse_loader_list(b'', None, preload=actual)
+    else:
+        codes = dict(cache='HANDOFF_LOADER_CACHE',master='HANDOFF_ACCOUNTING',config='HANDOFF_PRELOAD_CONFIG',library='BOUNDARY_PIN_CHANGED',
+                     capture='HANDOFF_RECORD_CHANGED',unmapped='HANDOFF_LIVE_MAPS',inode='HANDOFF_MAPPING_CHANGED',
+                     extra='HANDOFF_LIVE_MAPS')
+        with pytest.raises(InputError) as error:
+            h.node_preload(policy)
+        assert error.value.code == codes[fault]
+
+
+def test_single_user_plan_retains_live_hold(site, user_policy):
+    req, path, profile, _, bundle = site
+    policy, spec = user_policy
+    ref = Path(spec['policy']['path'])
+    ref.write_bytes(canonical(policy))
+    spec['policy'] = pin(ref)
+    config = loads(path.read_bytes())
+    config['profile'] = profile
+    path.write_bytes(canonical(config))
+    plan = build_submission_plan(req, str(path))
+    b.check_plan(plan.bundle, profile)
+    dry = submit(req, str(path), dry_run=True)
+    assert 'BOUNDARY_HANDOFF_UNVERIFIED' in dry['execution_blockers']
+    runner = FakeScheduler(profile, bundle.parent/'fake')
+    reply = submit(req, str(path), runner=runner)
+    assert not reply['dispatched_this_call'] and reply['issue_codes'] == ['LIVE_AUTHORIZATION_UNVERIFIED']
+    assert not runner.calls and not SubmissionStore(profile).all_intents()

@@ -54,7 +54,8 @@ def build_qsub(profile,bundle_path,manifest_sha,token):
         entry_options = ['-b','y','-shell','n']
         payload = [boundary['entry']['path'], boundary['entry']['sha256'],
                    boundary['policy']['path'], boundary['policy']['sha256'], token, manifest_sha]
-        output = str(Path(boundary['policy']['path']).with_name('boundary-measurement.' + token + '.log'))
+        if 'mode' not in boundary:
+            output = str(Path(boundary['policy']['path']).with_name('boundary-measurement.' + token + '.log'))
     args=['-clear','-terse',*entry_options,'-r','n','-cwd','-hard','-q','all.q','-pe','mpi_32','32',
           '-N','ac_'+token,'-j','y','-o',output,'-v',variables]
     site=profile.get('site_options',{})

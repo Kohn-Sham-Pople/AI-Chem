@@ -60,3 +60,5 @@ env -i LC_ALL=C "${AI_CHEM_PY:?}" -I -S -B -c \
 ## 이번 리비전에서 확인한 범위
 
 HPC의 803/803은 기준 커밋의 운영자 확인 결과다. Cloud 전체 합성 회귀는 804/804였다(Python 3.9.19, SQLite 3.46.0). 추가한 한 건은 격리된 새 Python에서 두 SQLite 모듈의 import를 금지하고 합성 bundle의 실제 manifest 검증을 완료한다. 별도의 Cloud 사용자 디렉터리에서 CPython 3.9.19용 확장과 SQLite 3.46.1 공유 라이브러리를 빌드해 단일 파일 import, 두 파일의 실제 메모리 매핑, 같은 프로세스의 Controller CLI import, 잘못된 해시 거부를 확인했다. 이 실험은 CentOS 6.9 현장 배포나 과학 실행에 대한 승인 기록이 아니다.
+
+후속 리비전은 단일 사용자 정적 부모와 격리 자식 사이의 검증 결과 전달, 재검증 및 비과학 셸 인계를 구현했다. 노드별 preload 자료, 빌드 명령과 남은 과학 실행 조건은 [단일 사용자 인계 리허설](single_user_handoff.md)에 정리했다.

@@ -31,8 +31,8 @@ def trusted_path(path, owners=(0,)):
     return path
 
 
-def verify_pin(pin):
-    path = trusted_path(pin['path'])
+def verify_pin(pin, *, owners=None):
+    path = trusted_path(pin['path']) if owners is None else trusted_path(pin['path'], owners)
     require(not path.stat().st_mode & (stat.S_ISUID | stat.S_ISGID), 'BOUNDARY_PRIVILEGED_FILE')
     try:
         os.getxattr(path, 'security.capability')
@@ -116,16 +116,22 @@ def elf_interpreter(path, *, static=False, needed=None):
         return interpreter
 
 
-def read_policy(path, expected):
+def read_policy(path, expected, contract='boundary_policy'):
     raw = read_small(path)
     require(sha256(raw) == expected, 'BOUNDARY_POLICY_CHANGED')
-    return checked(loads(raw), 'boundary_policy')
+    return checked(loads(raw), contract)
 
 
 def check_plan(bundle, profile):
     spec = profile['controlled_boundary']
-    policy = read_policy(spec['policy']['path'], spec['policy']['sha256'])
-    elf_interpreter(verify_pin(spec['entry']), static=True)
+    single_user = spec.get('mode') == 'single_user_handoff_v1'
+    policy = read_policy(spec['policy']['path'], spec['policy']['sha256'],
+                         'handoff_policy' if single_user else 'boundary_policy')
+    if single_user and policy['preload'] is not None:
+        from .handoff import check_capture
+        check_capture(policy)
+    entry = verify_pin(spec['entry'], owners=(0, policy['uid'])) if single_user else verify_pin(spec['entry'])
+    elf_interpreter(entry, static=True)
     check_scope(loads(bundle.resolved_json), policy)
     require(bundle.path == policy['cwd'] and bundle.manifest_sha256 == policy['manifest_sha256']
             and loads(bundle.manifest_json)['generated_files']['run.sh']['sha256'] == policy['script_sha256']
@@ -171,16 +177,19 @@ def allocation(env, policy, argv):
                     job_arg1=entry_sha, job_arg2=policy_path, job_arg3=policy_sha,
                     job_arg4=token, job_arg5=manifest)
     observed = {}
-    for line in read_small(trusted_path(spool/'config', owners)).decode('ascii').splitlines():
+    config_bytes = read_small(trusted_path(spool/'config', owners))
+    for line in config_bytes.decode('ascii').splitlines():
         key, sep, value = line.partition('=')
         if key in required:
             require(sep and key not in observed, 'BOUNDARY_SPOOL_IDENTITY')
             observed[key] = value
     require(observed == required, 'BOUNDARY_SPOOL_IDENTITY')
-    rows = read_small(pe, 65536).decode('ascii').splitlines()
+    pe_bytes = read_small(pe, 65536)
+    rows = pe_bytes.decode('ascii').splitlines()
     require(len(rows) == 1 and len(rows[0].split()) == 4
             and rows[0].split()[:3] == [host, '32', 'all.q@'+host], 'BOUNDARY_ALLOCATION')
-    require(read_small(directory/'machines', 65536).decode('ascii').splitlines() == [host]*32,
+    machine_bytes = read_small(directory/'machines', 65536)
+    require(machine_bytes.decode('ascii').splitlines() == [host]*32,
             'BOUNDARY_MACHINEFILE')
     dynamic = set(expected) | {'JOB_ID','PE_HOSTFILE','PATH','LD_LIBRARY_PATH'}
     for key, value in dict(TMP=tmp, REQUEST=expected['JOB_NAME'], REQNAME=expected['JOB_NAME'],
@@ -202,6 +211,7 @@ def allocation(env, policy, argv):
     require(sha256(resolved) == verified['manifest']['payload_files']['provenance/resolved_config.json']['sha256'],
             'BOUNDARY_BUNDLE')
     check_scope(loads(resolved), policy)
+    return [sha256(data) for data in (config_bytes, pe_bytes, machine_bytes)]
 
 
 def lookup(name, directories):
@@ -222,7 +232,7 @@ def lookup(name, directories):
     return None
 
 
-def compare_search(env, policy, searches):
+def compare_search(env, policy, searches, *, preserve_pe_wrapper=False):
     restored = job_path_value(policy)
     require(env['PATH'] == env['TMPDIR'] + ':' + restored, 'BOUNDARY_PATH_ORDER')
     require(env.get('LD_LIBRARY_PATH') == job_path_value({'job_path':policy['library_path']}),
@@ -230,7 +240,7 @@ def compare_search(env, policy, searches):
     for directory in policy['job_path'] + policy['library_path']:
         require(trusted_path(directory).is_dir(), 'BOUNDARY_PATH_DIRECTORY')
     for name, pin in policy['executables'].items():
-        if name == 'vasp_ncl':  # reviewed absolute operand in the original script
+        if name in ('vasp_ncl', 'shell', 'wrapper_shell'):  # reviewed absolute operand in the original script
             require(os.access(verify_pin(pin), os.X_OK), 'BOUNDARY_EXECUTABLE')
             continue
         extra = []
@@ -242,6 +252,13 @@ def compare_search(env, policy, searches):
         after = lookup(name, policy['job_path'] + extra)
         searches[name] = dict(observed=None if before is None else str(before),
                               proposed=None if after is None else str(after))
+        if preserve_pe_wrapper and name == 'rsh':
+            wrapper = safe_path(env['TMPDIR'])/'rsh'
+            require(pin and before == wrapper and wrapper.is_symlink()
+                    and os.readlink(wrapper) == pin['path'] and os.access(verify_pin(pin), os.X_OK),
+                    'HANDOFF_PE_WRAPPER')
+            searches[name]['proposed'] = str(before)
+            continue
         require(before == after, 'BOUNDARY_LOOKUP_CHANGED', name)
         if pin is None:
             require(after is None, 'BOUNDARY_UNEXPECTED_EXECUTABLE', name)
@@ -249,16 +266,21 @@ def compare_search(env, policy, searches):
             require(after is not None and protected_target(after) == verify_pin(pin),
                     'BOUNDARY_EXECUTABLE', name)
         # This is a point-in-time observation, not a lifetime immutability proof.
-    return restored
+    return env['PATH'] if preserve_pe_wrapper else restored
 
 
-def parse_loader_list(raw, loader):
+def parse_loader_list(raw, loader, *, preload=None):
     paths = {}
     loader_seen = False
+    preload_seen = False
     for line in raw.decode('ascii').splitlines():
         entry = re.fullmatch(r'\s*(?:(\S+) => )?(\S+) \(0x[0-9a-fA-F]+\)\s*', line)
         require(entry, 'BOUNDARY_LOADER_OUTPUT')
         name, path = entry.groups()
+        if preload is not None and path == str(preload) and name in (None, str(preload), preload.name):
+            require(not preload_seen, 'HANDOFF_PRELOAD_RESOLUTION')
+            preload_seen = True
+            continue
         if name is None and path == 'linux-vdso.so.1':
             continue
         # glibc may print PT_INTERP by itself or as an absolute name => loader.
@@ -270,6 +292,7 @@ def parse_loader_list(raw, loader):
         require(re.fullmatch(r'[A-Za-z0-9_+.-]+', name) and path.startswith('/')
                 and name not in paths, 'BOUNDARY_LOADER_OUTPUT')
         paths[name] = str(Path(path).resolve(strict=True))
+    require(preload is None or preload_seen, 'HANDOFF_PRELOAD_RESOLUTION')
     return paths
 
 
@@ -331,14 +354,23 @@ def check_libraries(policy, restored):
     loader = verify_pin(policy['loader'])
     require(not os.path.lexists(_SYSTEM_PRELOAD_PATH) or
             not read_small(trusted_path(_SYSTEM_PRELOAD_PATH)).strip(), 'BOUNDARY_SYSTEM_PRELOAD')
+    return _measure_libraries(policy, restored, loader)
+
+
+def _measure_libraries(policy, probe_path, loader, *, preload=None):
     measured = {}
     for role, closure in policy['dependencies'].items():
+        if role == 'ssh' and policy['executables'][role] is None:
+            require(closure is None, 'BOUNDARY_LIBRARY_RESOLUTION', role)
+            continue
+        require(closure, 'BOUNDARY_EMPTY_CLOSURE')
         target = verify_pin(policy['executables'][role])
         needed = set()
+        if preload is not None:
+            elf_interpreter(preload, needed=needed)
         interp = elf_interpreter(target, needed=needed)
         require(interp == '/lib64/ld-linux-x86-64.so.2' and protected_target(interp) == loader,
                 'BOUNDARY_ELF_INTERPRETER')
-        require(closure, 'BOUNDARY_EMPTY_CLOSURE')
         pins = {name:str(verify_pin(pin)) for name,pin in closure.items()}
         for dependency in set(pins.values()):
             elf_interpreter(dependency, needed=needed)
@@ -349,9 +381,9 @@ def check_libraries(policy, restored):
         # Fresh environment; restored PATH is limited to this loader measurement.
         probe = subprocess.run([str(loader), '--list', str(target)], cwd='/', stdin=subprocess.DEVNULL,
                                capture_output=True, timeout=10, check=False,
-                               env=dict(LC_ALL='C', PATH=restored, LD_LIBRARY_PATH=':'.join(policy['library_path'])))
+                               env=dict(LC_ALL='C', PATH=probe_path, LD_LIBRARY_PATH=':'.join(policy['library_path'])))
         require(probe.returncode == 0 and not probe.stderr, 'BOUNDARY_LIBRARY_RESOLUTION', role)
-        observed = parse_loader_list(probe.stdout, loader)
+        observed = parse_loader_list(probe.stdout, loader, preload=preload)
         require(observed == pins, 'BOUNDARY_LIBRARY_RESOLUTION', role)
         measured[role] = observed
     return measured

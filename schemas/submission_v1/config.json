@@ -494,6 +494,9 @@
                 "sha256"
               ],
               "additionalProperties": false
+            },
+            "mode": {
+              "const": "single_user_handoff_v1"
             }
           },
           "required": [

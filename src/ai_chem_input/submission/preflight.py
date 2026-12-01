@@ -118,7 +118,9 @@ def execution_report(bundle,profile):
         from .boundary import check_plan
         # This revision measures on-node resolution. It has no scientific handoff.
         blockers.append('BOUNDARY_HANDOFF_UNVERIFIED')
-        changes.update(('shell_overridden', 'stdout_overridden'))
+        changes.add('shell_overridden')
+        if 'mode' not in profile['controlled_boundary']:
+            changes.add('stdout_overridden')
         try:
             check_plan(bundle, profile)
         except InputError as error:

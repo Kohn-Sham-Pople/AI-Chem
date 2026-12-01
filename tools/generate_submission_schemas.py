@@ -47,6 +47,22 @@ boundary_policy = obj(
         ssh=null(boundary_pin), rsh=null(boundary_pin), orted=boundary_pin, vasp_ncl=boundary_pin),
     loader=boundary_pin, dependencies=obj(mpirun=mapping(boundary_pin), vasp_ncl=mapping(boundary_pin),
                                           orted=mapping(boundary_pin), qrsh=mapping(boundary_pin)))
+# Omitted mode retains the original strict direct-entry contract.
+profile['properties']['controlled_boundary']['properties']['mode'] = {'const':'single_user_handoff_v1'}
+handoff_policy = deepcopy(boundary_policy)
+handoff_fields = handoff_policy['properties']
+handoff_fields['mode'] = {'const':'single_user_handoff_v1'}
+handoff_fields.update(python=boundary_pin, source_root=path_component, log_dir=path_component, shell=boundary_pin,
+    bootstrap_files=arr(boundary_pin,1), preload=null(obj(library=boundary_pin, config=boundary_pin, cache=boundary_pin,
+    maps=boundary_pin, accounting=boundary_pin, capture=boundary_pin)))
+for role in ('shell', 'wrapper_shell'):
+    handoff_fields['executables']['properties'][role] = boundary_pin
+    handoff_fields['executables']['required'].append(role)
+    handoff_fields['dependencies']['properties'][role] = mapping(boundary_pin)
+    handoff_fields['dependencies']['required'].append(role)
+handoff_fields['dependencies']['properties']['ssh'] = null(mapping(boundary_pin))
+handoff_fields['dependencies']['required'].append('ssh')
+handoff_policy['required'] = list(handoff_fields)
 config=obj(schema_version={'const':1},profile=profile,bundle_refs=mapping(P))
 # Preview accepts only an explicitly offline profile awaiting its entire review.
 draft_config = deepcopy(config)
@@ -98,7 +114,7 @@ result['properties']['planned_argv']=arr(S); result['properties']['execution_blo
 stream=obj(size_bytes={'type':'integer','minimum':0,'maximum':1048576},sha256=H)
 receipt=obj(schema_version={'const':1},intent_id=ID,run_instance_id=S,token=dict(S,pattern=r'^[0-9a-f]{32}$'),cluster_id=ID,cluster_epoch=ID,owner=ID,request_digest=H,intent_sha256=H,command_digest=H,cwd_digest=H,manifest_sha256=H,
  started_at=dict(S,pattern=r'^[0-9]+(?:\.[0-9]+)?$'),finished_at=dict(S,pattern=r'^[0-9]+(?:\.[0-9]+)?$'),spawn_status=enum('SPAWN_FAILED','PROCESS_STARTED','SPAWN_UNKNOWN'),returncode=null({'type':'integer'}),signal=null(I),timed_out=B,output_overflow=B,stdout=stream,stderr=stream,parsed_job_id=null(dict(S,pattern=r'^[1-9][0-9]*$')))
-catalog=dict(boundary_policy=boundary_policy,draft_config=draft_config,preview_result=preview_result,dispatch_result=receipt,request=request,profile=profile,config=config,rqs=rqs,dialect=dialect,dialect_recovery_v1=dialect_v1,effective_execution=effective,live_authorization=authorization,result=result)
+catalog=dict(handoff_policy=handoff_policy,boundary_policy=boundary_policy,draft_config=draft_config,preview_result=preview_result,dispatch_result=receipt,request=request,profile=profile,config=config,rqs=rqs,dialect=dialect,dialect_recovery_v1=dialect_v1,effective_execution=effective,live_authorization=authorization,result=result)
 for folder in (Path('schemas/submission_v1'),Path('src/ai_chem_input/submission/schemas')):
  folder.mkdir(parents=True,exist_ok=True)
  for name,value in catalog.items():
