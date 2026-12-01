@@ -19,6 +19,8 @@ from ..provenance import sha256
 from .models import checked
 from .sge import job_path_value
 
+_SYSTEM_PRELOAD_PATH = '/etc/ld.so.preload'
+
 
 def trusted_path(path, owners=(0,)):
     """Pinned objects use canonical paths in a site-protected deployment."""
@@ -327,8 +329,8 @@ def closed_search(directories, pins):
 
 def check_libraries(policy, restored):
     loader = verify_pin(policy['loader'])
-    require(not os.path.lexists('/etc/ld.so.preload') or
-            not read_small(trusted_path('/etc/ld.so.preload')).strip(), 'BOUNDARY_SYSTEM_PRELOAD')
+    require(not os.path.lexists(_SYSTEM_PRELOAD_PATH) or
+            not read_small(trusted_path(_SYSTEM_PRELOAD_PATH)).strip(), 'BOUNDARY_SYSTEM_PRELOAD')
     measured = {}
     for role, closure in policy['dependencies'].items():
         target = verify_pin(policy['executables'][role])

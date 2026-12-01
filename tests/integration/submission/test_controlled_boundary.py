@@ -255,8 +255,25 @@ def test_library_search_never_guesses_system_fallback(site,fault):
             b.closed_search([directory],pins)
 
 
+@pytest.fixture
+def system_preload(tmp_path, monkeypatch):
+    path = tmp_path/'ld.so.preload'
+    path.touch()
+    monkeypatch.setattr(b, '_SYSTEM_PRELOAD_PATH', path)
+    return path
+
+
+def test_nonempty_system_preload_rejects_before_loader_probe(site, system_preload, monkeypatch):
+    _, _, _, policy, _ = site
+    system_preload.write_bytes(b'/synthetic/preload.so\n')
+    monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: pytest.fail('loader probe was invoked'))
+    with pytest.raises(InputError) as error:
+        b.check_libraries(policy, policy['job_path'][0])
+    assert error.value.code == 'BOUNDARY_SYSTEM_PRELOAD'
+
+
 @pytest.mark.parametrize('fault',['none','changed_lib','interpreter','extra_lib','not_found','duplicate','stderr','failed'])
-def test_loader_probe_rejects_unpinned_resolution(site,monkeypatch,fault):
+def test_loader_probe_rejects_unpinned_resolution(site,system_preload,monkeypatch,fault):
     _,_,_,p,_=site
     interp = Path(p['loader']['path'])
     lib=Path(p['library_path'][0])/'libok.so'
@@ -276,18 +293,30 @@ def test_loader_probe_rejects_unpinned_resolution(site,monkeypatch,fault):
         assert argv[:2]==[str(interp),'--list']
         assert kwargs['env']==dict(LC_ALL='C',PATH=p['job_path'][0],LD_LIBRARY_PATH=str(lib.parent))
         output = ('libok.so => '+str(lib)+' (0x1000)\n').encode()
-        if fault=='extra_lib': output+=b'other.so => /other (0x2000)\n'
+        if fault=='extra_lib': output+=('other.so => '+str(lib)+' (0x2000)\n').encode()
         if fault=='not_found': output=b'libok.so => not found\n'
         if fault=='duplicate': output+=output
         return subprocess.CompletedProcess(argv,int(fault=='failed'),output,b'bad' if fault=='stderr' else b'')
     monkeypatch.setattr(subprocess,'run',trace)
     if fault=='none':
-        b.check_libraries(p,p['job_path'][0])
-        assert len(calls)==4
+        measured = b.check_libraries(p,p['job_path'][0])
+        roles = ('mpirun','qrsh','vasp_ncl','orted')
+        assert measured == {role:{'libok.so':str(lib)} for role in roles}
+        assert sorted(call[2] for call in calls) == sorted(p['executables'][role]['path'] for role in roles)
     else:
-        with pytest.raises((InputError,OSError)):
+        expected = {
+            'changed_lib':'BOUNDARY_PIN_CHANGED',
+            'interpreter':'BOUNDARY_ELF_INTERPRETER',
+            'extra_lib':'BOUNDARY_LIBRARY_RESOLUTION',
+            'not_found':'BOUNDARY_LOADER_OUTPUT',
+            'duplicate':'BOUNDARY_LOADER_OUTPUT',
+            'stderr':'BOUNDARY_LIBRARY_RESOLUTION',
+            'failed':'BOUNDARY_LIBRARY_RESOLUTION',
+        }
+        with pytest.raises(InputError) as error:
             b.check_libraries(p,p['job_path'][0])
-        if fault in ('changed_lib','interpreter'): assert not calls
+        assert error.value.code == expected[fault]
+        assert len(calls) == (0 if fault in ('changed_lib','interpreter') else 1)
 
 
 def test_measured_runtime_still_stops_before_science(site,job,monkeypatch,capsys):
