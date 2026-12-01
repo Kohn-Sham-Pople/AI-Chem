@@ -35,6 +35,18 @@ profile['properties']['live_enabled']['default']=False
 profile['required'].remove('live_enabled')  # Loader default is false, never true.
 # Missing in historical profiles; do not normalize or change their identity.
 profile['properties']['advance_reservation_policy']={'const':'disabled','default':'disabled'}
+# Opt-in node boundary. Changing either pin changes the submission profile.
+boundary_pin = obj(path=path_component, sha256=H)
+profile['properties']['controlled_boundary'] = obj(entry=boundary_pin, policy=boundary_pin)
+boundary_policy = obj(
+    schema_version={'const':1}, mode={'const':'single_node_d_hold_v1'}, host=ID, uid=I,
+    cluster_root=path_component, cell=ID, arch=ID, active_jobs=path_component,
+    spool_uid={'type':'integer','minimum':0}, cwd=path_component, manifest_sha256=H,
+    script_sha256=H, job_path=arr(path_component,1), library_path=arr(path_component,1),
+    fixed_environment=mapping({'type':'string'}), executables=obj(mpirun=boundary_pin, qrsh=boundary_pin,
+        ssh=null(boundary_pin), rsh=null(boundary_pin), orted=boundary_pin, vasp_ncl=boundary_pin),
+    loader=boundary_pin, dependencies=obj(mpirun=mapping(boundary_pin), vasp_ncl=mapping(boundary_pin),
+                                          orted=mapping(boundary_pin), qrsh=mapping(boundary_pin)))
 config=obj(schema_version={'const':1},profile=profile,bundle_refs=mapping(P))
 # Preview accepts only an explicitly offline profile awaiting its entire review.
 draft_config = deepcopy(config)
@@ -86,7 +98,7 @@ result['properties']['planned_argv']=arr(S); result['properties']['execution_blo
 stream=obj(size_bytes={'type':'integer','minimum':0,'maximum':1048576},sha256=H)
 receipt=obj(schema_version={'const':1},intent_id=ID,run_instance_id=S,token=dict(S,pattern=r'^[0-9a-f]{32}$'),cluster_id=ID,cluster_epoch=ID,owner=ID,request_digest=H,intent_sha256=H,command_digest=H,cwd_digest=H,manifest_sha256=H,
  started_at=dict(S,pattern=r'^[0-9]+(?:\.[0-9]+)?$'),finished_at=dict(S,pattern=r'^[0-9]+(?:\.[0-9]+)?$'),spawn_status=enum('SPAWN_FAILED','PROCESS_STARTED','SPAWN_UNKNOWN'),returncode=null({'type':'integer'}),signal=null(I),timed_out=B,output_overflow=B,stdout=stream,stderr=stream,parsed_job_id=null(dict(S,pattern=r'^[1-9][0-9]*$')))
-catalog=dict(draft_config=draft_config,preview_result=preview_result,dispatch_result=receipt,request=request,profile=profile,config=config,rqs=rqs,dialect=dialect,dialect_recovery_v1=dialect_v1,effective_execution=effective,live_authorization=authorization,result=result)
+catalog=dict(boundary_policy=boundary_policy,draft_config=draft_config,preview_result=preview_result,dispatch_result=receipt,request=request,profile=profile,config=config,rqs=rqs,dialect=dialect,dialect_recovery_v1=dialect_v1,effective_execution=effective,live_authorization=authorization,result=result)
 for folder in (Path('schemas/submission_v1'),Path('src/ai_chem_input/submission/schemas')):
  folder.mkdir(parents=True,exist_ok=True)
  for name,value in catalog.items():

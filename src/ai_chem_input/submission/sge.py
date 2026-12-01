@@ -1,6 +1,7 @@
 """Versioned SGE fixture dialect. Unconfirmed local dialects cannot dispatch."""
 import datetime
 import math
+from pathlib import Path
 import re
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo,ZoneInfoNotFoundError
@@ -43,14 +44,24 @@ def build_qsub(profile,bundle_path,manifest_sha,token):
     variables = 'AI_CHEM_RUN_TOKEN='+token+',AI_CHEM_MANIFEST_SHA256='+manifest_sha
     if 'job_path' in profile:
         variables += ',PATH=' + job_path_value(profile)
-    args=['-clear','-terse','-b','n','-S','/bin/bash','-r','n','-cwd','-hard','-q','all.q','-pe','mpi_32','32',
-          '-N','ac_'+token,'-j','y','-o','vasp.stdout','-v',variables,'./run.sh']
+    entry_options = ['-b','n','-S','/bin/bash']
+    payload = ['./run.sh']
+    output = 'vasp.stdout'
+    if 'controlled_boundary' in profile:
+        boundary = profile['controlled_boundary']
+        require('job_path' in profile, 'BOUNDARY_PROFILE', exit_code=4)
+        # Direct binary entry, with the same explicit scheduler resource request.
+        entry_options = ['-b','y','-shell','n']
+        payload = [boundary['entry']['path'], boundary['entry']['sha256'],
+                   boundary['policy']['path'], boundary['policy']['sha256'], token, manifest_sha]
+        output = str(Path(boundary['policy']['path']).with_name('boundary-measurement.' + token + '.log'))
+    args=['-clear','-terse',*entry_options,'-r','n','-cwd','-hard','-q','all.q','-pe','mpi_32','32',
+          '-N','ac_'+token,'-j','y','-o',output,'-v',variables]
     site=profile.get('site_options',{})
-    extra=[]
     for key,flag in (('project','-P'),('account','-A')):
-        if site.get(key): extra.extend([flag,site[key]])
-    if site.get('walltime'): extra.extend(['-l','h_rt='+site['walltime']])
-    args[-1:-1]=extra
+        if site.get(key): args.extend([flag,site[key]])
+    if site.get('walltime'): args.extend(['-l','h_rt='+site['walltime']])
+    args.extend(payload)
     return command(profile,'qsub',bundle_path,args)
 
 

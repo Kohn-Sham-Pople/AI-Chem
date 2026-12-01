@@ -114,6 +114,17 @@ def execution_report(bundle,profile):
             source[flag]=words[1:]
             if flag not in ('-S','-V','-cwd','-q','-pe','-N','-j','-o','-r','-l','-P','-A'):
                 blockers.append('SCRIPT_DIRECTIVE_UNVERIFIED')
+    if 'controlled_boundary' in profile:
+        from .boundary import check_plan
+        # This revision measures on-node resolution. It has no scientific handoff.
+        blockers.append('BOUNDARY_HANDOFF_UNVERIFIED')
+        changes.update(('shell_overridden', 'stdout_overridden'))
+        try:
+            check_plan(bundle, profile)
+        except InputError as error:
+            blockers.append(error.code)
+        except (OSError, ValueError, KeyError, TypeError):
+            blockers.append('BOUNDARY_PLAN_UNVERIFIED')
     if 'job_path' in profile: changes.add('job_path_exported')
     if '-V' in source: changes.add('export_all_removed')
     queue=source.get('-q',[])

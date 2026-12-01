@@ -63,3 +63,7 @@ PYTHONPATH="${PWD}/src${PYTHONPATH:+:${PYTHONPATH}}" "${AI_CHEM_PY:?}" -B -m ai_
 `DRY_RUN_VALID`는 제출 계획을 구성했다는 의미다. `execution_blockers`와 `dispatch_allowed=false`를 함께 읽는다. 운영용 d-shell 1건은 과학 실행 게이트가 해소되고 기존 RQS·AR·admission·fence 조건 및 현장의 별도 Pilot 승인이 충족된 뒤에만 진행한다.
 
 **회귀 결과.** 운영자가 기준 커밋 `96192b19119f4f322d0e6a86a63874778b3a667c`에서 확인한 HPC 전체 합성 회귀는 744/744 PASS다. 이번 문서 변경 후 Cloud 전체 회귀도 744/744 PASS였다(Python 3.9.19, SQLite 3.46.0). 기존 회귀는 정확히 하나의 TMPDIR 접두어가 확인돼도 제출 게이트가 차단되는 경우와, 쓰기 가능한 scratch의 실행 파일·링크가 launcher를 가리는 경우를 포함한다. [회귀 테스트](../../tests/integration/submission/test_hpc_acceptance.py)
+
+## 단일 노드 경계 구현 후속
+
+직접 바이너리 진입과 노드 측 탐색 검사가 추가됐다. 39343의 관측 범위와 현재 과학 실행 판정은 그대로다. 새 옵트인 모드의 정지 조건과 인계에 필요한 증거는 [실행 경계 운영 절차](controlled_boundary.md)에 정리했다.
