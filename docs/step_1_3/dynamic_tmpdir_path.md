@@ -8,6 +8,8 @@ entire baseline PATH. VASP was not executed. This establishes the observed
 difference; it does not identify the writer or the executable the d-shell would
 select. Keep the private captures and their original hashes.
 
+For the installed PE wrapper, Open MPI 1.10.7 agent selection and final dry-run, see the [d-shell MPI execution-chain review](mpi_execution_chain.md).
+
 ## Origin of the prefix
 
 The public Grid Engine 6.2u5 execution daemon obtains the scratch directory
