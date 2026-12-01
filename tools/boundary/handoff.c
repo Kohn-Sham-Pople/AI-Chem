@@ -6,7 +6,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <openssl/sha.h>
+#include "sha256.h"
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,18 +45,20 @@ static int exact_path(const char *path, int directory, int site)
 
 static int digest_matches(const char *path, const char *expected)
 {
-    unsigned char buffer[32768], digest[SHA256_DIGEST_LENGTH];
-    char hex[2 * SHA256_DIGEST_LENGTH + 1];
-    SHA256_CTX ctx;
+    unsigned char buffer[32768], digest[32];
+    char hex[2 * sizeof digest + 1];
+    struct sha256 ctx;
     int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) return 0;
     struct stat st;
-    int ok = !fstat(fd, &st) && S_ISREG(st.st_mode) && SHA256_Init(&ctx);
+    int ok = !fstat(fd, &st) && S_ISREG(st.st_mode);
+    sha256_init(&ctx);
     ssize_t count = 0;
     while (ok && (count = read(fd, buffer, sizeof buffer)) > 0)
-        ok = SHA256_Update(&ctx, buffer, (size_t)count);
+        ok = sha256_update(&ctx, buffer, (size_t)count);
     close(fd);
-    if (!ok || count < 0 || !SHA256_Final(digest, &ctx)) return 0;
+    if (!ok || count < 0) return 0;
+    sha256_sum(&ctx, digest);
     for (size_t i = 0; i < sizeof digest; ++i)
         snprintf(hex + 2*i, 3, "%02x", (unsigned)digest[i]);
     return !strcmp(hex, expected);

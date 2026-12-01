@@ -39,7 +39,7 @@ PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}" \
   "${AI_CHEM_PY:?}" -B tests/native/handoff_smoke.py
 ```
 
-대상 노드와 호환되는 C99 컴파일러, 정적 libc·libcrypto 및 OpenSSL SHA256 헤더가 필요하다. 아래는 검토한 정책으로 배포 후보를 빌드하는 명령이다. 알려지지 않은 정책의 해시를 즉석에서 기대값으로 삼지 않는다. `BUILD_DIR`는 새 전용 빌드 디렉터리다. 명령은 scheduler를 호출하지 않는다.
+대상 노드와 호환되는 C99 컴파일러와 정적 시스템 라이브러리(libc, librt)가 필요하다. 파일 해시는 musl 1.2.5에서 가져온 FIPS 180-4 SHA-256 구현으로 계산한다. 네이티브 검사는 표준 벡터, Python hashlib 비교, 정적 ELF 세그먼트 검사와 기존 인계 시나리오 10개를 수행한다. 아래는 검토한 정책으로 배포 후보를 빌드하는 명령이다. 알려지지 않은 정책의 해시를 즉석에서 기대값으로 삼지 않는다. `BUILD_DIR`는 새 전용 빌드 디렉터리다. 명령은 scheduler를 호출하지 않는다.
 
 ```sh
 (
@@ -49,8 +49,8 @@ PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}" \
   PYTHONPATH="$PWD/src" "${AI_CHEM_PY:?}" -B tools/boundary/build_handoff_header.py \
     --policy "${HANDOFF_POLICY:?}" --sha256 "${HANDOFF_POLICY_SHA256:?}" \
     > "$BUILD_DIR/handoff_release.h"
-  cc -std=c99 -Wall -Wextra -Werror -static -DOPENSSL_API_COMPAT=0x10000000L \
-    -I "$BUILD_DIR" tools/boundary/handoff.c -lcrypto -ldl -lpthread -lrt \
+  cc -std=c99 -Wall -Wextra -Werror -static \
+    -I "$BUILD_DIR" tools/boundary/handoff.c -lrt \
     -o "$BUILD_DIR/ai-chem-handoff"
   readelf -lW "$BUILD_DIR/ai-chem-handoff"
   sha256sum "$BUILD_DIR/ai-chem-handoff"
