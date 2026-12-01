@@ -382,3 +382,21 @@ def test_loader_absolute_interpreter_record(site, fault):
     else:
         with pytest.raises(InputError, match='BOUNDARY_LOADER_OUTPUT'):
             b.parse_loader_list((row * (2 if fault == 'duplicate' else 1)).encode(), loader)
+
+
+def test_isolated_node_verifies_bundle_without_sqlite(site):
+    import sys
+    request, _, _, _, bundle = site
+    program = """
+import sys
+from pathlib import Path
+sys.modules['_sqlite3'] = sys.modules['sqlite3'] = None
+sys.path.insert(0, sys.argv[1])
+from ai_chem_input.submission import boundary
+from ai_chem_input.prepare import verify_bundle
+print(verify_bundle(Path(sys.argv[2]))['manifest_sha256'])
+"""
+    result = subprocess.run([sys.executable, '-I', '-S', '-B', '-c', program,
+                             str(Path(b.__file__).resolve().parents[2]), str(bundle)],
+                            check=True, capture_output=True, text=True)
+    assert result.stdout.strip() == request['expected_manifest_sha256']

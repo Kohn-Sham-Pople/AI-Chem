@@ -55,3 +55,5 @@ PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}" \
 - **경계의 수명을 실행까지 연장한다.** 현장 OGE의 직접 바이너리 진입, 읽기 가능한 보호된 spool, 보호된 코드 배포를 확인한다. 원본 run.sh·shell·helpers·machinefile과 사용되는 라이브러리/MCA 구성은 검증 후 launcher 또는 rank가 열 때까지 동일해야 한다. 작업 계정이 다시 쓸 수 있는 파일·디렉터리에 대한 순간 측정만으로는 이 조건을 충족할 수 없다. 읽기 전용 스냅샷이나 동등한 강제 수단을 해당 실행 단계에서 검증하고, 실제 도달하는 역할별 로드 경로를 baseline과 연결해야 한다. 현재 구현에는 이 인계 단계가 없다.
 - **현장 확인이 더 필요할 때** 기존 기록에 없는 항목만, 별도 허용된 비과학 진단에서 측정한다. 실제 할당에서 native entry로 시작한 기록, execd/accounting identity, 원본 stdout과 배포 핀을 연결해 보존한다. 종료 코드 4는 의도된 중단이다. 사용자 권한으로 확인할 수 없는 전제는 미해결로 기록한다.
 - **파일럿 판정.** 위 조건을 강제하는 인계 구현과 실패 테스트가 갖춰진 이후, 범위를 고정한 Effective Execution 검토와 현장의 실제 1건 승인이 필요하다. 기존 RQS·Dialect·AR·320슬롯 admission·identity·dispatch fence를 모두 통과한 Controller 경로만 사용한다. 이번 릴리스에서 과학 PATH 복원과 d-shell 제출은 PENDING이다.
+
+사용자 소유 Python만 제공되는 환경의 배포 판단, SQLite 격리 확인 명령 및 별도 과학 인계 설계는 [단일 사용자 배포 결정](user_deployment.md)에 정리했다.
