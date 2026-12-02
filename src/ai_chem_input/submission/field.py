@@ -1,0 +1,88 @@
+"""Closed payload and node checks for the two instrumented, non-scientific field legs."""
+import os
+from pathlib import Path
+import subprocess
+
+from . import boundary as b
+from .sge import job_path_value
+from ..config import loads
+from ..errors import require
+from ..paths import read_small
+from ..provenance import sha256
+
+MODE = 'node134_rehearsal_v1'
+FILES = {
+    'run.sh': 'e9c275951b7db44c6050ed4a1d0ddb49235ea1cb8af1a37211901f3f2d23cae5',
+    'provenance/observe_field.sh': 'a0bb255f0cac13c4f915f185f09b941ce55179d27f9ff6811443aaf0169676d3',
+    'provenance/observe_field.py': '980541b8ab5fbc07faaefde955cecb1d0a132598b2e38c933d78d6b93fdb2ecd',
+}
+MANIFEST = dict(mode=MODE, payload_files={k: dict(sha256=v) for k, v in FILES.items()})
+
+
+def fence_path(profile, leg):
+    return Path(profile['roots']['lock']) / ('node134-field-v1-' + leg + '.fence')
+
+
+def guard_live_admission(profile):
+    """Also cover a manual field submission still invisible to qstat."""
+    for leg in ('script', 'direct'):
+        fence = fence_path(profile, leg)
+        if os.path.lexists(fence):
+            terminal = fence.with_suffix('.terminal')
+            require(terminal.is_file() and read_small(terminal) == sha256(read_small(fence)).encode('ascii'),
+                    'FIELD_REHEARSAL_IN_PROGRESS', exit_code=4)
+
+
+def verify_payload(policy):
+    cwd = b.trusted_path(policy['cwd'], (0, os.getuid()))
+    raw = read_small(cwd/'provenance/manifest.json')
+    require(policy['mode'] == MODE and policy['script_sha256'] == FILES['run.sh']
+            and sha256(raw) == policy['manifest_sha256'] and loads(raw) == MANIFEST
+            and {str(p.relative_to(cwd)) for p in cwd.rglob('*')}
+            == set(FILES) | {'provenance', 'provenance/manifest.json'}, 'FIELD_PAYLOAD')
+    for name, digest in FILES.items():
+        b.verify_pin(dict(path=str(cwd/name), sha256=digest), owners=(0, os.getuid()))
+
+
+def field_environment(env, policy, entry, token):
+    output = str(Path(policy['log_dir'])/(token + '.out'))
+    expected = dict(BASH_ENV=str(Path(policy['cwd'])/'provenance/observe_field.sh'),
+                    AI_CHEM_FIELD_PY=policy['python']['path'])
+    require(all(env.get(k) == v for k, v in expected.items()), 'FIELD_OBSERVER')
+    for key, allowed in dict(JOB_SCRIPT=[entry], SGE_STDOUT_PATH=[output],
+                             SGE_STDERR_PATH=[output, str(Path(policy['cwd']) /
+                             ('ac_' + token + '.e' + env['JOB_ID']))]).items():
+        if key in env:
+            require(env[key] in allowed, 'FIELD_SGE_ENV', key)
+            expected[key] = env[key]
+    return expected
+
+
+def validate_node(env, policy, report):
+    require(not os.path.lexists('/etc/ld.so.preload'), 'BOUNDARY_SYSTEM_PRELOAD')
+    cache = dict(path='/etc/ld.so.cache', sha256=policy['cache_sha256'])
+    require(cache in policy['bootstrap_files'], 'FIELD_CACHE')
+    b.verify_pin(cache)
+    require(env['PATH'] == env['TMPDIR'] + ':' + job_path_value(policy)
+            and env.get('LD_LIBRARY_PATH') == (':'.join(policy['library_path']) or None),
+            'BOUNDARY_PATH_ORDER')
+    rsh = Path(env['TMPDIR'])/'rsh'
+    pin = policy['executables']['rsh']
+    require(pin['path'] == '/opt/sge/mpi/rsh' and os.readlink(rsh) == pin['path']
+            and os.access(b.verify_pin(pin), os.X_OK), 'HANDOFF_PE_WRAPPER')
+    # This payload uses Bash builtins and one absolute observer interpreter.
+    # Measure the actual Bash closure with the node cache and ordered library path.
+    loader = b.verify_pin(policy['loader'])
+    shell = b.verify_pin(policy['shell'])
+    require(b.protected_target(b.elf_interpreter(shell)) == loader, 'BOUNDARY_ELF_INTERPRETER')
+    for directory in policy['library_path']:
+        require(b.protected_target(directory).is_dir(), 'BOUNDARY_PATH_DIRECTORY')
+    loader_env = dict(LC_ALL='C', PATH=env['PATH'])
+    if policy['library_path']:
+        loader_env['LD_LIBRARY_PATH'] = env['LD_LIBRARY_PATH']
+    probe = subprocess.run([str(loader), '--list', str(shell)], env=loader_env, cwd='/',
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+    closure = {k:str(b.verify_pin(p)) for k,p in policy['dependencies']['shell'].items()}
+    require(probe.returncode == 0 and not probe.stderr and closure
+            and b.parse_loader_list(probe.stdout, loader) == closure, 'BOUNDARY_LIBRARY_RESOLUTION')
+    report.update(mode=MODE, searches={'rsh':str(rsh)}, loader_dependencies={'shell':closure})

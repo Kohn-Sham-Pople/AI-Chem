@@ -8,12 +8,16 @@ from ai_chem_input.config import loads
 from ai_chem_input.errors import require
 from ai_chem_input.paths import overlaps, read_small
 from ai_chem_input.provenance import sha256
-from ai_chem_input.submission.boundary import read_policy
-from ai_chem_input.submission.handoff import check_capture
+from ai_chem_input.submission.field import MODE, verify_payload
+from ai_chem_input.submission.handoff import check_capture, read_handoff_policy
 
 
 def header(policy, digest):
     require(policy['shell'] == policy['executables']['shell'], 'HANDOFF_SHELL')
+    if policy.get('mode') == MODE:
+        verify_payload(policy)
+        require(dict(path='/etc/ld.so.cache', sha256=policy['cache_sha256']) in policy['bootstrap_files'],
+                'FIELD_CACHE')
     pins = [policy['python'], *policy['bootstrap_files']]
     require(len({p['path'] for p in pins}) == len(pins), 'HANDOFF_RELEASE')
     for pin in pins:
@@ -69,4 +73,4 @@ if __name__ == '__main__':
     parser.add_argument('--policy', required=True)
     parser.add_argument('--sha256', required=True)
     args = parser.parse_args()
-    print(header(read_policy(args.policy, args.sha256, 'handoff_policy'), args.sha256))
+    print(header(read_handoff_policy(args.policy, args.sha256), args.sha256))

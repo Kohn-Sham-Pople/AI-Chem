@@ -148,7 +148,7 @@ def check_scope(resolved, policy):
             and os.path.realpath(resolved['profile']['vasp']['path']) == policy['executables']['vasp_ncl']['path'], 'BOUNDARY_SCOPE')
 
 
-def allocation(env, policy, argv):
+def allocation(env, policy, argv, *, field=False):
     entry, entry_sha, policy_path, policy_sha, token, manifest = argv
     job = env.get('JOB_ID', '')
     host = socket.gethostname()
@@ -180,6 +180,8 @@ def allocation(env, policy, argv):
     config_bytes = read_small(trusted_path(spool/'config', owners))
     for line in config_bytes.decode('ascii').splitlines():
         key, sep, value = line.partition('=')
+        if field and key.startswith('job_arg'):
+            require(key in required, 'BOUNDARY_SPOOL_IDENTITY')
         if key in required:
             require(sep and key not in observed, 'BOUNDARY_SPOOL_IDENTITY')
             observed[key] = value
@@ -197,11 +199,23 @@ def allocation(env, policy, argv):
         if key in env:
             require(env[key] == value, 'BOUNDARY_JOB_ENV')
             dynamic.add(key)
+    if field:
+        from .field import field_environment
+        dynamic.update(field_environment(env, policy, entry, token))
     fixed = {k:v for k,v in env.items() if k not in dynamic}
     require(fixed == policy['fixed_environment'], 'BOUNDARY_ENV_CHANGED')
     require(not any(k.startswith(('LD_', 'BASH_FUNC_', 'OMPI_MCA_', 'OPAL_', 'ORTE_', 'PMIX_'))
                     or k in ('BASH_ENV','ENV','SHELLOPTS','BASHOPTS','GLIBC_TUNABLES')
                     for k in fixed), 'BOUNDARY_ENV_OVERRIDE')
+    if field:
+        from .field import verify_payload
+        verify_payload(policy)
+    else:
+        verify_scientific_payload(policy, manifest)
+    return [sha256(data) for data in (config_bytes, pe_bytes, machine_bytes)]
+
+
+def verify_scientific_payload(policy, manifest):
     from ..prepare import verify_bundle
     verified = verify_bundle(Path.cwd())
     require(verified['manifest_sha256'] == manifest
@@ -211,7 +225,6 @@ def allocation(env, policy, argv):
     require(sha256(resolved) == verified['manifest']['payload_files']['provenance/resolved_config.json']['sha256'],
             'BOUNDARY_BUNDLE')
     check_scope(loads(resolved), policy)
-    return [sha256(data) for data in (config_bytes, pe_bytes, machine_bytes)]
 
 
 def lookup(name, directories):

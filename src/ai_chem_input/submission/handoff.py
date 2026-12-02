@@ -98,10 +98,22 @@ def node_preload(policy):
     return library
 
 
+def read_handoff_policy(path, digest):
+    from .field import MODE
+    from .models import checked
+    data = read_small(path)
+    require(sha256(data) == digest, 'BOUNDARY_POLICY_CHANGED')
+    policy = loads(data)
+    return checked(policy, 'field_policy' if isinstance(policy, dict) and policy.get('mode') == MODE
+                   else 'handoff_policy')
+
+
 def validate(args, env, report):
     require(len(args) == 6, 'BOUNDARY_ARGUMENTS')
     entry, entry_sha, path, policy_sha, token, manifest = args
-    policy = b.read_policy(path, policy_sha, 'handoff_policy')
+    from . import field
+    policy = read_handoff_policy(path, policy_sha)
+    rehearsal = policy['mode'] == field.MODE
     owners = (0, os.getuid())
     b.elf_interpreter(b.verify_pin(dict(path=entry, sha256=entry_sha), owners=owners), static=True)
     require(Path(sys.executable).resolve(strict=True) == b.verify_pin(policy['python'], owners=owners)
@@ -109,19 +121,22 @@ def validate(args, env, report):
             and b.protected_target('/bin/bash') == b.verify_pin(policy['shell']), 'HANDOFF_RELEASE')
     for pin in policy['bootstrap_files']:
         b.verify_pin(pin, owners=owners)
-    allocation_pins = b.allocation(env, policy, args)
+    allocation_pins = b.allocation(env, policy, args, field=rehearsal)
     require(not any(v.startswith('() {') for v in env.values()), 'BOUNDARY_ENV_OVERRIDE')
     scratch = b.safe_path(env['TMPDIR'])
     require({p.name for p in scratch.iterdir()} == {'rsh','machines'}, 'HANDOFF_SCRATCH')
-    observed = b.compare_search(env, policy, report['searches'], preserve_pe_wrapper=True)
     wrapper = b.verify_pin(policy['executables']['rsh'])
     first_line = read_small(wrapper).split(b'\n', 1)[0]
     require(first_line in (b'#!/bin/sh', b'#!/bin/bash')
             and b.protected_target(first_line[2:].decode('ascii')) == b.verify_pin(policy['executables']['wrapper_shell']),
             'HANDOFF_WRAPPER_SHELL')
     preload = node_preload(policy)
-    report['loader_dependencies'] = b._measure_libraries(policy, observed, b.verify_pin(policy['loader']),
-                                                        preload=preload)
+    if rehearsal:
+        field.validate_node(env, policy, report)
+    else:
+        observed = b.compare_search(env, policy, report['searches'], preserve_pe_wrapper=True)
+        report['loader_dependencies'] = b._measure_libraries(policy, observed, b.verify_pin(policy['loader']),
+                                                            preload=preload)
     report.update(allocation_sha256=allocation_pins, job_id=env['JOB_ID'], host=policy['host'], token=token, manifest_sha256=manifest,
                   policy_sha256=policy_sha, preload_sha256=policy['preload']['library']['sha256'] if preload else None)
 

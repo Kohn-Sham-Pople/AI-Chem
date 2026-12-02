@@ -101,3 +101,5 @@ PYTHON
 2. **노드 부족분만 수집.** 기존 원본 자료부터 확인한다. 없을 때만 이미 허용된 비과학 할당에서 계정 권한으로 위 preload·매핑 기록을 확보한다. 작업의 hostname·ID와 함께 설정/캐시 원문 및 파일 해시를 보관하고 종료 후 master에서 `LC_ALL=C qacct -j "${CAPTURE_JOB_ID:?}"`로 원본 accounting을 연결한다. node119 관측을 all.q 전체에 확대하지 않는다. execd config 또는 PE hostfile의 독립 기록을 읽을 수 없으면 중단한다.
 3. **인계 동등성 확인.** 같은 셸·옵션·cwd에서 원래 스크립트 모드와 직접 진입 리허설의 argv/\$0, stdin/out/err, umask, 제한, 시그널·종료 상태, PE wrapper·machinefile, launcher 직전 Intel/MKL 환경과 실제 MPI/rank 라이브러리 경로를 대조한다. 서로 다른 할당의 job ID·TMPDIR와 원본 PATH를 원문으로 보존한다. 원본 run.sh는 수정하지 않는다.
 4. **과학 인계 승격은 별도 변경이다.** 리허설 핀을 현장 VASP 해시로 치환하면 안 된다. 현장 검증과 실제 검토를 마친 뒤에만 새로운 Effective Execution 증거를 현재 command·릴리스·호스트·bundle에 결부하고, 특정 job/token에 대한 1회 승인을 부모도 검증하는 경로를 추가할 수 있다. 기존 RQS·Dialect·AR 금지·320슬롯 admission·identity recovery·dispatch fence를 모두 통과하는 Controller에서만 한 건을 진행한다. 이 리비전에서는 실제 파일럿이 PENDING이다.
+
+Job 39368의 node134 기록을 사용하는 실제 두 작업 비교 절차는 [node134 field rehearsal](node134_field_rehearsal.md)에 있다. 독립적인 비과학 manifest와 전용 정책을 사용하며, 첫 작업의 accounting과 spool 증거 확인 후 운영자가 두 번째 작업을 개별 제출한다.

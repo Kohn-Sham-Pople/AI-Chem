@@ -169,10 +169,12 @@ def verify_runtime_identity(p):
 
 
 def live_gates(plan):
+    from .field import guard_live_admission
     c=loads(plan.config_json); p=c['profile']; guard_roots(p['roots'])
     require(p['live_enabled'],'LIVE_DISABLED',exit_code=4)
     require(not p['paused'] and not p['paused_restore'],'RESTORE_PAUSED',exit_code=9)
     require(not any((Path(p['roots']['state'])/name).exists() for name in ('submission.pause','paused_restore')),'RESTORE_PAUSED',exit_code=9)
+    guard_live_admission(p)
     verify_runtime_identity(p)
     require(p['queue_pending_policy']=='single_job_pilot','ADMISSION_POLICY_UNVERIFIED',exit_code=4)
     for kind in ('qsub','qstat','qacct'):

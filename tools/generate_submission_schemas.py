@@ -63,6 +63,18 @@ for role in ('shell', 'wrapper_shell'):
 handoff_fields['dependencies']['properties']['ssh'] = null(mapping(boundary_pin))
 handoff_fields['dependencies']['required'].append('ssh')
 handoff_policy['required'] = list(handoff_fields)
+# A field measurement cannot be referenced by either Controller policy contract.
+field_policy = deepcopy(handoff_policy)
+ff = field_policy['properties']
+ff.update(mode={'const':'node134_rehearsal_v1'}, host={'const':'node134'}, preload={'type':'null'},
+          script_sha256={'const':'e9c275951b7db44c6050ed4a1d0ddb49235ea1cb8af1a37211901f3f2d23cae5'},
+          cache_sha256=H, library_path=arr(path_component),
+          executables=obj(shell=boundary_pin, rsh=boundary_pin, wrapper_shell=boundary_pin),
+          dependencies=obj(shell=mapping(boundary_pin)))
+field_policy['required'] = list(ff)
+field_site = obj(python=boundary_pin, library_path=arr(path_component), spool_uid={'type':'integer','minimum':0},
+                 cache_sha256=H, wrapper_sha256=H, accounting=boundary_pin, config=boundary_pin,
+                 pe_hostfile=boundary_pin)
 config=obj(schema_version={'const':1},profile=profile,bundle_refs=mapping(P))
 # Preview accepts only an explicitly offline profile awaiting its entire review.
 draft_config = deepcopy(config)
@@ -114,7 +126,7 @@ result['properties']['planned_argv']=arr(S); result['properties']['execution_blo
 stream=obj(size_bytes={'type':'integer','minimum':0,'maximum':1048576},sha256=H)
 receipt=obj(schema_version={'const':1},intent_id=ID,run_instance_id=S,token=dict(S,pattern=r'^[0-9a-f]{32}$'),cluster_id=ID,cluster_epoch=ID,owner=ID,request_digest=H,intent_sha256=H,command_digest=H,cwd_digest=H,manifest_sha256=H,
  started_at=dict(S,pattern=r'^[0-9]+(?:\.[0-9]+)?$'),finished_at=dict(S,pattern=r'^[0-9]+(?:\.[0-9]+)?$'),spawn_status=enum('SPAWN_FAILED','PROCESS_STARTED','SPAWN_UNKNOWN'),returncode=null({'type':'integer'}),signal=null(I),timed_out=B,output_overflow=B,stdout=stream,stderr=stream,parsed_job_id=null(dict(S,pattern=r'^[1-9][0-9]*$')))
-catalog=dict(handoff_policy=handoff_policy,boundary_policy=boundary_policy,draft_config=draft_config,preview_result=preview_result,dispatch_result=receipt,request=request,profile=profile,config=config,rqs=rqs,dialect=dialect,dialect_recovery_v1=dialect_v1,effective_execution=effective,live_authorization=authorization,result=result)
+catalog=dict(field_site=field_site,field_policy=field_policy,handoff_policy=handoff_policy,boundary_policy=boundary_policy,draft_config=draft_config,preview_result=preview_result,dispatch_result=receipt,request=request,profile=profile,config=config,rqs=rqs,dialect=dialect,dialect_recovery_v1=dialect_v1,effective_execution=effective,live_authorization=authorization,result=result)
 for folder in (Path('schemas/submission_v1'),Path('src/ai_chem_input/submission/schemas')):
  folder.mkdir(parents=True,exist_ok=True)
  for name,value in catalog.items():
