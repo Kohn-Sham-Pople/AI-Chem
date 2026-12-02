@@ -29,7 +29,7 @@ def pin(path):
 def check_file_digests(work, cc):
     checker = work/'check-digest'
     subprocess.run([*cc, '-I', str(TOOLS), str(ROOT/'tests/native/check_digest.c'),
-                    '-lrt', '-o', str(checker)], check=True)
+                    '-o', str(checker)], check=True)
     sample = work/'digest-input'
     vectors = [
         (b'', 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'),
@@ -144,10 +144,10 @@ int __wrap_lstat(const char *p, struct stat *s) {
     cc = ['cc', '-std=c99', '-Wall', '-Wextra', '-Werror', '-static', '-I', str(work)]
     check_file_digests(work, cc)
     production = work/'production-entry'
-    subprocess.run([*cc, str(TOOLS/'handoff.c'), '-lrt', '-o', str(production)], check=True)
+    subprocess.run([*cc, str(TOOLS/'handoff.c'), '-o', str(production)], check=True)
     elf_interpreter(production, static=True)
     print('Production ELF passed static entry checks (no PT_INTERP or PT_DYNAMIC)')
-    build = [*cc, str(TOOLS/'handoff.c'), str(adapter), '-Wl,--wrap=lstat', '-lrt', '-o', str(exe)]
+    build = [*cc, str(TOOLS/'handoff.c'), str(adapter), '-Wl,--wrap=lstat', '-o', str(exe)]
     subprocess.run(build,check=True)
     elf_interpreter(exe, static=True)
     environment = dict(JOB_ID='123',PATH='/synthetic/job/tmp:/bin',TMPDIR=str(tmp),LC_ALL='C')

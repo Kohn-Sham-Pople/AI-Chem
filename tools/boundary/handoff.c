@@ -13,6 +13,7 @@
 #include <string.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <sys/xattr.h>
 #include <time.h>
@@ -131,10 +132,16 @@ static char **observation_env(char **envp)
     return clean;
 }
 
+/* Linux x86-64 uses the native struct timespec for this syscall. */
+static int monotonic_now(struct timespec *now)
+{
+    return syscall(SYS_clock_gettime, CLOCK_MONOTONIC, now) == 0;
+}
+
 static int run_child(char **argv, char **envp, int logfd, char pins[3][65])
 {
     struct timespec start, now, interval = {0, 50000000};
-    if (clock_gettime(CLOCK_MONOTONIC, &start)) return 0;
+    if (!monotonic_now(&start)) return 0;
     int receipt[2];
     if (pipe(receipt)) return 0;
     pid_t parent = getpid(), child = fork();
@@ -159,6 +166,9 @@ static int run_child(char **argv, char **envp, int logfd, char pins[3][65])
     close(receipt[1]);
     int status;
     for (;;) {
+        if (!monotonic_now(&now)) break;
+        time_t seconds = now.tv_sec - start.tv_sec;
+        if (seconds > 300 || (seconds == 300 && now.tv_nsec >= start.tv_nsec)) break;
         pid_t done = waitpid(child, &status, WNOHANG);
         if (done == child) {
             char prefix[192], actual[400];
@@ -178,7 +188,6 @@ static int run_child(char **argv, char **envp, int logfd, char pins[3][65])
             return ok;
         }
         if (done < 0 && errno != EINTR) { close(receipt[0]); return 0; }
-        if (clock_gettime(CLOCK_MONOTONIC, &now) || now.tv_sec-start.tv_sec >= 300) break;
         nanosleep(&interval, NULL);
     }
     close(receipt[0]);
