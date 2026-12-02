@@ -9,7 +9,10 @@ from .models import CommandSpec
 from ..errors import require,InputError
 from ..provenance import canonical,digest
 
-ACTIVE={'qw','r','hqw','Eqw','dr','dt','t','s','S','T','Rr','Rq','hRqw','d','h','E'}
+PENDING_STATES = {'qw','hqw','Eqw','Ehqw','Rq','Rqw','hRqw','EhRqw','h','E'}
+ACTIVE = PENDING_STATES | {'r','dr','dt','t','s','S','T','Rr','Rt','Rs','RS','RT','d',
+                           'ts','tS','tT','Rts','RtS','RtT'}
+
 
 
 def client_env(profile):
@@ -150,23 +153,37 @@ def combined_ar_fields(*records):
 
 
 def parse_qstat(data,owner,*,require_full_inventory=False):
-    root=xml_root(data); jobs={}
+    root=xml_root(data); jobs={}; retained=set()
     require(len(root)>0 and all(group.tag in ('queue_info','job_info') and not group.attrib for group in root),'SGE_DIALECT_UNKNOWN',exit_code=4)
     if require_full_inventory:
         require(sorted(group.tag for group in root) == ['job_info','queue_info'],
                 'SNAPSHOT_INCOMPLETE', exit_code=4)
     require(all(node.tag=='job_list' for group in root for node in group),'SGE_DIALECT_UNKNOWN',exit_code=4)
-    for node in (node for group in root for node in group):
+    for group_tag,node in ((group.tag,node) for group in root for node in group):
         values={}
         for child in node:
             require(child.tag not in values,'SGE_XML_INVALID',exit_code=4)
             values[child.tag]=(child.text or '').strip()
+        require(set(node.attrib) <= {'state'},'SGE_DIALECT_UNKNOWN',exit_code=4)
+        category=node.get('state')
+        require(category in (None,'running','pending','error','finished','zombie'),'SGE_DIALECT_UNKNOWN',exit_code=4)
+        if category in ('finished','zombie'):
+            # A retained record cannot release an intent. Conflicting live/terminal
+            # classifications make this inventory unusable, including across rows.
+            job_id=values.get('JB_job_number','')
+            require(group_tag=='job_info' and re.fullmatch('[1-9][0-9]*',job_id)
+                    and values.get('JB_owner')==owner and values.get('state') in ('','z','x')
+                    and job_id not in jobs,'RESOURCE_UNKNOWN',exit_code=4)
+            retained.add(job_id)
+            continue
+        require(values.get('JB_job_number') not in retained,'RESOURCE_UNKNOWN',exit_code=4)
         require(all(k in values for k in ('JB_job_number','JB_name','JB_owner','state','slots')),'RESOURCE_UNKNOWN',exit_code=4)
         require(re.fullmatch(r'[1-9][0-9]*',values['JB_job_number']) and values['JB_owner']==owner and values['state'] in ACTIVE,'RESOURCE_UNKNOWN',exit_code=4)
         require(not values.get('tasks'),'ARRAY_UNSUPPORTED',exit_code=4)
         slots=upper_slots(values['slots'])
-        if 'pe_range' in values:
-            slots=max(slots,upper_slots(values['pe_range']))
+        for key in ('requested_pe','pe_range'):
+            if key in values:
+                slots=max(slots,upper_slots(values[key]))
         job=dict(job_id=values['JB_job_number'],name=values['JB_name'],owner=owner,state=values['state'],slots=slots,**reservation_fields(values),
                  token=values['JB_name'][3:] if re.fullmatch(r'ac_[0-9a-f]{32}',values['JB_name']) else None)
         if job['job_id'] in jobs:
@@ -250,7 +267,7 @@ def parse_detail(data,cluster_timezone=None):
     pe=re.fullmatch(r'(\S+)\s+range:\s*(\S+)',f['parallel environment'])
     require(pe is not None and re.fullmatch(r'[1-9][0-9]*',f['job_number']),'SGE_DETAIL_INCOMPLETE',exit_code=4)
     environment={}
-    for pair in f['env_list'].split(','):
+    for pair in ([] if f['env_list'] == 'NONE' else f['env_list'].split(',')):
         require('=' in pair,'SGE_DETAIL_INCOMPLETE',exit_code=4)
         key,value=pair.split('=',1); require(key not in environment,'SGE_DETAIL_INCOMPLETE',exit_code=4); environment[key]=value
     return dict(job_id=f['job_number'],name=f['job_name'],owner=f['owner'],cwd=f['sge_o_workdir'],

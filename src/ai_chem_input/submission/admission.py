@@ -1,4 +1,8 @@
 import time
+from pathlib import Path
+import pwd
+import os
+from ..paths import read_small
 from .models import SchedulerSnapshot
 from .sge import command,parse_qstat,parse_detail,combined_ar_fields
 from ..errors import require,InputError
@@ -11,9 +15,45 @@ def successful(outcome):
     return outcome.spawn_status=='PROCESS_STARTED' and outcome.returncode==0 and not outcome.timed_out and not outcome.output_overflow
 
 
+def inventory_args(owner, selector='a'):
+    return ['-xml','-s',selector,'-u',owner]
+
+
+def user_qstat_defaults_path():
+    return Path(pwd.getpwuid(os.geteuid()).pw_dir) / '.sge_qstat'
+
+
+def qstat_default_paths(profile):
+    env = profile['sge_client_env']
+    cell = Path(env['SGE_ROOT']) / env['SGE_CELL']
+    return (cell/'common/sge_qstat', user_qstat_defaults_path())
+
+
+def qstat_defaults(profile):
+    records = {}
+    for path in qstat_default_paths(profile):
+        try:
+            records[str(path)] = read_small(path.resolve(strict=True), 65536)
+        except FileNotFoundError:
+            records[str(path)] = None
+    return records
+
+
+def check_inventory_defaults(records):
+    for contents in records.values():
+        for line in (contents or b'').splitlines():
+            words = line.split()
+            if words and not words[0].startswith(b'#'):
+                # Command line overrides these switches. Other defaults, e.g.
+                # -q, -pe or -l, can hide jobs while both XML groups are present.
+                require(words == [b'-xml'] or (len(words)==2 and words[0] in (b'-s',b'-u')
+                        and not words[1].startswith(b'-')), 'QSTAT_DEFAULTS_UNVERIFIED',exit_code=4)
+
+
 def snapshot(profile,runner,cwd,deadline=None,ar_detail_policy='explicit_only'):
     started=time.time()
-    outcome=runner.query(command(profile,'qstat',cwd,['-xml','-u',profile['expected_owner']['name']]),deadline)
+    check_inventory_defaults(qstat_defaults(profile))
+    outcome=runner.query(command(profile,'qstat',cwd,inventory_args(profile['expected_owner']['name'])),deadline)
     require(successful(outcome) and not outcome.stderr.strip(),'OBSERVATION_UNKNOWN',exit_code=4)
     raw=[('snapshot',outcome.stdout,outcome.stderr)]
     jobs=list(parse_qstat(outcome.stdout,profile['expected_owner']['name'],require_full_inventory=True))

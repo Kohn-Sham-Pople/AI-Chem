@@ -11,6 +11,7 @@ from ai_chem_input.prepare import build_plan,materialize,verify_bundle
 from ai_chem_input.provenance import canonical,sha256,digest
 from ai_chem_input.config import loads
 from ai_chem_input.submission.models import DispatchOutcome
+from ai_chem_input.submission.admission import qstat_default_paths
 from ai_chem_input.submission.runner import BoundedRunner
 from ai_chem_input.submission.preflight import execution_report,profile_authorization_hash,build_submission_plan
 
@@ -70,10 +71,29 @@ def make_case(root,live=True,shell='d',cluster_timezone='UTC',job_path=None,extr
     rqs['source_records']=dict(rule_listing=record('rules.txt',(fixtures/'non_ar_rqs.txt').read_bytes()))
     for key in ('cluster_id','cluster_epoch','owner','approval'): rqs.pop(key)
     pin('scheduler_rqs_evidence','rqs',rqs)
+    # A distinct pending range witness: the list shows the urgency value,
+    # the independently captured detail shows the requested upper bound.
+    pending_xml = (f'<job_info><queue_info/><job_info><job_list state="pending"><JB_job_number>1001</JB_job_number>'
+        f'<JB_name>ac_{"a"*32}</JB_name><JB_owner>{owner}</JB_owner><state>qw</state><slots>1</slots>'
+        '</job_list></job_info></job_info>').encode()
+    pending_pin = record('pending-range.xml',pending_xml)
+    empty_pin = record('empty-view.xml',b'<job_info><queue_info/><job_info/></job_info>')
+    range_pin = record('pending-range.detail',(fixtures/'oge_6_2u7_qstat_detail.txt').read_bytes()
+                       .replace(b'synthetic_owner',owner.encode()).replace(b'range: 32',b'range: 1-32'))
+    empty_stderr = record('view.stderr',b'')
+    admission_capture = dict(qstat_sha256=sha256(Path(profile['qstat_path']).read_bytes()),
+        state_reference=record('synthetic-state-reference.txt',b'Synthetic selector reference'),
+        defaults={str(path):None for path in qstat_default_paths(profile)},scope=dict(owner=owner,cluster_id=profile['cluster_id'],cluster_epoch=profile['cluster_epoch'],
+        qstat=profile['qstat_path']), views={s:dict(argv=[profile['qstat_path'],'-xml','-s',s,'-u',owner],
+        returncode=0,ok=True,stderr=empty_stderr,stdout=pending_pin if s in ('a','p') else empty_pin) for s in ('a','p','h','s','r')},
+        pending_range=dict(xml=pending_pin,detail=range_pin))
+    admission_capture['views']['default'] = dict(admission_capture['views']['a'],
+        argv=[profile['qstat_path'],'-xml','-u',owner])
     pin('dialect_evidence','dialect',dict(schema_version=2,ar_detail_policy='explicit_only',
         source_records=dict(detail=record('dialect-detail.txt',(fixtures/'oge_6_2u7_qstat_detail.txt').read_bytes().replace(b'synthetic_owner',owner.encode())),
                             accounting=record('dialect-accounting.txt',(fixtures/'oge_6_2u7_qacct_single.txt').read_bytes().replace(b'synthetic_owner',owner.encode()) + b'arid undefined\n'),
-                            capability_review=record('dialect-review.txt',b'Synthetic capability review')),
+                            capability_review=record('dialect-review.txt',b'Synthetic capability review'),
+                            admission_capture=record('admission-capture.json',canonical(admission_capture))),
         dialect='sge_xml_v1',client_version='SYNTHETIC 6.2u7',job_name_max_length=80,all_active_states=True,requested_upper_slots=True,full_name_accounting=True,
         cli_clear_supported=True,client_paths_sha256=digest('sge-paths-v1',{k:profile[k+'_path'] for k in ('qsub','qstat','qacct')}),qmaster_aliases=profile['qmaster_aliases']))
     config_path.write_bytes(canonical(config)); planned=build_submission_plan(submit_req,str(config_path))

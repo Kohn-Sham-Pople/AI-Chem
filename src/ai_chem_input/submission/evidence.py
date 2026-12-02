@@ -1,11 +1,14 @@
 """Offline verification of reviewer-selected private records. No evidence writer."""
+import datetime
+from pathlib import Path
 import re
 
 from ..config import loads
 from ..errors import InputError, require
-from ..paths import read_small
+from ..paths import inspect, read_small
 from ..provenance import digest, sha256
-from .sge import combined_ar_fields, job_path_value, parse_accounting, parse_detail
+from .admission import inventory_args, check_inventory_defaults, qstat_default_paths
+from .sge import PENDING_STATES, cluster_zone, fields, parse_qstat, xml_root, combined_ar_fields, job_path_value, parse_accounting, parse_detail
 
 
 def pinned_record(pin):
@@ -74,6 +77,98 @@ def check_non_ar_rule(data, owner, queue_listing=None, *, submission_queue=None)
     raise InputError('RQS_RULE_UNVERIFIED', exit_code=4)
 
 
+def admission_record(pin):
+    require(isinstance(pin,dict) and set(pin) == {'path','sha256'}
+            and isinstance(pin['path'],str) and isinstance(pin['sha256'],str)
+            and re.fullmatch(r'[0-9a-f]{64}',pin['sha256']), 'DIALECT_CAPTURE_PIN',exit_code=4)
+    raw = read_small(pin['path'],8<<20)
+    require(sha256(raw) == pin['sha256'], 'SOURCE_RECORD_CHANGED', exit_code=4)
+    return raw
+
+
+def pending_range_witness(xml, detail, profile):
+    owner = profile['expected_owner']['name']
+    jobs = parse_qstat(xml, owner)
+    info = parse_detail(detail, profile['cluster_timezone'])
+    matches = [job for job in jobs if job['job_id'] == info['job_id']]
+    require(len(matches) == 1, 'DIALECT_PENDING_IDENTITY', exit_code=4)
+    job = matches[0]
+    require(job['owner'] == info['owner'] == owner and job['name'] == info['name']
+            and job['state'] in PENDING_STATES, 'DIALECT_PENDING_IDENTITY', exit_code=4)
+    value = fields(detail)['parallel environment'].split()[-1]
+    bounds = value.split('-')
+    require(len(bounds) == 2 and int(bounds[0]) < info['slots'] == int(bounds[1]),
+            'DIALECT_PENDING_RANGE_UNOBSERVED', exit_code=4)
+    rows = [n for group in xml_root(xml) for n in group if n.findtext('JB_job_number') == job['job_id']]
+    require(len(rows) == 1 and rows[0].get('state') in (None,'pending','error'),
+            'DIALECT_PENDING_IDENTITY', exit_code=4)
+    row = rows[0]
+    requested = row.find('requested_pe')
+    if requested is not None:
+        require(requested.get('name') == info['pe'] and requested.text == value,
+                'DIALECT_PENDING_RANGE_MISMATCH', exit_code=4)
+    when = row.findtext('JB_submission_time')
+    if when is not None:
+        submitted = datetime.datetime.fromtimestamp(info['qsub_time'],cluster_zone(profile['cluster_timezone']))
+        require(when == submitted.strftime('%Y-%m-%dT%H:%M:%S'), 'DIALECT_PENDING_IDENTITY', exit_code=4)
+    return dict(job_id=job['job_id'], state=job['state'], xml_slots=row.findtext('slots'),
+                requested_range=value, charged_slots=max(job['slots'],info['slots']))
+
+
+SELECTORS = ('a','p','h','s','r')
+VIEW_LABELS = ('default', *SELECTORS)
+
+
+def inventory_witness(capture, profile):
+    owner = profile['expected_owner']['name']
+    require(isinstance(capture,dict) and capture.get('scope') == {
+        'owner':owner, 'cluster_id':profile['cluster_id'], 'cluster_epoch':profile['cluster_epoch'],
+        'qstat':profile['qstat_path']} and isinstance(capture.get('views'),dict)
+        and set(capture['views']) == set(VIEW_LABELS), 'DIALECT_INVENTORY_SCOPE', exit_code=4)
+    require(capture.get('qstat_sha256') == inspect(Path(profile['qstat_path']).resolve(strict=True))['sha256'],
+            'DIALECT_CLIENT_CHANGED', exit_code=4)
+    defaults = capture.get('defaults')
+    require(isinstance(defaults, dict) and set(defaults) == {str(p) for p in qstat_default_paths(profile)},
+            'DIALECT_INVENTORY_SCOPE', exit_code=4)
+    check_inventory_defaults({path:None if pin is None else admission_record(pin) for path,pin in defaults.items()})
+    views = {}
+    states = set()
+    for selector in VIEW_LABELS:
+        record = capture['views'][selector]
+        args = ['-xml','-u',owner] if selector == 'default' else inventory_args(owner,selector)
+        require(isinstance(record,dict) and record.get('argv') == [profile['qstat_path'],*args]
+                and type(record.get('returncode')) is int and record['returncode'] == 0 and record.get('ok') is True,
+                'DIALECT_INVENTORY_COMMAND', exit_code=4)
+        require(not admission_record(record.get('stderr')).strip(), 'DIALECT_INVENTORY_COMMAND', exit_code=4)
+        jobs = parse_qstat(admission_record(record.get('stdout')), owner, require_full_inventory=True)
+        views[selector] = {(j['job_id'],j['name']) for j in jobs}
+        if selector == 'a':
+            states = {j['state'] for j in jobs}
+    require(all(view <= views['a'] for view in views.values()), 'DIALECT_INVENTORY_DRIFT', exit_code=4)
+    categories = {'running':bool(states & {'r','Rr'}), 'pending':bool(states & {'qw','Rq','Rqw'}),
+                  'held':any('h' in s for s in states), 'error':any('E' in s for s in states),
+                  'suspended':any(set(s) & set('sST') for s in states)}
+    missing = sorted(k for k,seen in categories.items() if not seen)
+    if missing:
+        # Empty views are not positive witnesses. The human capability review
+        # must explain the missing classes using this installed reference.
+        require(capture.get('state_reference'), 'DIALECT_STATE_REFERENCE_REQUIRED', exit_code=4)
+        require(admission_record(capture['state_reference']).strip(), 'DIALECT_STATE_REFERENCE_REQUIRED', exit_code=4)
+    return dict(observed=sorted(states), classes_requiring_document_review=missing)
+
+
+def range_witness(capture, profile):
+    pair = capture.get('pending_range')
+    require(isinstance(pair,dict) and set(pair) == {'xml','detail'}, 'DIALECT_PENDING_RANGE_UNOBSERVED', exit_code=4)
+    return pending_range_witness(admission_record(pair['xml']), admission_record(pair['detail']), profile)
+
+
+def check_admission_capture(raw, profile):
+    capture = loads(raw)
+    inventory_witness(capture, profile)
+    return range_witness(capture, profile)
+
+
 def check_dialect(records, evidence, profile, *, for_reconciliation=False):
     zone = profile['cluster_timezone']
     detail = parse_detail(records['detail'], zone)
@@ -123,5 +218,8 @@ def verify_source_records(evidence, profile, *, for_reconciliation=False):
                           submission_queue=profile['queue'])
     elif evidence['kind'] == 'dialect':
         check_dialect(records, evidence, profile, for_reconciliation=for_reconciliation)
+        if not for_reconciliation and evidence.get('requested_upper_slots') is True:
+            require('admission_capture' in records, 'DIALECT_ADMISSION_CAPTURE_REQUIRED', exit_code=4)
+            check_admission_capture(records['admission_capture'], profile)
     else:
         check_environment(records, evidence, profile)

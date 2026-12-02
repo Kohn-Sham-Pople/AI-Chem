@@ -4,7 +4,9 @@ from pathlib import Path
 import pytest
 
 @pytest.fixture(autouse=True)
-def no_real_scheduler(monkeypatch):
+def no_real_scheduler(monkeypatch,tmp_path):
+    monkeypatch.setattr('ai_chem_input.submission.admission.user_qstat_defaults_path',
+                        lambda:tmp_path/'.sge_qstat')
     # Preserve the production mismatch gate; isolate only the synthetic tests.
     monkeypatch.delenv('SGE_ROOT',raising=False)
     monkeypatch.delenv('SGE_CELL',raising=False)

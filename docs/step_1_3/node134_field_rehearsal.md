@@ -4,6 +4,8 @@ Run on the submission master as the same single research account. This is a pair
 
 Use job 39368 for the ordinary-mode independent spool layout, single-host allocation, absent node preload and loader-cache reference. Keep its originals private and read-only. Jobs 39330/39331 already establish the PATH prefix difference and 39343 establishes the single-host MPI rank launch and agent selection. This procedure launches no MPI ranks. The master preload is outside the node134 policy.
 
+For an existing token pair awaiting RQS/Dialect review, use the [admission evidence and resume procedure](node134_admission_evidence.md).
+
 ## Master setup
 
 Use Bash, the deployed master Python 3.9.19 with its working SQLite extension, and the real offline Controller config with the authoritative state and lock roots. The original draft's null profile approval is supported. The independent RQS and Dialect evidence pins must verify. Observe local operator authorization for these two non-scientific jobs. Keep cron and all other account submission paths idle throughout the pair, including manual submissions from other sessions. The account's Controller and field tool share the admission lock. An armed field fence blocks new Controller live admission even before the job becomes visible in qstat. Successful collection writes its matching terminal receipt after checking qacct and the field capture. Unknown AR use, stale/incomplete inventory, restore/paused state, outstanding pilot limit, and a total above 320 all stop submission. Use only the existing approved profile paths, queue policy and site options.

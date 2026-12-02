@@ -112,6 +112,9 @@ dialect_v1['properties']['schema_version']={'const':1}
 for key in ('source_records','ar_detail_policy'):
     del dialect_v1['properties'][key]
 dialect_v1['required']=list(dialect_v1['properties'])
+# Required for new admission proofs. Historical v2 pins remain usable for
+# reconciliation and null-capability drafts retain their original records.
+dialect['properties']['source_records']['properties']['admission_capture'] = pin
 # Optional reviewer observations, independent of submission authorization.
 dialect['properties']['ar_capabilities']=null(obj(
  qrstat=enum('available','unavailable','unknown'),qrstat_exit_code=null(dict(type='integer')),
