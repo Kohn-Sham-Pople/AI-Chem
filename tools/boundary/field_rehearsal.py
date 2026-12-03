@@ -179,13 +179,18 @@ def dispatch_locked(root, p, leg, token, spec, scope):
     for name, stdout, stderr in observation.raw:
         save(root/(leg+'-'+name+'-'+uuid.uuid4().hex+'.json'),
              canonical(dict(stdout=b64(stdout),stderr=b64(stderr))))
-    require(0 <= time.time()-observation.captured_at <= p['snapshot_max_age_seconds'], 'SNAPSHOT_STALE')
-    save(fence, canonical(dict(token=token, argv=spec.argv, root=str(root), admission=admission,
-                               ar_detail_policy=ar, **scope,
-                               rqs_sha256=p['scheduler_rqs_evidence']['sha256'],
-                               dialect_sha256=p['dialect_evidence']['sha256'],
+    scope = dict(scope, ar_detail_policy=ar, rqs_sha256=p['scheduler_rqs_evidence']['sha256'],
+                 dialect_sha256=p['dialect_evidence']['sha256'])
+    arm_and_dispatch(root, p, leg, token, spec, runner, deadline, admission, scope)
+
+
+def arm_and_dispatch(root, p, leg, token, spec, runner, deadline, admission, scope):
+    """Persist a one-use intent before the sole allowed call, under the caller's lock."""
+    fence = field.fence_path(p, leg)
+    require(0 <= time.time() - admission['snapshot_at'] <= p['snapshot_max_age_seconds'], 'SNAPSHOT_STALE')
+    save(fence, canonical(dict(scope, token=token, argv=spec.argv, root=str(root), admission=admission,
                                command_digest=command_digest(spec))))
-    require(0 <= time.time()-observation.captured_at <= p['snapshot_max_age_seconds'], 'SNAPSHOT_STALE')
+    require(0 <= time.time() - admission['snapshot_at'] <= p['snapshot_max_age_seconds'], 'SNAPSHOT_STALE')
     outcome = runner.dispatch(DispatchPermit(token, command_digest(spec)), spec, deadline)
     save(root/(leg+'.qsub.stdout'), outcome.stdout)
     save(root/(leg+'.qsub.stderr'), outcome.stderr)

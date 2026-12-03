@@ -2,49 +2,94 @@
 
 Use this procedure on the submission master for the existing collection `admission-hm9j3nzx`. Job 39368 and the node134 script/direct tokens remain available for their original purpose.
 
-**Check whether a submission is possible first.** Every new field qsub, including one placed on user hold at creation, requires in-scope, reviewed RQS and Dialect proofs. The current Dialect validator replays a pending variable-range witness. A draft with only fixed-size evidence cannot authorize the job that would provide its first such witness. If that is the only proof available, stop at the read-only check. The option for an authentic archived pair below can close the review without submitting a job. If neither source exists, the rehearsal remains blocked.
+The acquisition authority covers **one initially user-held, non-executable job**. It requires a genuine RQS v3 review, a separately authorized empty-account window, and fresh independent admission under the existing Controller lock. The pending Dialect draft supplies no authority. The original script/direct rehearsal still requires its reviewed Dialect proof.
 
-## Check on the master
+## Complete interactive procedure
 
-Use Bash in the updated branch checkout and the existing operator shell with the deployed master Python, its SQLite extension path, and the authoritative offline Controller config. Use the same state and lock roots, cluster epoch and owner as the existing rehearsal. Keep other account submitters and cron idle for the probe, and use the updated fence-aware code for all Controller processes.
+Read the review conditions below first. From the **existing repository root** on the HPC master, in the operator's Bash terminal with the deployed `AI_CHEM_PY`, inherited extension path and authoritative `SUBMIT_CONFIG`, paste this block. The driver pauses for genuine review and separate confirmations for submission and deletion. It prints the candidate evidence pin. Run it again to resume an acknowledged job or verify an accepted deletion. Keep the private evidence directory in place.
 
 ```bash
+(
+  set -eu
+  test "$(git rev-parse --abbrev-ref HEAD)" = codex/step1-3-submission
+  git pull --ff-only origin codex/step1-3-submission
+  : "${AI_CHEM_PY:?deployed master Python}" "${SUBMIT_CONFIG:?existing offline config}"
+  export AI_CHEM_PY SUBMIT_CONFIG
+  bash tools/boundary/held_range_operator.sh
+)
+```
+
+The individual commands below describe the same procedure and allow read-only checks or cleanup to be resumed separately. Choose one route for the existing probe token.
+
+## Prepare the existing probe on the master
+
+Use Bash in the existing checkout with the deployed master Python, its SQLite extension path and the authoritative **offline** Controller config. Keep the original cluster/epoch, owner, state and lock roots. Other account submitters, automation and delayed submissions must be under the operator's control and idle for the window. The lock serializes cooperating Controllers. Another same-account session could issue raw qsub or release a user hold outside the tool. The diagnostic operand is intrinsically non-executable on Linux, and the tool provides no release operation. If exclusive use or complete visibility is uncertain, stop here.
+
+```bash
+test "$(git rev-parse --abbrev-ref HEAD)" = codex/step1-3-submission
+git pull --ff-only origin codex/step1-3-submission
 umask 077
 export REPO="$(pwd -P)"
-: "${AI_CHEM_PY:?deployed master Python}" "${SUBMIT_CONFIG:?existing offline field config}"
+: "${AI_CHEM_PY:?deployed master Python}" "${SUBMIT_CONFIG:?existing offline config}"
 export AI_CHEM_PY SUBMIT_CONFIG
 export PYTHONPATH="$REPO/src${PYTHONPATH:+:$PYTHONPATH}"
 export RANGE_BASE="$HOME/AI-Chem-runtime/evidence/step1-3-d/admission-hm9j3nzx"
+probe_root="${RANGE_BASE%/*}/held-range-probe-v1"
 probe() { "$AI_CHEM_PY" -B "$REPO/tools/boundary/held_range_probe.py" "$@"; }
-probe check
+if [[ ! -e "$probe_root" ]]; then probe prepare; fi
+probe plan
 ```
 
-Exit zero means the helper verified the original capture, cleanup client and both prerequisite proof files. Admission is performed again at dispatch. A `STOP` or nonzero exit requires resolving the reported condition. To use an independently archived pending pair on this cluster and epoch, verify its collection provenance and run the following with the original raw files. This only reads records and writes a new review candidate. Continue at **Attach and resume** if successful.
+Reuse an existing plan exactly as found. A partial directory, spent fence or ambiguous receipt requires reconciliation. The separate probe token leaves the original node134 script/direct tokens in place. For this procedure use `bootstrap-check` and `bootstrap-submit`; the older `check` and `submit` operations still require a full reviewed Dialect.
+
+## Request a real, one-use authorization
+
+Obtain the independently reviewed RQS v3 file and SHA-256 from its reviewer. For a queue-restricted rule the proof must cover this owner and the independently captured complete queue list. The helper replays the approved proof and its pinned sources. Passing the source check on an unsigned RQS draft is insufficient. The RQS pin is supplied separately so the original config and registered profile stay byte-identical.
 
 ```bash
-read -r -p 'Archived owner qstat XML absolute path: ' xml
-read -r -p 'Matching pending qstat -j output absolute path: ' detail
-probe attach --pair "$xml" "$detail"
+read -r -p 'Reviewed RQS v3 absolute path: ' rqs
+read -r -p 'Reviewed RQS SHA-256: ' rqs_sha
+request=$(mktemp "$probe_root/acquisition-request.XXXXXXXX")
+probe bootstrap-request --rqs "$rqs" "$rqs_sha" > "$request" && cat "$request"
 ```
 
-## Submit once, only following a successful check and operator authorization
+The output has `review: null`. Give this request, the original collector records and the site procedure to the person authorized by lab policy for this diagnostic. They must verify the following concrete conditions.
 
-The probe uses a separate token and an exclusive fence in the existing Controller lock root. `prepare` creates a new private sibling directory. If that plan already exists, use `probe plan` to inspect it. Never recreate the directory or remove a fence to retry.
+- The installed qstat manual or version-matched implementation establishes that the literal wildcard in `qstat -j '*'` selects qmaster job objects by job name regardless of running, pending, held, error or suspended state. The account can see **every one of its own jobs** by this route. Inspect the pinned installed client, manual, defaults and previously captured views. Empty example views alone cannot establish visibility.
+- The site permits this bounded, read-only query of scheduler-visible jobs. Other users' detail may reach the client in memory. Only timestamps, command, digest and counts from these queries are persisted, plus the diagnostic text in the empty case. If site privacy or access rules preclude the query, stop.
+- The authoritative Controller roots are current, and this owner has an exclusive submission window. Queue, queue defaults, request files and site-side job verification/rewriting preserve the explicit non-AR command, initial user hold, binary operand and PE range. The submitted command starts with `-clear -terse -h -b y -shell n`, requests `-r n -hard -q all.q@node134 -pe mpi_32 1-32`, and its only operand is `/dev/null/ai-chem-held-range`. Linux cannot traverse the character device to execute a payload. An uncertain site policy blocks authorization.
+- The named operator will retain the hold, perform the exact-ID deletion, then verify removal. No MPI or scientific launcher participates. The authorization expires within one hour and can authorize at most the existing, permanently fenced probe token.
+
+If the review succeeds, the authorized person supplies a **separate** JSON file containing the request's exact `scope` and a `review` object with these five string fields:
+
+| Field | Required value |
+|---|---|
+| `decision` | `authorize_one_held_range_probe` |
+| `reviewer` | Actual authorized reviewer's identity |
+| `basis` | Actual references and conclusions for the visibility, site rewrite, privacy and exclusive-window checks above |
+| `start_utc`, `end_utc` | Actual authorized UTC window, formatted `YYYY-MM-DDTHH:MM:SSZ` |
+
+Obtain the authorization digest through the lab's trusted review channel. A hash binds the reviewed bytes; reviewer authentication comes from that channel. The helper replays the reviewed scope including the profile, client, exact command, token, original inventory, cluster/epoch and RQS pin. There is no range-witness or Dialect-approval prerequisite.
+
+## Check, then submit once
 
 ```bash
-probe check && probe prepare && probe plan
+read -r -p 'Signed-off acquisition JSON absolute path: ' authorization
+read -r -p 'Reviewer-supplied authorization SHA-256: ' authorization_sha
+auth_args=(--authorization "$authorization" "$authorization_sha")
+probe bootstrap-check "${auth_args[@]}"
 ```
 
-Inspect the printed complete argv. It includes `-clear -terse -h -b y -shell n`, `-r n`, `-q all.q@node134`, `-pe mpi_32 1-32`, and the job's full token name. Its sole binary operand is `/dev/null/ai-chem-held-range`. Linux cannot traverse the character device as a directory. No executable payload is provided. If the installed scheduler rejects the operand, retain that result. Keep the hold in place throughout.
+Require exit zero and `S_seen=0`, `S_unseen=0`, `S_requested=32`, `cap=320`. Under lock this checks the store and all field fences. Any outstanding intent stops acquisition. The configured client must produce a structurally empty `qstat -xml -s a -u OWNER` listing both before and after the independent wildcard check. For an empty wildcard result the helper requires exit 1 with exactly the C-locale no-match diagnostic for `*`. For a populated result it checks the job identifiers from text against `qstat -xml -j '*'`, including each unique record's owner and UID. **Any job of this owner stops acquisition**, even if its PE or AR status could be parsed. Thus no reported urgency slot value, absent AR field, or unverified requested-range capability enters the calculation. Snapshot freshness, the client's output/query budgets and the approved time window also apply.
 
-Enter the one displayed probe token when ready. Only the following helper command submits. Running the printed qsub command separately would escape the Controller lock.
+After a successful check, inspect `probe plan` again. Enter the token yourself. This is the only submission command in this procedure:
 
 ```bash
-read -r -p 'Type the HELD RANGE token to submit once: ' probe_token
-probe submit --confirm-token "$probe_token"
+read -r -p 'Type the displayed HELD RANGE token to submit once: ' probe_token
+probe bootstrap-submit "${auth_args[@]}" --confirm-token "$probe_token"
 ```
 
-Under the shared lock this checks store integrity, pause state, existing field fences, both evidence gates, AR status and the outstanding-pilot limit. It takes a fresh all-state owner inventory with per-job detail and includes nonterminal Controller reservations. The fence records `S_seen + S_unseen + 32 <= 320` and the exact command before dispatch. A held job is charged the full upper bound. A lost response, ambiguous receipt or already-armed fence requires identity reconciliation by the operator. Keep all files, the hold and the fence. Never infer an ID from its order in a job list or resubmit an uncertain job.
+Submission repeats authorization and inventory under lock, records the fresh admission and arms the same permanent held-range fence before qsub. The earlier check cannot be replayed as a permit. Any ambiguous result after arming leaves the fence spent. Preserve the receipt and investigate by exact identity. A site rejection of the non-executable operand likewise gives no authority for a replacement job.
 
 ## Capture, then remove the identified job while held
 
@@ -56,7 +101,7 @@ cat "$probe_root/held-range.id" && echo
 probe capture
 ```
 
-The helper stores the raw stdout, stderr, timestamps, return statuses and argv for the configured client's `qstat -xml -s a -u OWNER`, `qstat -xml -s hu -u OWNER` and `qstat -j JOB_ID`. Both XML views must identify the acknowledged job in `hqw`. Detail must match its full name, owner, token, manifest, working directory and PE. The capture checks non-AR status and replays `pending_range_witness()` against the all-state XML and detail. Require the printed ID, literal range `1-32` and `charged_slots=32`; XML may show an urgency count. If visibility is delayed, repeat only the observation of the same held job. A capture failure leaves scientific and rehearsal acceptance pending.
+The helper stores the raw stdout, stderr, timestamps, return statuses and argv for the configured client's `qstat -xml -s a -u OWNER`, `qstat -xml -s hu -u OWNER` and `qstat -j JOB_ID`. Both XML views must identify the acknowledged job in `hqw`. Detail must match its full name, owner, token, manifest, working directory and PE. For a bootstrap receipt, capture also issues `qstat -xml -j JOB_ID` and requires the matching qmaster job number, full name, owner, submission time and explicit `JB_ar=0`. Ordinary text detail may omit AR. A missing, conflicting or nonzero qmaster AR value blocks the evidence. Cleanup can still remove a positively identified held probe after a failed evidence check. The capture checks non-AR status and replays `pending_range_witness()` against the all-state XML and detail. Require the printed ID, literal range `1-32` and `charged_slots=32`; XML may show an urgency count. If visibility is delayed, repeat only the observation of the same held job. A capture failure leaves scientific and rehearsal acceptance pending.
 
 Perform cleanup separately even if the witness failed. Re-enter the numeric ID from the acknowledged receipt. The helper repeats the hold and identity checks under lock immediately before issuing one plain `qdel JOB_ID`. The new deletion intent and the original fence remain on disk.
 
@@ -75,7 +120,7 @@ Completion requires absence of the ID and token name in the full owner inventory
 
 ## Attach and resume
 
-1. Keep the printed `range-review-*/review.json`, its sibling `admission_capture.json`, the raw pair with its command provenance, and the entire original collector directory. The new index references the original pinned inventory, manual and client information and adds the independently pinned XML/detail pair. The original index and every existing token stay in place. For an actual probe, complete `probe finish` before resuming.
+1. Keep the printed `range-review-*/review.json`, its sibling `admission_capture.json`, the raw pair with its command provenance, and the entire original collector directory. The new index references the original pinned inventory, manual and client information and adds the independently pinned XML/detail pair. The original index and every existing token stay in place. For a bootstrap capture the report also pins the one-use fence, user-hold view, explicit-AR qmaster object and command metadata in `acquisition_records`. Complete `probe finish` before resuming.
 2. Give the reviewer the original and new indexes, the capture provenance, and the numeric range/identity result. In a **new** reviewed Dialect v2 file, set `source_records.admission_capture` to the exact `{path, sha256}` printed under `source_records_admission_capture`. Preserve the identity and AR source pins. Record genuine review of the selector coverage and upper-bound evidence with the actual decision and provenance. The helper's `PENDING` report supplies no approval. The independent RQS coverage review is also required.
 3. From **Review and resume the existing pair**, use the exact config-pinning and proof-replay commands with those reviewed files, the authorized profile revision and the existing Controller roots. Restore `FIELD_ROOT`, `FIELD_SITE` and its original reviewed SHA. Continue using the existing `tokens.json`. [Admission review and resume](node134_admission_evidence.md#review-and-resume-the-existing-pair)
 4. Run `field plan script` and follow the operator confirmation and `field collect script` commands there. Only successful script capture and verified rehearsal accounting (including expected script exit 73) permit the direct leg. Continue at **Build the production-format entry for this pair** using the original direct token, then `field plan direct`, operator-confirmed submission, `field collect direct` and `field compare`. If either fence already exists, reconcile that leg in place. Scientific execution remains PENDING. [Script and direct rehearsal commands](node134_field_rehearsal.md)

@@ -1,4 +1,5 @@
 """Operator flow with synthetic scheduler responses. No child process is started."""
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 import sys
@@ -44,6 +45,12 @@ def case(tmp_path, monkeypatch):
             assert probe.field.fence_path(p,probe.LEG).exists()
             return DispatchOutcome('PROCESS_STARTED',0,stdout=state.qsub_stdout)
         assert spec.kind == 'qstat'
+        if spec.argv[-1] == '*':
+            if '-xml' in spec.argv:
+                return DispatchOutcome('PROCESS_STARTED', 0, stdout=state.master_xml)
+            return state.master_text
+        if '-xml' in spec.argv and '-j' in spec.argv:
+            return DispatchOutcome('PROCESS_STARTED', 0, stdout=state.probe_xml)
         if '-xml' in spec.argv:
             data = state.held if 'hu' in spec.argv else state.listing
         elif state.deleted:
@@ -209,3 +216,209 @@ def test_wrong_delete_acknowledgement_cannot_close_fence(case, monkeypatch):
     assert (c.root/'delete.intent').exists()
     with pytest.raises(InputError,match='FIELD_REHEARSAL_IN_PROGRESS'):
         c.probe.field.guard_live_admission(c.p)
+
+
+def qmaster_row(owner, uid, job, name, ar='0'):
+    return (f'<detailed_job_info><djob_info><qmaster_response><JB_job_number>{job}</JB_job_number>'
+            f'<JB_owner>{owner}</JB_owner><JB_uid>{uid}</JB_uid><JB_job_name>{name}</JB_job_name>'
+            f'<JB_ar>{ar}</JB_ar><JB_submission_time>1700000000</JB_submission_time>'
+            '</qmaster_response></djob_info><messages/></detailed_job_info>').encode()
+
+
+@pytest.fixture
+def acquisition(case, capsys):
+    c = case
+    rqs = c.p['scheduler_rqs_evidence']
+    c.p.update(dialect_evidence=None, scheduler_rqs_evidence=None)
+    capsys.readouterr()
+    c.cli('bootstrap-request', '--rqs', rqs['path'], rqs['sha256'])
+    request = loads(capsys.readouterr().out)
+    assert request['review'] is None
+    now = datetime.now(timezone.utc)
+    request['review'] = dict(decision='authorize_one_held_range_probe', reviewer='synthetic-only',
+                             basis='Synthetic window and reviewed inventory fixtures',
+                             start_utc=(now - timedelta(minutes=1)).strftime('%Y-%m-%dT%H:%M:%SZ'),
+                             end_utc=(now + timedelta(minutes=5)).strftime('%Y-%m-%dT%H:%M:%SZ'))
+    auth = c.root/'synthetic-authorization.json'
+    auth.write_bytes(canonical(request))
+    c.auth = auth
+    c.auth_args = ['--authorization', str(auth), sha256(auth.read_bytes())]
+    c.state.master_text = DispatchOutcome('PROCESS_STARTED', 1, stderr=b'Following jobs do not exist: \n*\n')
+    c.state.probe_xml = qmaster_row(c.owner, c.p['expected_owner']['uid'], '101', 'ac_'+c.token)
+    c.submit = lambda: c.cli('bootstrap-submit', '--confirm-token', c.token, *c.auth_args)
+    return c
+
+
+@pytest.mark.parametrize('other_jobs', [False, True])
+def test_independently_authorized_acquisition(acquisition, monkeypatch, other_jobs):
+    c = acquisition
+    if other_jobs:
+        c.state.master_text = DispatchOutcome('PROCESS_STARTED', 0, stdout=b'job_number: 14\nowner: another\n')
+        c.state.master_xml = qmaster_row('another', 10000123, '14', 'unrelated-private-name')
+    c.cli('bootstrap-check', *c.auth_args)
+    assert c.probe.field.fence_path(c.p,c.probe.LEG).exists() is False
+    c.submit()
+    fence = loads(c.probe.field.fence_path(c.p,c.probe.LEG).read_bytes())
+    assert fence['operation'] == c.probe.acquisition.MODE
+    assert 'dialect_sha256' not in fence and c.p['dialect_evidence'] is None
+    assert fence['admission']['S_seen'] == fence['admission']['S_unseen'] == 0
+    assert fence['admission']['S_requested'] == 32
+    records = Path(fence['inventory']['path']).read_bytes()
+    assert sha256(records) == fence['inventory']['sha256'] and b'unrelated-private-name' not in records
+    assert sum(call[-1] == '*' for call in c.calls) == (4 if other_jobs else 2)
+    c.state.listing = c.state.held = c.raw_xml
+    c.state.detail = c.raw_detail.replace(b'ar_id: 0\n', b'')
+    c.cli('capture')
+    review, = c.root.glob('range-review-*/review.json')
+    assert loads(review.read_bytes())['approval_status'] == 'PENDING'
+    supplemental = loads(review.read_bytes())['acquisition_records']
+    assert supplemental['qmaster-detail.stdout']['sha256'] == sha256(c.state.probe_xml)
+    assert supplemental['fence']['sha256'] == sha256(c.probe.field.fence_path(c.p,c.probe.LEG).read_bytes())
+    monkeypatch.setattr(c.probe.subprocess,'run',lambda *args,**kw: SimpleNamespace(
+        returncode=0,stdout=f'{c.owner} has deleted job 101'.encode(),stderr=b''))
+    c.cli('delete', '--confirm-id', '101')
+    c.state.deleted = True
+    c.state.listing = c.empty
+    c.cli('finish')
+    with pytest.raises(InputError, match='FIELD_ALREADY_ARMED'):
+        c.submit()
+    # Completing and removing this probe still cannot authorize the original field path.
+    c.p['scheduler_rqs_evidence'] = loads(c.auth.read_bytes())['scope']['rqs']
+    with pytest.raises(InputError, match='DIALECT_UNVERIFIED'):
+        c.probe.field_cli.dispatch_locked(
+            c.root, c.p, 'script', c.token, c.probe.probe_command(c.p,c.root,c.token), {})
+    # Replay the new index through the *ordinary* verifier with the existing
+    # explicitly synthetic reviewer fixture. The operator's config remains pending.
+    c.dialect['source_records']['admission_capture'] = loads(review.read_bytes())['source_records_admission_capture']
+    reviewed = c.root/'synthetic-reviewed-dialect.json'
+    reviewed.write_bytes(canonical(c.dialect))
+    selected = dict(c.p, dialect_evidence=dict(path=str(reviewed), sha256=sha256(reviewed.read_bytes())))
+    assert c.probe.proof(selected, 'dialect_evidence', 'dialect')['requested_upper_slots'] is True
+    assert c.p['dialect_evidence'] is None
+    assert sum(call[0] == c.p['qsub_path'] for call in c.calls) == 1
+
+
+@pytest.mark.parametrize('fault,code', [
+    ('owner-view','PROBE_INVENTORY_NOT_EMPTY'), ('hidden-uid','PROBE_INVENTORY_NOT_EMPTY'),
+    ('wildcard-error','PROBE_INVENTORY_UNKNOWN'), ('drift','PROBE_INVENTORY_DRIFT'),
+    ('controller','PROBE_CONTROLLER_OUTSTANDING'), ('other-fence','FIELD_REHEARSAL_IN_PROGRESS'),
+    ('changed-scope','PROBE_AUTHORIZATION_SCOPE'), ('unsigned','PROBE_AUTHORIZATION'),
+    ('expired','PROBE_AUTHORIZATION_WINDOW'), ('bad-rqs','EVIDENCE_CHANGED'),
+    ('wrong-token','FIELD_OPERATOR_CONFIRMATION'), ('stale','SNAPSHOT_STALE'),
+])
+def test_bootstrap_fails_before_dispatch(acquisition, monkeypatch, fault, code):
+    c = acquisition
+    if fault == 'owner-view':
+        c.state.listing = c.raw_xml
+    elif fault in ('hidden-uid','drift'):
+        c.state.master_text = DispatchOutcome('PROCESS_STARTED',0,stdout=b'job_number: 14\nowner: other\n')
+        c.state.master_xml = qmaster_row('other', c.p['expected_owner']['uid'] if fault=='hidden-uid' else 10000123,
+                                         '14' if fault=='hidden-uid' else '16', 'unseen')
+    elif fault == 'wildcard-error':
+        c.state.master_text = DispatchOutcome('PROCESS_STARTED',1,stderr=b'permission denied')
+    elif fault == 'controller':
+        monkeypatch.setattr(c.probe.acquisition.SubmissionStore,'all_intents',lambda self:[
+            dict(terminal_observed=0, state='SUBMISSION_UNCERTAIN')])
+    elif fault == 'other-fence':
+        c.probe.field.fence_path(c.p,'script').write_bytes(b'outstanding')
+    elif fault == 'wrong-token':
+        c.submit = lambda: c.cli('bootstrap-submit','--confirm-token','wrong',*c.auth_args)
+    elif fault == 'stale':
+        import time
+        monkeypatch.setattr(c.probe.acquisition,'check_admission',
+            lambda snapshot, intents, p: c.probe.field_cli.check_admission(snapshot,intents,p,now=time.time()+3600))
+    else:
+        doc = loads(c.auth.read_bytes())
+        if fault == 'changed-scope':
+            doc['scope']['argv'][-1] = '/bin/true'
+        elif fault == 'unsigned':
+            doc['review'] = None
+        elif fault == 'bad-rqs':
+            doc['scope']['rqs']['sha256'] = '0'*64
+        else:
+            doc['review']['end_utc'] = '2001-01-01T00:00:00Z'
+        c.auth.write_bytes(canonical(doc))
+        c.auth_args[-1] = sha256(c.auth.read_bytes())
+    with pytest.raises(InputError, match=code):
+        c.submit()
+    assert not c.probe.field.fence_path(c.p,c.probe.LEG).exists()
+    assert not any(call[0] == c.p['qsub_path'] for call in c.calls)
+
+
+@pytest.mark.parametrize('mistake', ['ar','missing','other-job','other-uid','contradiction'])
+def test_bootstrap_explicit_ar_required_for_capture(acquisition, mistake):
+    c = acquisition
+    c.submit()
+    c.state.listing = c.state.held = c.raw_xml
+    c.state.detail = c.raw_detail
+    if mistake == 'ar':
+        c.state.probe_xml = c.state.probe_xml.replace(b'<JB_ar>0',b'<JB_ar>21')
+    elif mistake == 'missing':
+        c.state.probe_xml = c.state.probe_xml.replace(b'<JB_ar>0</JB_ar>',b'')
+    elif mistake == 'other-uid':
+        c.state.probe_xml = c.state.probe_xml.replace(b'<JB_uid>', b'<JB_uid>9')
+    elif mistake == 'other-job':
+        c.state.probe_xml = c.state.probe_xml.replace(b'>101<',b'>111<')
+    else:
+        c.state.detail = c.raw_detail.replace(b'ar_id: 0',b'ar_id: 21')
+    with pytest.raises(InputError,match='FIELD_PROBE_AR_UNVERIFIED'):
+        c.cli('capture')
+    assert not list(c.root.glob('range-review-*'))
+
+
+def test_bootstrap_lock_covers_inventory_through_dispatch(acquisition, monkeypatch):
+    c = acquisition
+    run = c.probe.BoundedRunner._run
+    calls_under_lock = []
+
+    def compete(self, spec, deadline=None):
+        with pytest.raises(InputError, match='BUSY'):
+            with c.probe.global_lock(c.p['roots']['lock']):
+                pytest.fail('a simultaneous Controller operation acquired the lock')
+        calls_under_lock.append(spec.kind)
+        return run(self, spec, deadline)
+
+    monkeypatch.setattr(c.probe.BoundedRunner, '_run', compete)
+    with c.probe.global_lock(c.p['roots']['lock']):
+        with pytest.raises(InputError, match='BUSY'):
+            c.submit()
+    assert not c.calls
+    c.submit()
+    assert calls_under_lock == ['qstat','qstat','qstat','qsub']
+
+
+@pytest.mark.parametrize('fault', ['truncated', 'wrong-owner', 'owner-arrived', 'crash'])
+def test_admission_drift_or_lost_response(acquisition, monkeypatch, fault):
+    c = acquisition
+    run = c.probe.BoundedRunner._run
+    if fault == 'wrong-owner':
+        c.state.master_text = DispatchOutcome('PROCESS_STARTED',0,stdout=b'job_number: 14\nowner: first\n')
+        c.state.master_xml = qmaster_row('second', 10000123, '14', 'other')
+    elif fault == 'truncated':
+        c.state.listing = b'<job_info><job_info/></job_info>'
+
+    def intercept(self, spec, deadline=None):
+        if fault == 'owner-arrived' and spec.argv[-1] == '*':
+            c.state.listing = c.raw_xml
+        result = run(self, spec, deadline)
+        if fault == 'crash' and spec.kind == 'qsub':
+            raise OSError('simulated loss after acceptance')
+        return result
+
+    monkeypatch.setattr(c.probe.BoundedRunner, '_run', intercept)
+    if fault == 'crash':
+        with pytest.raises(OSError, match='simulated loss'):
+            c.submit()
+        with pytest.raises(InputError, match='FIELD_ALREADY_ARMED'):
+            c.submit()
+        with pytest.raises(InputError, match='FIELD_REHEARSAL_IN_PROGRESS'):
+            c.probe.field.guard_live_admission(c.p)
+        assert not (c.root/'held-range.id').exists()
+        assert sum(call[0] == c.p['qsub_path'] for call in c.calls) == 1
+    else:
+        code = {'truncated':'PROBE_INVENTORY_UNKNOWN', 'wrong-owner':'PROBE_INVENTORY_DRIFT',
+                'owner-arrived':'PROBE_INVENTORY_NOT_EMPTY'}[fault]
+        with pytest.raises(InputError, match=code):
+            c.submit()
+        assert not c.probe.field.fence_path(c.p,c.probe.LEG).exists()
+        assert all(call[0] != c.p['qsub_path'] for call in c.calls)

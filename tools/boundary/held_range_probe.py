@@ -12,6 +12,7 @@ import time
 import uuid
 
 import field_rehearsal as field_cli
+import range_acquisition as acquisition
 from ai_chem_input.config import loads
 from ai_chem_input.errors import InputError, require
 from ai_chem_input.paths import fsync_dir, read_small, safe_path
@@ -64,7 +65,7 @@ def base_capture(p, original):
     return capture, pin['sha256']
 
 
-def attach(p, original, xml_path, detail_path, parent):
+def attach(p, original, xml_path, detail_path, parent, *, acquisition_records=None):
     capture, base_sha = base_capture(p, original)
     pair = {}
     for role, path in [('xml',xml_path),('detail',detail_path)]:
@@ -80,6 +81,8 @@ def attach(p, original, xml_path, detail_path, parent):
     save(dest,raw)
     summary = dict(source_records_admission_capture=dict(path=str(dest),sha256=sha256(raw)),
                    original_capture_sha256=base_sha, witness=result, approval_status='PENDING')
+    if acquisition_records is not None:
+        summary['acquisition_records'] = acquisition_records
     save(target/'review.json',canonical(summary))
     print(json.dumps(summary, indent=2))
 
@@ -96,7 +99,14 @@ def receipt(p, root, token):
             'FIELD_JOB_ID')
     require(fence['cluster_id'] == p['cluster_id'] and fence['cluster_epoch'] == p['cluster_epoch']
             and fence['owner'] == p['expected_owner']['name'], 'FIELD_FENCE')
-    return job, sha256(raw), fence['ar_detail_policy']
+    ar_policy = fence['ar_detail_policy']
+    if fence.get('operation') == acquisition.MODE or 'authorization' in fence:
+        require(fence.get('operation') == acquisition.MODE and ar_policy == acquisition.AR_POLICY
+                and 'dialect_sha256' not in fence, 'FIELD_FENCE')
+    else:
+        require('dialect_sha256' in fence and ar_policy in ('explicit_only','verified_omission_means_non_ar'),
+                'FIELD_FENCE')
+    return job, sha256(raw), ar_policy
 
 
 def observe(p, root, token, job, ar_policy=None):
@@ -107,8 +117,10 @@ def observe(p, root, token, job, ar_policy=None):
     runner = BoundedRunner(p)
     started = time.monotonic()
     records = []
-    for label, args in [('all',inventory_args(owner)),('user-hold',inventory_args(owner,'hu')),
-                        ('detail',['-j',job])]:
+    queries = [('all',inventory_args(owner)), ('user-hold',inventory_args(owner,'hu')), ('detail',['-j',job])]
+    if ar_policy == acquisition.AR_POLICY:
+        queries.append(('qmaster-detail', ['-xml','-j',job]))
+    for label, args in queries:
         spec = command(p,'qstat',root,args)
         result = runner.query(spec)
         save(audit/(label+'.stdout'),result.stdout)
@@ -116,18 +128,20 @@ def observe(p, root, token, job, ar_policy=None):
         save(audit/(label+'.json'),canonical(dict(argv=spec.argv,returncode=result.returncode,
              timed_out=result.timed_out,overflow=result.output_overflow,started=result.started_at,ended=result.finished_at)))
         require(successful(result) and not result.stderr.strip(), 'FIELD_OBSERVATION_UNKNOWN')
-        if label != 'detail':
+        if label in ('all','user-hold'):
             jobs = parse_qstat(result.stdout,owner,require_full_inventory=True)
             match = [j for j in jobs if j['job_id']==job or j['name']=='ac_'+token]
             require(len(match)==1 and match[0]['job_id']==job and match[0]['name']=='ac_'+token
                     and match[0]['state']=='hqw', 'FIELD_USER_HOLD_UNVERIFIED')
             records.append(match[0])
-        else:
+        elif label == 'detail':
             d = parse_detail(result.stdout,p['cluster_timezone'])
             require((d['job_id'],d['name'],d['owner'],d['token'],d['manifest'],d['cwd'],d['pe']) ==
                     (job,'ac_'+token,owner,token,sha256(canonical(manifest(token))),str(root),'mpi_32'),
                     'FIELD_PROBE_IDENTITY')
             records.append(d)
+        else:
+            records.append(acquisition.explicit_ar(result.stdout, d, p['expected_owner']['uid']))
     if ar_policy is not None:
         status = combined_ar_fields(*records)['ar_status']
         require(status == 'non_ar' or (status == 'absent' and ar_policy == 'verified_omission_means_non_ar'),
@@ -188,7 +202,10 @@ def finish(p, root, token, job, fence_digest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['check','prepare','plan','submit','capture','delete','finish','attach'])
+    parser.add_argument('action', choices=['check','prepare','plan','submit','capture','delete','finish','attach',
+                                          'bootstrap-request','bootstrap-check','bootstrap-submit'])
+    parser.add_argument('--rqs', nargs=2, metavar=('REVIEWED_PATH','SHA256'))
+    parser.add_argument('--authorization', nargs=2, metavar=('REVIEWED_PATH','SHA256'))
     parser.add_argument('--confirm-token')
     parser.add_argument('--confirm-id')
     parser.add_argument('--pair', nargs=2, type=Path, metavar=('XML','DETAIL'))
@@ -226,6 +243,38 @@ def main():
         print(shlex.join(spec.argv))
         print('Probe token',token)
         return
+    if args.action.startswith('bootstrap-'):
+        capture, digest = base_capture(p, original)
+        require(plan['original'] == str(original) and plan['base_sha256'] == digest, 'FIELD_REFERENCE_CHANGED')
+        deletion_client(p)
+        if args.action == 'bootstrap-request':
+            require(not os.path.lexists(field.fence_path(p, LEG)), 'FIELD_ALREADY_ARMED')
+            require(args.rqs is not None, 'PROBE_REVIEWED_RQS_REQUIRED')
+            rqs = dict(path=args.rqs[0], sha256=args.rqs[1])
+            scope = acquisition.scope(p, capture, digest, spec, token, rqs)
+            print(json.dumps(dict(scope=scope, review=None), indent=2))
+            return
+        require(args.authorization is not None, 'PROBE_AUTHORIZATION')
+        submit = args.action == 'bootstrap-submit'
+        require(not submit or args.confirm_token == token, 'FIELD_OPERATOR_CONFIRMATION')
+        with global_lock(p['roots']['lock']):
+            rqs, expires = acquisition.authorization(p, capture, digest, spec, token, *args.authorization)
+            runner = BoundedRunner(p)
+            deadline = time.monotonic() + min(p['worker_budget_seconds'], expires - time.time())
+            audit = root/('bootstrap-inventory-' + uuid.uuid4().hex + '.json')
+            accounting = acquisition.admission(p, root, capture, runner, deadline,
+                                                (lambda raw: save(audit, raw)) if submit else None)
+            if submit:
+                require(time.time() < expires, 'PROBE_AUTHORIZATION_WINDOW')
+                scope = dict(operation=acquisition.MODE, ar_detail_policy=acquisition.AR_POLICY,
+                             authorization=dict(path=args.authorization[0], sha256=args.authorization[1]),
+                             inventory=dict(path=str(audit), sha256=sha256(read_small(audit))),
+                             owner=p['expected_owner']['name'], cluster_id=p['cluster_id'],
+                             cluster_epoch=p['cluster_epoch'], base_sha256=digest, rqs_sha256=rqs['sha256'])
+                field_cli.arm_and_dispatch(root, p, LEG, token, spec, runner, deadline, accounting, scope)
+            else:
+                print(json.dumps(accounting))
+        return
     with global_lock(p['roots']['lock']):
         if args.action=='submit':
             require(args.confirm_token==token, 'FIELD_OPERATOR_CONFIRMATION')
@@ -244,7 +293,14 @@ def main():
             xml_path, detail_path = audit/'all.stdout',audit/'detail.stdout'
             witness = pending_range_witness(read_small(xml_path,8<<20),read_small(detail_path,8<<20),p)
             require(witness['requested_range']=='1-32' and witness['charged_slots']==32,'FIELD_PROBE_RANGE')
-            attach(p,original,xml_path,detail_path,root)
+            records = None
+            if ar_policy == acquisition.AR_POLICY:
+                records = {'fence': dict(path=str(field.fence_path(p, LEG)), sha256=fence_digest)}
+                for name in ('user-hold.stdout', 'qmaster-detail.stdout', 'all.json', 'detail.json',
+                             'user-hold.json', 'qmaster-detail.json'):
+                    path = audit/name
+                    records[name] = dict(path=str(path), sha256=sha256(read_small(path, 8 << 20)))
+            attach(p,original,xml_path,detail_path,root,acquisition_records=records)
         elif args.action=='delete':
             require(args.confirm_id==job, 'FIELD_OPERATOR_CONFIRMATION')
             delete(p,root,token,job)

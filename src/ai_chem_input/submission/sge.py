@@ -84,7 +84,7 @@ def parse_qsub(outcome):
     return data.decode('ascii') if re.fullmatch(rb'[1-9][0-9]*',data) else None
 
 
-def xml_root(data):
+def bounded_xml_root(data):
     require(len(data)<=8*1024*1024 and b'\x00' not in data and not re.search(rb'<!\s*(?:DOCTYPE|ENTITY)',data,re.I),'SGE_XML_UNSAFE',exit_code=4)
     try:
         data.decode('utf-8')
@@ -100,6 +100,11 @@ def xml_root(data):
         parser.close()
     except (ET.ParseError,ValueError,UnicodeError): raise InputError('SGE_XML_INVALID',exit_code=4) from None
     require(root is not None and depth==-1,'SGE_XML_INVALID',exit_code=4)
+    return root
+
+
+def xml_root(data):
+    root = bounded_xml_root(data)
     require(root.tag=='job_info' and (not root.attrib or root.attrib=={'version':'sge_xml_v1'}),'SGE_DIALECT_UNKNOWN',exit_code=4)
     return root
 
