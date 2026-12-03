@@ -109,3 +109,5 @@ field plan script
 ```
 
 After both gates pass and the operator authorizes the non-scientific job, use `read -r -p 'Displayed SCRIPT token: ' token` followed by `field submit script --confirm-token "$token"`. After accounting arrives use `field collect script`. Continue at **Build the production-format entry for this pair** in the [field runbook](node134_field_rehearsal.md). Use the original tokens throughout. If a fence already exists, use the runbook’s reconciliation procedure. The scientific handoff remains PENDING.
+
+For the completed `admission-hm9j3nzx` collection with the single issue `DIALECT_PENDING_RANGE_UNOBSERVED`, use the [one-held-job range procedure](held_range_probe.md). It reuses the six captured inventory views. The same RQS and Dialect dispatch proofs apply to a held submission.

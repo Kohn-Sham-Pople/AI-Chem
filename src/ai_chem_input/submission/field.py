@@ -25,7 +25,7 @@ def fence_path(profile, leg):
 
 def guard_live_admission(profile):
     """Also cover a manual field submission still invisible to qstat."""
-    for leg in ('script', 'direct'):
+    for leg in ('script', 'direct', 'held-range'):
         fence = fence_path(profile, leg)
         if os.path.lexists(fence):
             terminal = fence.with_suffix('.terminal')

@@ -88,7 +88,7 @@ def reference(root, p):
                 executables={'rsh':dict(path='/opt/sge/mpi/rsh',sha256=site['wrapper_sha256'])})
 
 
-def load(root, direct):
+def offline_profile():
     raw = loads(read_small(os.environ['SUBMIT_CONFIG']))
     config = checked(raw, 'draft_config' if raw['profile']['approval']['reviewer'] is None else 'config')
     p = config['profile']
@@ -99,6 +99,11 @@ def load(root, direct):
     for kind in ('qstat', 'qacct', 'qsub'):
         require(b.protected_target(p[kind + '_path']).name == kind, 'FIELD_SGE_CLIENT')
     require(p.get('advance_reservation_policy', 'disabled') == 'disabled', 'AR_SUBMISSION_FORBIDDEN')
+    return p
+
+
+def load(root, direct):
+    p = offline_profile()
     seed = reference(root, p)
     if direct:
         policy = b.read_policy(os.environ['FIELD_POLICY'], os.environ['FIELD_POLICY_SHA256'], 'field_policy')
@@ -152,34 +157,42 @@ def submit(root, p, policy, tokens, leg, confirm):
         if leg == 'direct':
             collect(root, p, reference(root, p), tokens, 'script', fresh=True)
         spec = spec_for(p, policy, leg, token)
-        field.guard_live_admission(p)
-        store = SubmissionStore(p)
-        store.guard()
-        require(p['queue_pending_policy'] == 'single_job_pilot', 'ADMISSION_POLICY_UNVERIFIED')
-        proof(p, 'scheduler_rqs_evidence', 'rqs')
-        ar = proof(p, 'dialect_evidence', 'dialect')['ar_detail_policy']
-        runner = BoundedRunner(p)
-        deadline = time.monotonic() + p['worker_budget_seconds']
-        reservations = store.all_intents()
-        observation = snapshot(p, runner, policy['cwd'], deadline, ar)
-        admission = check_admission(observation, reservations, p)
-        for name, stdout, stderr in observation.raw:
-            save(root/(leg+'-'+name+'-'+uuid.uuid4().hex+'.json'),
-                 canonical(dict(stdout=b64(stdout),stderr=b64(stderr))))
         require(not (Path(policy['log_dir'])/(token+'.out')).exists(), 'FIELD_OUTPUT_EXISTS')
-        require(0 <= time.time()-observation.captured_at <= p['snapshot_max_age_seconds'], 'SNAPSHOT_STALE')
-        save(fence, canonical(dict(token=token, argv=spec.argv, root=str(root), admission=admission,
-                                   site_sha256=os.environ['FIELD_SITE_SHA256'],
-                                   rqs_sha256=p['scheduler_rqs_evidence']['sha256'],
-                                   dialect_sha256=p['dialect_evidence']['sha256'],
-                                   command_digest=command_digest(spec))))
-        outcome = runner.dispatch(DispatchPermit(token, command_digest(spec)), spec, deadline)
-        save(root/(leg+'.qsub.stdout'), outcome.stdout)
-        save(root/(leg+'.qsub.stderr'), outcome.stderr)
-        job = parse_qsub(outcome)
-        require(job and not outcome.stderr.strip(), 'SUBMISSION_UNCERTAIN')
-        save(root/(leg+'.id'), job.encode('ascii'))
-        print(job)
+        dispatch_locked(root, p, leg, token, spec, {'site_sha256':os.environ['FIELD_SITE_SHA256']})
+
+
+def dispatch_locked(root, p, leg, token, spec, scope):
+    """Called under the Controller lock. All field qsub operations use the same gates."""
+    fence = field.fence_path(p, leg)
+    require(not os.path.lexists(fence), 'FIELD_ALREADY_ARMED')
+    field.guard_live_admission(p)
+    store = SubmissionStore(p)
+    store.guard()
+    require(p['queue_pending_policy'] == 'single_job_pilot', 'ADMISSION_POLICY_UNVERIFIED')
+    proof(p, 'scheduler_rqs_evidence', 'rqs')
+    ar = proof(p, 'dialect_evidence', 'dialect')['ar_detail_policy']
+    runner = BoundedRunner(p)
+    deadline = time.monotonic() + p['worker_budget_seconds']
+    reservations = store.all_intents()
+    observation = snapshot(p, runner, spec.cwd, deadline, ar)
+    admission = check_admission(observation, reservations, p)
+    for name, stdout, stderr in observation.raw:
+        save(root/(leg+'-'+name+'-'+uuid.uuid4().hex+'.json'),
+             canonical(dict(stdout=b64(stdout),stderr=b64(stderr))))
+    require(0 <= time.time()-observation.captured_at <= p['snapshot_max_age_seconds'], 'SNAPSHOT_STALE')
+    save(fence, canonical(dict(token=token, argv=spec.argv, root=str(root), admission=admission,
+                               ar_detail_policy=ar, **scope,
+                               rqs_sha256=p['scheduler_rqs_evidence']['sha256'],
+                               dialect_sha256=p['dialect_evidence']['sha256'],
+                               command_digest=command_digest(spec))))
+    require(0 <= time.time()-observation.captured_at <= p['snapshot_max_age_seconds'], 'SNAPSHOT_STALE')
+    outcome = runner.dispatch(DispatchPermit(token, command_digest(spec)), spec, deadline)
+    save(root/(leg+'.qsub.stdout'), outcome.stdout)
+    save(root/(leg+'.qsub.stderr'), outcome.stderr)
+    job = parse_qsub(outcome)
+    require(job and not outcome.stderr.strip(), 'SUBMISSION_UNCERTAIN')
+    save(root/(leg+'.id'), job.encode('ascii'))
+    print(job)
 
 
 def b64(data):
