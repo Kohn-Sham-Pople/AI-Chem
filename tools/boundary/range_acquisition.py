@@ -27,7 +27,8 @@ AR_POLICY = 'explicit_qmaster_JB_ar'
 def job_rows(tree):
     require(tree.tag == 'detailed_job_info' and not tree.attrib
             and [n.tag for n in tree] == ['djob_info', 'messages'] and len(tree[0])
-            and all(n.tag == 'qmaster_response' for n in tree[0]), 'PROBE_QMASTER_DETAIL')
+            and tree[0][0].tag in ('element','qmaster_response')
+            and all(n.tag == tree[0][0].tag for n in tree[0]), 'PROBE_QMASTER_DETAIL')
     return tree[0]
 
 
