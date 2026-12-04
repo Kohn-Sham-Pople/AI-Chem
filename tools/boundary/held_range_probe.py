@@ -100,8 +100,9 @@ def receipt(p, root, token):
     require(fence['cluster_id'] == p['cluster_id'] and fence['cluster_epoch'] == p['cluster_epoch']
             and fence['owner'] == p['expected_owner']['name'], 'FIELD_FENCE')
     ar_policy = fence['ar_detail_policy']
-    if fence.get('operation') == acquisition.MODE or 'authorization' in fence:
-        require(fence.get('operation') == acquisition.MODE and ar_policy == acquisition.AR_POLICY
+    acquisition_modes = (acquisition.MODE, acquisition.LEGACY_MODE)
+    if fence.get('operation') in acquisition_modes or 'authorization' in fence:
+        require(fence.get('operation') in acquisition_modes and ar_policy == acquisition.AR_POLICY
                 and 'dialect_sha256' not in fence, 'FIELD_FENCE')
     else:
         require('dialect_sha256' in fence and ar_policy in ('explicit_only','verified_omission_means_non_ar'),

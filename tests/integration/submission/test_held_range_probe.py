@@ -299,9 +299,9 @@ def test_independently_authorized_acquisition(acquisition, monkeypatch, other_jo
 
 
 @pytest.mark.parametrize('fault,code', [
-    ('owner-view','PROBE_INVENTORY_NOT_EMPTY'), ('hidden-uid','PROBE_INVENTORY_NOT_EMPTY'),
+    ('owner-view','PROBE_INVENTORY_DRIFT'), ('hidden-uid','PROBE_QMASTER_IDENTITY'),
     ('wildcard-error','PROBE_INVENTORY_UNKNOWN'), ('drift','PROBE_INVENTORY_DRIFT'),
-    ('controller','PROBE_CONTROLLER_OUTSTANDING'), ('other-fence','FIELD_REHEARSAL_IN_PROGRESS'),
+    ('controller','PROBE_CONTROLLER_RESERVATION'), ('other-fence','FIELD_REHEARSAL_IN_PROGRESS'),
     ('changed-scope','PROBE_AUTHORIZATION_SCOPE'), ('unsigned','PROBE_AUTHORIZATION'),
     ('expired','PROBE_AUTHORIZATION_WINDOW'), ('bad-rqs','EVIDENCE_CHANGED'),
     ('wrong-token','FIELD_OPERATOR_CONFIRMATION'), ('stale','SNAPSHOT_STALE'),
@@ -417,8 +417,167 @@ def test_admission_drift_or_lost_response(acquisition, monkeypatch, fault):
         assert sum(call[0] == c.p['qsub_path'] for call in c.calls) == 1
     else:
         code = {'truncated':'PROBE_INVENTORY_UNKNOWN', 'wrong-owner':'PROBE_INVENTORY_DRIFT',
-                'owner-arrived':'PROBE_INVENTORY_NOT_EMPTY'}[fault]
+                'owner-arrived':'PROBE_INVENTORY_DRIFT'}[fault]
         with pytest.raises(InputError, match=code):
             c.submit()
         assert not c.probe.field.fence_path(c.p,c.probe.LEG).exists()
         assert all(call[0] != c.p['qsub_path'] for call in c.calls)
+
+
+def busy_account(c, monkeypatch, *, running=8, pending=(), running_min=32, grant=32, fault=None):
+    """Separate the scheduler's ordinary, -r, text detail and typed qmaster responses."""
+    import xml.etree.ElementTree as ET
+
+    listings = []
+    objects = ET.Element('detailed_job_info')
+    rows = ET.SubElement(objects,'djob_info')
+    ET.SubElement(objects,'messages')
+    detail = {}
+    for i in range(running + len(pending)):
+        jid = str(i+200)
+        name = 'VASP_' + jid
+        active = i < running
+        state, high = ('r',32) if active else pending[i-running]
+        low = running_min if active else 1
+        word = str(high) if high == low else f'{low}-{high}'
+        row = ET.fromstring(qmaster_row(c.owner,c.p['expected_owner']['uid'],jid,name))[0][0]
+        ET.SubElement(row,'JB_pe').text = 'mpi_32'
+        ET.SubElement(row,'JB_version').text = '1'
+        ET.SubElement(row,'JB_type').text = '0'
+        span = ET.SubElement(ET.SubElement(row,'JB_pe_range'),'ranges')
+        for key, value in [('RN_min', low),('RN_max',high),('RN_step',1)]:
+            ET.SubElement(span,key).text = str(value)
+        if active:
+            task = ET.SubElement(ET.SubElement(row,'JB_ja_tasks'),'ulong_sublist')
+            ET.SubElement(task,'JAT_status').text = '128'
+            ET.SubElement(task,'JAT_task_number').text = '1'
+        rows.append(row)
+        listing = ET.Element('job_list', state='running' if active else 'pending')
+        for key,value in [('JB_job_number',jid),('JB_name',name),('JB_owner',c.owner),('state',state),
+                          ('slots',str(grant) if active else '1')]:
+            ET.SubElement(listing,key).text = value
+        if active:
+            ET.SubElement(listing,'queue_name').text = 'all.q@node134'
+        listings.append((listing,active,word))
+        detail[jid] = (f'job_number: {jid}\njob_name: {name}\nowner: {c.owner}\n'
+                       f'uid: {c.p["expected_owner"]["uid"]}\nsubmission_time: 1700000000\n'
+                       f'parallel environment: mpi_32 range: {word}\n').encode()
+    def view(resources):
+        doc = ET.fromstring(c.empty)
+        for elem, active, word in listings:
+            row = ET.fromstring(ET.tostring(elem))
+            doc[0 if active else 1].append(row)
+            if resources:
+                ET.SubElement(row,'requested_pe',name='mpi_32').text = word
+                if active:
+                    ET.SubElement(row,'granted_pe',name='mpi_32').text = '31' if fault == 'grant' else str(grant)
+        return ET.tostring(doc)
+    c.state.listing = view(False)
+    c.state.master_text = DispatchOutcome('PROCESS_STARTED',0,stdout=b'================\n'.join(detail.values()))
+    c.state.master_xml = ET.tostring(objects)
+    run = c.probe.BoundedRunner._run
+    def scheduler(self, spec, deadline=None):
+        if '-r' in spec.argv and spec.kind == 'qstat':
+            c.calls.append(spec.argv)
+            return DispatchOutcome('PROCESS_STARTED',0,stdout=view(True))
+        if '-j' in spec.argv and spec.argv[-1] in detail:
+            c.calls.append(spec.argv)
+            if fault == 'no-ar':
+                c.state.master_xml = c.state.master_xml.replace(b'<JB_ar>0</JB_ar>',b'')
+            if fault == 'disappears':
+                return DispatchOutcome('PROCESS_STARTED',1,stderr=b'job vanished')
+            if fault == 'ar-change':
+                c.state.master_xml = c.state.master_xml.replace(b'<JB_ar>0<',b'<JB_ar>8<')
+            if fault == 'new-range':
+                c.state.master_xml = c.state.master_xml.replace(b'<RN_min>32<',b'<RN_min>31<')
+            if fault == 'array':
+                c.state.master_xml = c.state.master_xml.replace(b'<JB_type>0<',b'<JB_type>128<')
+            data = detail[spec.argv[-1]]
+            if fault == 'wrong-range':
+                data = data.replace(b'range: 32',b'range: 1-32')
+            if fault == 'wrong-incarnation':
+                data = data.replace(b'1700000000',b'1700000001')
+            return DispatchOutcome('PROCESS_STARTED',0,stdout=data)
+        return run(self,spec,deadline)
+    monkeypatch.setattr(c.probe.BoundedRunner, '_run', scheduler)
+
+
+@pytest.mark.parametrize('running,pending,expected', [
+    (8, (), 256), (8, (('hqw',32),), 288), (7,(('qw',16),('Eqw',32)),272),
+    (8, (('hqw',33),), None)])
+def test_verified_nonempty_account(acquisition, monkeypatch, running, pending, expected):
+    c = acquisition
+    busy_account(c,monkeypatch,running=running,pending=pending)
+    if expected is None:
+        with pytest.raises(InputError, match='QUOTA_EXCEEDED'):
+            c.submit()
+        assert not c.probe.field.fence_path(c.p,c.probe.LEG).exists()
+    else:
+        c.submit()
+        fence = loads(c.probe.field.fence_path(c.p,c.probe.LEG).read_bytes())
+        accounting = fence['admission']
+        assert (accounting['S_seen'], accounting['S_unseen'], accounting['S_requested'], accounting['cap']) == (
+            expected, 0, 32, 320)
+        submissions = [call for call in c.calls if call[0] == c.p['qsub_path']]
+        assert len(submissions) == 1 and '-h' in submissions[0] and submissions[0][-1] == c.probe.OPERAND
+
+
+@pytest.mark.parametrize('fault,code', [
+    ('grant','PROBE_SLOT_MISMATCH'),('ar-change','FIELD_PROBE_AR_UNVERIFIED'),
+    ('new-range','PROBE_INVENTORY_DRIFT'),('wrong-range','PROBE_PE_RANGE'),
+    ('array','ARRAY_UNSUPPORTED'),('wrong-incarnation','PROBE_QMASTER_IDENTITY'),
+    ('disappears','PROBE_INVENTORY_UNKNOWN'), ('no-ar','FIELD_PROBE_AR_UNVERIFIED')])
+def test_unverified_owner_job_blocks_before_fence(acquisition, monkeypatch, fault, code):
+    c = acquisition
+    busy_account(c,monkeypatch,fault=fault)
+    with pytest.raises(InputError,match=code):
+        c.submit()
+    assert not c.probe.field.fence_path(c.p,c.probe.LEG).exists()
+    assert not any(call[0] == c.p['qsub_path'] for call in c.calls)
+
+
+def test_nonempty_inventory_preserves_controller_pilot_limit(acquisition, monkeypatch):
+    c = acquisition
+    busy_account(c, monkeypatch)
+    intent = dict(intent_id='outstanding', token='f'*32, slots=32, state='SUBMISSION_UNCERTAIN',
+                  terminal_observed=0, cluster_id=c.p['cluster_id'], cluster_epoch=c.p['cluster_epoch'],
+                  owner=c.owner)
+    monkeypatch.setattr(c.probe.acquisition.SubmissionStore, 'all_intents', lambda self: [intent])
+    with pytest.raises(InputError, match='PILOT_LIMIT'):
+        c.submit()
+    assert not c.probe.field.fence_path(c.p,c.probe.LEG).exists()
+
+
+def test_nonempty_inventory_requires_fresh_authorization(acquisition):
+    c = acquisition
+    doc = loads(c.auth.read_bytes())
+    doc['scope']['operation'] = c.probe.acquisition.LEGACY_MODE
+    c.auth.write_bytes(canonical(doc))
+    c.auth_args[-1] = sha256(c.auth.read_bytes())
+    with pytest.raises(InputError, match='PROBE_AUTHORIZATION_SCOPE'):
+        c.submit()
+    assert not c.calls
+
+
+def test_legacy_fence_still_recovers_without_another_submission(acquisition):
+    c = acquisition
+    c.submit()
+    fence = c.probe.field.fence_path(c.p,c.probe.LEG)
+    record = loads(fence.read_bytes())
+    fence.write_bytes(canonical(dict(record, operation=c.probe.acquisition.LEGACY_MODE)))
+    job, digest, ar_policy = c.probe.receipt(c.p,c.root,c.token)
+    assert (job, digest, ar_policy) == ('101', sha256(fence.read_bytes()), c.probe.acquisition.AR_POLICY)
+    with pytest.raises(InputError, match='FIELD_ALREADY_ARMED'):
+        c.submit()
+    assert sum(call[0] == c.p['qsub_path'] for call in c.calls) == 1
+
+
+def test_running_range_charges_request_even_with_smaller_grant(acquisition, monkeypatch):
+    c = acquisition
+    busy_account(c, monkeypatch, running=1, running_min=8, grant=16)
+    c.submit()
+    fence = loads(c.probe.field.fence_path(c.p,c.probe.LEG).read_bytes())
+    assert fence['admission']['S_seen'] == 32
+    audit = loads(Path(fence['inventory']['path']).read_bytes())
+    assert audit[-1]['owner_jobs']['200']['slots'] == 16
+    assert audit[-1]['owner_jobs']['200']['requested'] == [8,32]
