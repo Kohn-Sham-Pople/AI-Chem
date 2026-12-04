@@ -218,6 +218,20 @@ def test_wrong_delete_acknowledgement_cannot_close_fence(case, monkeypatch):
         c.probe.field.guard_live_admission(c.p)
 
 
+
+def test_qmaster_installed_element_wrapper_and_legacy_wrapper():
+    import xml.etree.ElementTree as ET
+    from tools.boundary.range_acquisition import job_rows, check_qmaster_inventory
+
+    owner = {'name':'jsgy1013', 'uid':1078}
+    old = qmaster_row('other', 10000123, '14', 'external-job')
+    observed = old.replace(b'<qmaster_response>', b'<element>').replace(
+        b'</qmaster_response>', b'</element>')
+    rows = list(job_rows(ET.fromstring(observed)))
+    assert len(rows) == 1 and rows[0].tag == 'element'
+    assert check_qmaster_inventory(observed, owner, {'14':'other'}) == {}
+    assert check_qmaster_inventory(old, owner, {'14':'other'}) == {}
+
 def qmaster_row(owner, uid, job, name, ar='0'):
     return (f'<detailed_job_info><djob_info><qmaster_response><JB_job_number>{job}</JB_job_number>'
             f'<JB_owner>{owner}</JB_owner><JB_uid>{uid}</JB_uid><JB_job_name>{name}</JB_job_name>'
