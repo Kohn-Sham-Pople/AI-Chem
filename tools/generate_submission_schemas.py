@@ -130,6 +130,23 @@ stream=obj(size_bytes={'type':'integer','minimum':0,'maximum':1048576},sha256=H)
 receipt=obj(schema_version={'const':1},intent_id=ID,run_instance_id=S,token=dict(S,pattern=r'^[0-9a-f]{32}$'),cluster_id=ID,cluster_epoch=ID,owner=ID,request_digest=H,intent_sha256=H,command_digest=H,cwd_digest=H,manifest_sha256=H,
  started_at=dict(S,pattern=r'^[0-9]+(?:\.[0-9]+)?$'),finished_at=dict(S,pattern=r'^[0-9]+(?:\.[0-9]+)?$'),spawn_status=enum('SPAWN_FAILED','PROCESS_STARTED','SPAWN_UNKNOWN'),returncode=null({'type':'integer'}),signal=null(I),timed_out=B,output_overflow=B,stdout=stream,stderr=stream,parsed_job_id=null(dict(S,pattern=r'^[1-9][0-9]*$')))
 catalog=dict(field_site=field_site,field_policy=field_policy,handoff_policy=handoff_policy,boundary_policy=boundary_policy,draft_config=draft_config,preview_result=preview_result,dispatch_result=receipt,request=request,profile=profile,config=config,rqs=rqs,dialect=dialect,dialect_recovery_v1=dialect_v1,effective_execution=effective,live_authorization=authorization,result=result)
+diagnostic_files = ('run.sh', 'provenance/observe_field.sh', 'provenance/observe_field.py',
+                    'provenance/observer_v2.py', 'provenance/python.path')
+diag_header = dict(schema_version={'const':2}, mode={'const':'node134_script_diagnostic_v2'})
+catalog['field_diagnostic_manifest'] = obj(**diag_header, files=obj(**dict.fromkeys(diagnostic_files, H)),
+                                           python=boundary_pin)
+diag_env = obj(**dict.fromkeys(('BASH_ENV', 'JOB_SCRIPT', 'AI_CHEM_FIELD_PY'),
+                               enum('ABSENT', 'MATCH', 'DIFFERENT')))
+observed_env = {'anyOf':[diag_env, obj()]}
+verified = enum('VERIFIED', 'UNVERIFIED')
+status_code = null({'type':'integer','minimum':0,'maximum':255})
+catalog['field_diagnostic_result'] = obj(**diag_header, job=dict(S,pattern=r'^[1-9][0-9]*$'),
+    token=dict(S,pattern=r'^[0-9a-f]{32}$'), manifest_sha256=H, scheduler_identity=verified,
+    allocation=verified, observer=enum('VERIFIED','UNVERIFIED','FAILED'), observer_exit=status_code,
+    shell_environment=observed_env, exec_environment=observed_env,
+    startup_hook=enum('UNKNOWN','UNOBSERVED','EXECUTED'), startup_condition=enum('UNKNOWN','MATCH','NO_MATCH'),
+    terminal_marker=status_code, shell_exit=status_code, accounting_exit=status_code, accounting_failed=status_code,
+    exit_comparison=enum('UNKNOWN','MISMATCH','AGREES'), scientific_gate={'const':'PENDING'}, issues=arr(ID))
 for folder in (Path('schemas/submission_v1'),Path('src/ai_chem_input/submission/schemas')):
  folder.mkdir(parents=True,exist_ok=True)
  for name,value in catalog.items():

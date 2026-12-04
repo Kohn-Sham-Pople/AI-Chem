@@ -23,14 +23,22 @@ def fence_path(profile, leg):
     return Path(profile['roots']['lock']) / ('node134-field-v1-' + leg + '.fence')
 
 
+DIAGNOSTIC_LEG = 'script-diagnostic-v2'
+FIELD_LEGS = ('script', 'direct', 'held-range', DIAGNOSTIC_LEG)
+
+
 def guard_live_admission(profile):
     """Also cover a manual field submission still invisible to qstat."""
-    for leg in ('script', 'direct', 'held-range'):
-        fence = fence_path(profile, leg)
-        if os.path.lexists(fence):
-            terminal = fence.with_suffix('.terminal')
-            require(terminal.is_file() and read_small(terminal) == sha256(read_small(fence)).encode('ascii'),
-                    'FIELD_REHEARSAL_IN_PROGRESS', exit_code=4)
+    for leg in FIELD_LEGS:
+        guard_field_leg(profile, leg)
+
+
+def guard_field_leg(profile, leg):
+    fence = fence_path(profile, leg)
+    if os.path.lexists(fence):
+        terminal = fence.with_suffix('.terminal')
+        require(terminal.is_file() and read_small(terminal) == sha256(read_small(fence)).encode('ascii'),
+                'FIELD_REHEARSAL_IN_PROGRESS', exit_code=4)
 
 
 def verify_payload(policy):

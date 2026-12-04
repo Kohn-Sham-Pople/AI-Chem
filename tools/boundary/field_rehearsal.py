@@ -166,6 +166,10 @@ def dispatch_locked(root, p, leg, token, spec, scope):
     fence = field.fence_path(p, leg)
     require(not os.path.lexists(fence), 'FIELD_ALREADY_ARMED')
     field.guard_live_admission(p)
+    _admit_and_dispatch_locked(root, p, leg, token, spec, scope)
+
+
+def _admit_and_dispatch_locked(root, p, leg, token, spec, scope):
     store = SubmissionStore(p)
     store.guard()
     require(p['queue_pending_policy'] == 'single_job_pilot', 'ADMISSION_POLICY_UNVERIFIED')
@@ -208,10 +212,18 @@ def decode(data):
     return base64.b64decode(data, validate=True)
 
 
+def persist_query(directory, name, result):
+    save(directory/(name+'.stdout'), result.stdout)
+    save(directory/(name+'.stderr'), result.stderr)
+    save(directory/(name+'.json'), canonical(dict(spawn_status=result.spawn_status,
+         returncode=result.returncode, timed_out=result.timed_out, output_overflow=result.output_overflow)))
+
+
 def terminal_accounting(root, p, token, leg, job, *, fresh):
     acct = root/(leg+'.qacct')
     if fresh or not acct.exists():
         result = BoundedRunner(p).query(command(p, 'qacct', root, ['-j',job]))
+        persist_query(root, leg+'-qacct-'+uuid.uuid4().hex, result)
         require(successful(result) and not result.stderr.strip(), 'FIELD_ACCOUNTING_PENDING')
         data = result.stdout
         if acct.exists():
@@ -248,12 +260,28 @@ def collect(root, p, policy, tokens, leg, *, fresh=False):
     hits = [line[9:] for line in lines if line.startswith(b'FIELD_V1 ')]
     require(len(hits) == 1, 'FIELD_OBSERVER_MISSING')
     r = loads(hits[0])
-    env = {}
-    for record in decode(r['environment']).rstrip(b'\0').split(b'\0'):
-        k,v = os.fsdecode(record).split('=',1)
-        require(k not in env, 'FIELD_ENV')
-        env[k] = v
+    verify_allocation(root, p, policy, token, leg, job, spec, r)
+    verify_observation(policy, token, leg, job, r)
     tmp = '/tmp/'+job+'.1.all.q'
+    require(os.fsencode(r['first_command']) == read_small(Path(policy['cwd'])/'run.sh').splitlines()[1],
+            'FIELD_OBSERVATION_POINT')
+    payload = [os.fsencode(x) for x in (r['zero'],r['cwd'],job,r['path'],tmp,r['umask'])]
+    idx = lines.index(b'FIELD_V1 ' + hits[0])
+    require(lines[idx+1:idx+7] == payload and len(lines) > idx+7
+            and re.fullmatch(rb'[0-9]+|unlimited',lines[idx+7]), 'FIELD_SCRIPT_STDOUT')
+    # A successful fresh collection closes the scheduler visibility gap for
+    # other Controller clients using the shared lock root. Keep both markers.
+    if fresh:
+        fence_path = field.fence_path(p, leg)
+        terminal = fence_path.with_suffix('.terminal')
+        digest = sha256(read_small(fence_path)).encode('ascii')
+        if not terminal.exists():
+            save(terminal, digest)
+        require(read_small(terminal) == digest, 'FIELD_FENCE')
+    return r
+
+
+def verify_allocation(root, p, policy, token, leg, job, spec, r):
     spool = Path(policy['active_jobs'])/(job+'.1')
     config = spool_fields(decode(r['config']))
     args = list(spec.argv[-5:]) if leg == 'direct' else []
@@ -274,19 +302,7 @@ def collect(root, p, policy, tokens, leg, *, fresh=False):
                 'FIELD_MEASUREMENT')
     else:
         require(config['script_file'] == r['zero'], 'FIELD_SCRIPT_FILE')
-    required_env = dict(JOB_ID=job, JOB_NAME='ac_'+token, NSLOTS='32', PE='mpi_32', QUEUE='all.q',
-                        NHOSTS='1', NQUEUES='1', TMPDIR=tmp, PE_HOSTFILE=str(spool/'pe_hostfile'),
-                        AI_CHEM_RUN_TOKEN=token, AI_CHEM_MANIFEST_SHA256=policy['manifest_sha256'],
-                        BASH_ENV=policy['cwd']+'/provenance/observe_field.sh', AI_CHEM_FIELD_PY=policy['python']['path'])
-    require(all(env.get(k) == v for k,v in required_env.items())
-            and r['cwd'] == policy['cwd'] and r['host'] == 'node134' and r['uid'] == policy['uid']
-            and r['script_sha256'] == field.FILES['run.sh']
-            and r['path'] == env['PATH'] == tmp+':'+':'.join(policy['job_path']) and r['tmpdir'] == tmp
-            and env.get('LD_LIBRARY_PATH') == (':'.join(policy['library_path']) or None)
-            and r['wrapper'] == policy['executables']['rsh']['path'] == '/opt/sge/mpi/rsh'
-            and r['wrapper_sha256'] == policy['executables']['rsh']['sha256']
-            and r['preload_absent'] is True and r['cache_sha256'] == policy['cache_sha256'], 'FIELD_SCOPE')
-    require(env['PE_HOSTFILE'] == str(spool/'pe_hostfile') and set(r['spool']) == {str(spool),str(spool/'config'),str(spool/'pe_hostfile')}
+    require(set(r['spool']) == {str(spool),str(spool/'config'),str(spool/'pe_hostfile')}
             and set(r['spool_chain']) == {str(p) for p in (spool,*spool.parents)}
             and all(v['uid'] in (0,policy['spool_uid']) and stat.S_ISDIR(v['mode'])
                     and not v['mode'] & 0o022 for v in r['spool_chain'].values())
@@ -297,6 +313,31 @@ def collect(root, p, policy, tokens, leg, *, fresh=False):
     pe = decode(r['pe_hostfile']).splitlines()
     require(len(pe) == 1 and len(pe[0].split()) == 4 and pe[0].split()[:3] == [b'node134',b'32',b'all.q@node134']
             and decode(r['machines']).splitlines() == [b'node134']*32, 'FIELD_ALLOCATION')
+
+
+def verify_observation(policy, token, leg, job, r):
+    env = {}
+    for record in decode(r['environment']).rstrip(b'\0').split(b'\0'):
+        k,v = os.fsdecode(record).split('=',1)
+        require(k not in env, 'FIELD_ENV')
+        env[k] = v
+    tmp = '/tmp/'+job+'.1.all.q'
+    spool = Path(policy['active_jobs'])/(job+'.1')
+    required_env = dict(JOB_ID=job, JOB_NAME='ac_'+token, NSLOTS='32', PE='mpi_32', QUEUE='all.q',
+                        NHOSTS='1', NQUEUES='1', TMPDIR=tmp, PE_HOSTFILE=str(spool/'pe_hostfile'),
+                        AI_CHEM_RUN_TOKEN=token, AI_CHEM_MANIFEST_SHA256=policy['manifest_sha256'],
+                        BASH_ENV=policy['cwd']+'/provenance/observe_field.sh', AI_CHEM_FIELD_PY=policy['python']['path'])
+    if leg == field.DIAGNOSTIC_LEG:
+        # Observe site filtering of these variables independently in this diagnostic.
+        del required_env['BASH_ENV'], required_env['AI_CHEM_FIELD_PY']
+    require(all(env.get(k) == v for k,v in required_env.items())
+            and r['cwd'] == policy['cwd'] and r['host'] == 'node134' and r['uid'] == policy['uid']
+            and r['script_sha256'] == policy['script_sha256']
+            and r['path'] == env['PATH'] == tmp+':'+':'.join(policy['job_path']) and r['tmpdir'] == tmp
+            and env.get('LD_LIBRARY_PATH') == (':'.join(policy['library_path']) or None)
+            and r['wrapper'] == policy['executables']['rsh']['path'] == '/opt/sge/mpi/rsh'
+            and r['wrapper_sha256'] == policy['executables']['rsh']['sha256']
+            and r['preload_absent'] is True and r['cache_sha256'] == policy['cache_sha256'], 'FIELD_SCOPE')
     argv = decode(r['argv']).split(b'\0')
     require(argv[-1:] == [b''] and os.fsencode(r['zero']) in argv[:-1]
             and all(str(fd) in r['fds'] for fd in range(3))
@@ -309,22 +350,7 @@ def collect(root, p, policy, tokens, leg, *, fresh=False):
         require(r['shell'] == policy['shell']['path'] and set(mapped_files(decode(r['shell_maps']))) ==
                 {pin['path'] for pin in pins} and all(r['file_hashes'][pin['path']] == pin['sha256'] for pin in pins),
                 'FIELD_SHELL_MAPS')
-    require(os.fsencode(r['first_command']) == read_small(Path(policy['cwd'])/'run.sh').splitlines()[1],
-            'FIELD_OBSERVATION_POINT')
-    payload = [os.fsencode(x) for x in (r['zero'],r['cwd'],job,r['path'],tmp,r['umask'])]
-    idx = lines.index(b'FIELD_V1 ' + hits[0])
-    require(lines[idx+1:idx+7] == payload and len(lines) > idx+7
-            and re.fullmatch(rb'[0-9]+|unlimited',lines[idx+7]), 'FIELD_SCRIPT_STDOUT')
-    # A successful fresh collection closes the scheduler visibility gap for
-    # other Controller clients using the shared lock root. Keep both markers.
-    if fresh:
-        fence_path = field.fence_path(p, leg)
-        terminal = fence_path.with_suffix('.terminal')
-        digest = sha256(read_small(fence_path)).encode('ascii')
-        if not terminal.exists():
-            save(terminal, digest)
-        require(read_small(terminal) == digest, 'FIELD_FENCE')
-    return r
+    return env
 
 
 def candidate(root, p, seed, tokens):

@@ -6,6 +6,8 @@ Use job 39368 for the ordinary-mode independent spool layout, single-host alloca
 
 For an existing token pair awaiting RQS/Dialect review, use the [admission evidence and resume procedure](node134_admission_evidence.md).
 
+For the rejected ordinary-script Job 39612, preserve the original pair and use the [versioned diagnostic and recovery procedure](node134_script_diagnostic.md).
+
 ## Master setup
 
 Use Bash, the deployed master Python 3.9.19 with its working SQLite extension, and the real offline Controller config with the authoritative state and lock roots. The original draft's null profile approval is supported. The independent RQS and Dialect evidence pins must verify. Observe local operator authorization for these two non-scientific jobs. Keep cron and all other account submission paths idle throughout the pair, including manual submissions from other sessions. The account's Controller and field tool share the admission lock. An armed field fence blocks new Controller live admission even before the job becomes visible in qstat. Successful collection writes its matching terminal receipt after checking qacct and the field capture. Unknown AR use, stale/incomplete inventory, restore/paused state, outstanding pilot limit, and a total above 320 all stop submission. Use only the existing approved profile paths, queue policy and site options.
@@ -98,7 +100,7 @@ Deploy the **same reviewed revision** of the node Python source. Use a fresh sou
 ```bash
 export NODE_SOURCE="$FIELD_ROOT/release/src"
 mkdir -p "$FIELD_ROOT/release"
-git -C "$REPO" archive HEAD src | tar -x -C "$FIELD_ROOT/release"
+(cd "$REPO" && git archive HEAD src) | tar -x -C "$FIELD_ROOT/release"
 : "${FIELD_BOOTSTRAP_PINS:?absolute path to the reviewed external node bootstrap pin list}"
 export FIELD_BOOTSTRAP_PINS
 field candidate
