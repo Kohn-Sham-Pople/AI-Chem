@@ -219,9 +219,10 @@ def test_wrong_delete_acknowledgement_cannot_close_fence(case, monkeypatch):
 
 
 
-def test_qmaster_installed_element_wrapper_and_legacy_wrapper():
+def test_qmaster_installed_element_wrapper_and_legacy_wrapper(monkeypatch):
     import xml.etree.ElementTree as ET
-    from tools.boundary.range_acquisition import job_rows, check_qmaster_inventory
+    monkeypatch.syspath_prepend(str(Path('tools/boundary').resolve()))
+    from range_acquisition import job_rows, check_qmaster_inventory
 
     owner = {'name':'jsgy1013', 'uid':1078}
     old = qmaster_row('other', 10000123, '14', 'external-job')
