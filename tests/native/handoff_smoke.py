@@ -1,0 +1,187 @@
+"""Explicit native build test. Run with the HPC compiler and static system libraries.
+
+Only the synthetic validator and the shipped, digest-locked rehearsal run.
+The link-time adapter models ownership in a temp tree / mapped Cloud root and
+an absent site preload. The production binary does not use that adapter.
+"""
+import hashlib
+import os
+from pathlib import Path
+import resource
+import runpy
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+
+from ai_chem_input.provenance import canonical
+from ai_chem_input.submission.boundary import elf_interpreter
+
+ROOT = Path(__file__).resolve().parents[2]
+TOOLS = ROOT/'tools/boundary'
+
+
+def pin(path):
+    return dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+
+
+def check_file_digests(work, cc):
+    checker = work/'check-digest'
+    subprocess.run([*cc, '-I', str(TOOLS), str(ROOT/'tests/native/check_digest.c'),
+                    '-o', str(checker)], check=True)
+    sample = work/'digest-input'
+    vectors = [
+        (b'', 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'),
+        (b'abc', 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'),
+        (b'abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq',
+         '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1'),
+        (b'a'*1_000_000, 'cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0'),
+    ]
+    for data, expected in vectors:
+        sample.write_bytes(data)
+        subprocess.run([checker, sample, expected], check=True)
+
+    # Exercise padding, compression blocks and the handoff's 32 KiB read loop.
+    sizes = (1, 55, 56, 57, 63, 64, 65, 119, 120, 127, 128, 129,
+             32767, 32768, 32769, 65536, 65537)
+    for size in sizes:
+        sample.write_bytes((bytes(range(256)) * (size//256 + 1))[:size])
+        expected = hashlib.sha256(sample.read_bytes()).hexdigest()
+        subprocess.run([checker, sample, expected], check=True)
+    assert subprocess.run([checker, sample, '0'*64]).returncode == 1
+    print(f'SHA-256 passed {len(vectors)} standard vectors and {len(sizes)} hashlib comparisons')
+
+
+def check(work):
+    logs = work/'reports'
+    logs.mkdir(mode=0o700)
+    cwd = work/'bundle'
+    cwd.mkdir()
+    source = work/'src'
+    package = source/'ai_chem_input/submission'
+    shutil.copytree(ROOT/'src/ai_chem_input', source/'ai_chem_input',
+                    ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+    validator = package/'handoff.py'
+    validator.rename(package/'handoff_protocol.py')
+    validator.write_text("""import hashlib, os, signal, sys
+from pathlib import Path
+from . import handoff_protocol
+
+def synthetic_validation(args, env, report):
+    assert sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode
+    assert all(key == 'LC_ALL' or key.startswith('OBS_') for key in os.environ)
+    assert env['JOB_ID'] == '123' and os.read(0, 1) == b''
+    fault = env['FAULT']
+    files = [Path(p) for p in ('../123.1/config', '../123.1/pe_hostfile', '../scratch/machines')]
+    report.update(token=args[-2], policy_sha256=args[-3], manifest_sha256=args[-1],
+                  allocation_sha256=[hashlib.sha256(p.read_bytes()).hexdigest() for p in files])
+    if fault == 'changed':
+        with open('run.sh', 'ab') as f: f.write(b'# changed')
+    if fault == 'changed_input':
+        with open('sample', 'ab') as f: f.write(b'changed')
+    if fault == 'changed_allocation':
+        with files[2].open('ab') as f: f.write(b'changed')
+    if fault == 'wrong_receipt':
+        report['token'] = 'wrong'
+
+def main():
+    fault = os.environ['OBS_FAULT']
+    if fault == 'signal':
+        os.kill(os.getpid(), signal.SIGTERM)
+    if fault == 'missing_receipt':
+        return 42
+    handoff_protocol.validate = synthetic_validation
+    status = handoff_protocol.main()
+    return 0 if fault == 'wrong_status' else status
+""")
+    spool = work/'123.1'
+    spool.mkdir()
+    (spool/'config').write_bytes(b'synthetic config')
+    (spool/'pe_hostfile').write_bytes(b'synthetic allocation')
+    tmp = work/'scratch'
+    tmp.mkdir()
+    (tmp/'rsh').symlink_to(Path('/bin/bash').resolve())
+    original = (TOOLS/'rehearsal.sh').read_bytes()
+    script, data = cwd/'run.sh', cwd/'sample'
+    script.write_bytes(original)
+    data.write_bytes(b'synthetic')
+    manifest = cwd/'provenance/manifest.json'
+    manifest.parent.mkdir()
+    manifest.write_bytes(canonical(dict(payload_files={p.name:pin(p) for p in (script,data)})))
+    binary = Path(sys.executable).resolve()
+    shell = pin(Path('/bin/bash').resolve())
+    policy = dict(python=pin(binary),bootstrap_files=[pin(p) for p in sorted(source.rglob('*')) if p.is_file()],shell=shell,uid=os.getuid(),
+                  preload=None, host=socket.gethostname(), source_root=str(source),cwd=str(cwd),log_dir=str(logs),
+                  script_sha256=pin(script)['sha256'], manifest_sha256=pin(manifest)['sha256'],
+                  active_jobs=str(work), executables={'shell':shell, 'rsh':shell},loader=shell,dependencies={})
+    config = work/'policy'
+    config.write_bytes(canonical(policy))
+    digest = pin(config)['sha256']
+    header = runpy.run_path(str(TOOLS/'build_handoff_header.py'))['header']
+    (work/'handoff_release.h').write_text(header(policy,digest))
+    adapter = work/'site.c'
+    adapter.write_text("""
+#define _GNU_SOURCE
+#include <errno.h>
+#include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/stat.h>
+int __real_lstat(const char *, struct stat *);
+int __wrap_lstat(const char *p, struct stat *s) {
+    if (!strcmp(p,"/etc/ld.so.preload")) {
+        if (!strcmp(getenv("FAULT"),"unsafe_preload")) { memset(s,0,sizeof(*s)); s->st_size=1; return 0; }
+        errno = ENOENT; return -1;
+    }
+    int rc = __real_lstat(p,s);
+    if (!rc) { const char *tmp = getenv("TMPDIR");
+        s->st_uid = tmp && !strcmp(p,tmp) ? getuid() : 0; s->st_mode &= ~022; }
+    return rc;
+}
+""")
+    exe = work/'entry'
+    cc = ['cc', '-std=c99', '-Wall', '-Wextra', '-Werror', '-static', '-I', str(work)]
+    check_file_digests(work, cc)
+    production = work/'production-entry'
+    subprocess.run([*cc, str(TOOLS/'handoff.c'), '-o', str(production)], check=True)
+    elf_interpreter(production, static=True)
+    print('Production ELF passed static entry checks (no PT_INTERP or PT_DYNAMIC)')
+    build = [*cc, str(TOOLS/'handoff.c'), str(adapter), '-Wl,--wrap=lstat', '-o', str(exe)]
+    subprocess.run(build,check=True)
+    elf_interpreter(exe, static=True)
+    environment = dict(JOB_ID='123',PATH='/synthetic/job/tmp:/bin',TMPDIR=str(tmp),LC_ALL='C')
+    def limits():
+        os.umask(0o027)
+        resource.setrlimit(resource.RLIMIT_NOFILE,(64,64))
+    for i, fault in enumerate(('none','signal','wrong_status','missing_receipt','wrong_receipt','changed','changed_input','changed_allocation','unsafe_preload','science_hold')):
+        (tmp/'machines').write_bytes(b'synthetic machines')
+        script.write_bytes(original)
+        data.write_bytes(b'synthetic')
+        if fault == 'science_hold':
+            script.write_bytes(b'#!/bin/bash\nexit 91\n')
+            manifest.write_bytes(canonical(dict(payload_files={p.name:pin(p) for p in (script,data)})))
+            policy.update(script_sha256=pin(script)['sha256'], manifest_sha256=pin(manifest)['sha256'])
+            config.write_bytes(canonical(policy))
+            digest = pin(config)['sha256']
+            (work/'handoff_release.h').write_text(header(policy,digest))
+            subprocess.run(build,check=True)
+            elf_interpreter(exe, static=True)
+        env = dict(environment, FAULT=fault)
+        options = dict(cwd=cwd,env=env,input=b'original stdin',capture_output=True,preexec_fn=limits)
+        argv = [str(exe),pin(exe)['sha256'],str(config),digest,format(i,'032x'),policy['manifest_sha256']]
+        trial = subprocess.run(argv,**options)
+        if fault == 'none':
+            reference = subprocess.run(['/bin/bash','./run.sh'],**options)
+            assert reference.returncode == trial.returncode == 73, (trial.stdout,trial.stderr)
+            assert reference.stdout == trial.stdout and reference.stderr == trial.stderr
+        else:
+            assert trial.returncode == 4 and not trial.stdout, fault
+        if fault == 'unsafe_preload':
+            assert not (logs/(argv[4]+'.measurement')).exists()
+        print(fault, trial.returncode)
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as folder:
+        check(Path(folder).resolve())

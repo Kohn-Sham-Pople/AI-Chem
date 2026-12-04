@@ -1,0 +1,37 @@
+{
+  "schema_version": 2,
+  "cluster_id": null,
+  "cluster_epoch": null,
+  "owner": null,
+  "approval": {
+    "reviewer": null,
+    "approved_at": null,
+    "note": null
+  },
+  "source_records": {
+    "detail": {
+      "path": null,
+      "sha256": null
+    },
+    "accounting": {
+      "path": null,
+      "sha256": null
+    },
+    "capability_review": {
+      "path": null,
+      "sha256": null
+    }
+  },
+  "ar_detail_policy": null,
+  "kind": "dialect",
+  "dialect": "sge_xml_v1",
+  "client_version": null,
+  "job_name_max_length": null,
+  "all_active_states": null,
+  "requested_upper_slots": null,
+  "full_name_accounting": null,
+  "cli_clear_supported": null,
+  "client_paths_sha256": null,
+  "qmaster_aliases": [],
+  "ar_capabilities": null
+}

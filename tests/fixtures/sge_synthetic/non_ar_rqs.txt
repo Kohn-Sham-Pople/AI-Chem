@@ -1,0 +1,5 @@
+{
+ name synthetic_non_ar
+ enabled TRUE
+ limit users {*} to slots=320
+}

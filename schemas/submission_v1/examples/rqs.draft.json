@@ -1,0 +1,32 @@
+{
+  "schema_version": 3,
+  "cluster_id": null,
+  "cluster_epoch": null,
+  "owner": null,
+  "approval": {
+    "reviewer": null,
+    "approved_at": null,
+    "note": null
+  },
+  "kind": "rqs",
+  "scheduler": "OGE",
+  "scheduler_version": "6.2u7",
+  "resource": "slots",
+  "source_records": {
+    "rule_listing": {
+      "path": null,
+      "sha256": null
+    },
+    "queue_listing": {
+      "path": null,
+      "sha256": null
+    }
+  },
+  "scope": "per_user_non_ar_cluster_wide",
+  "enforcement": "hard",
+  "usage_basis": "running_slots",
+  "hard_cap": 320,
+  "pending_included": null,
+  "enabled": null,
+  "coverage_reviewed": null
+}

@@ -19,7 +19,6 @@ from .validators import material_mapping, validate_inputs, check_method, check_s
 from .restart import RestartEvidenceProvider, consume
 from .registry import resolve_request
 from .script import prepare_run_script, run_script_mode, validate_profile
-from .state import StateStore, global_lock
 
 
 @dataclass(frozen=True)
@@ -182,6 +181,8 @@ def verify_bundle(bundle_dir,deadline=None):
 
 
 def materialize(plan,state=None,locked=False,fault=None,deadline=None):
+    # Compute-node bundle verification does not need the controller database.
+    from .state import StateStore, global_lock
     entities=revalidate(plan,deadline); p=entities['profile']; request=loads(plan.request_json)
     if not locked:
         with global_lock(p['roots']['lock']):

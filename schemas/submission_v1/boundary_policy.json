@@ -1,0 +1,379 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "mode": {
+      "const": "single_node_d_hold_v1"
+    },
+    "host": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    },
+    "uid": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "cluster_root": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^/(?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9_+.-]+$"
+    },
+    "cell": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    },
+    "arch": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    },
+    "active_jobs": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^/(?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9_+.-]+$"
+    },
+    "spool_uid": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "cwd": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^/(?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9_+.-]+$"
+    },
+    "manifest_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "script_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "job_path": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^/(?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9_+.-]+$"
+      },
+      "minItems": 1,
+      "maxItems": 1000
+    },
+    "library_path": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^/(?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9_+.-]+$"
+      },
+      "minItems": 1,
+      "maxItems": 1000
+    },
+    "fixed_environment": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "executables": {
+      "type": "object",
+      "properties": {
+        "mpirun": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^/(?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9_+.-]+$"
+            },
+            "sha256": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "path",
+            "sha256"
+          ],
+          "additionalProperties": false
+        },
+        "qrsh": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^/(?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9_+.-]+$"
+            },
+            "sha256": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "path",
+            "sha256"
+          ],
+          "additionalProperties": false
+        },
+        "ssh": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^/(?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9_+.-]+$"
+                },
+                "sha256": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "path",
+                "sha256"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rsh": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^/(?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9_+.-]+$"
+                },
+                "sha256": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "path",
+                "sha256"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "orted": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^/(?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9_+.-]+$"
+            },
+            "sha256": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "path",
+            "sha256"
+          ],
+          "additionalProperties": false
+        },
+        "vasp_ncl": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^/(?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9_+.-]+$"
+            },
+            "sha256": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "path",
+            "sha256"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "mpirun",
+        "qrsh",
+        "ssh",
+        "rsh",
+        "orted",
+        "vasp_ncl"
+      ],
+      "additionalProperties": false
+    },
+    "loader": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^/(?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9_+.-]+$"
+        },
+        "sha256": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "dependencies": {
+      "type": "object",
+      "properties": {
+        "mpirun": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^/(?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9_+.-]+$"
+              },
+              "sha256": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "path",
+              "sha256"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "vasp_ncl": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^/(?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9_+.-]+$"
+              },
+              "sha256": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "path",
+              "sha256"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "orted": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^/(?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9_+.-]+$"
+              },
+              "sha256": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "path",
+              "sha256"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "qrsh": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^/(?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9_+.-]+$"
+              },
+              "sha256": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "path",
+              "sha256"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "mpirun",
+        "vasp_ncl",
+        "orted",
+        "qrsh"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_version",
+    "mode",
+    "host",
+    "uid",
+    "cluster_root",
+    "cell",
+    "arch",
+    "active_jobs",
+    "spool_uid",
+    "cwd",
+    "manifest_sha256",
+    "script_sha256",
+    "job_path",
+    "library_path",
+    "fixed_environment",
+    "executables",
+    "loader",
+    "dependencies"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

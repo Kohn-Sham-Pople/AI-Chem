@@ -1,0 +1,7 @@
+{
+ name synthetic_queue_limits
+ description SYNTHETIC TEST ONLY
+ enabled TRUE
+ limit users limited_user queues all.q to slots=160
+ limit users {*} queues all.q to slots=320
+}
