@@ -109,17 +109,23 @@ def accounting(outcome, p, job, token):
     return info
 
 
-def verify_absent(p, audit, job, token):
-    check_inventory_defaults(qstat_defaults(p))
-    owner = p['expected_owner']['name']
-    listing = query(p, audit, 'qstat', inventory_args(owner), 'active')
+def verify_listing(listing, job, token, owner):
     require(successful(listing) and not listing.stderr.strip() and all(
         row['job_id'] != job and row['name'] != 'ac_'+token
         for row in parse_qstat(listing.stdout, owner, require_full_inventory=True)), 'DIAG_PRIOR_ACTIVE')
-    detail = query(p, audit, 'qstat', ['-j', job], 'detail')
+
+
+def verify_missing_detail(detail, job):
     require(detail.spawn_status == 'PROCESS_STARTED' and detail.returncode == 1 and not detail.timed_out
             and not detail.output_overflow and not detail.stdout.strip() and
             re.fullmatch(rb'Following jobs do not exist:\s*'+job.encode('ascii'), detail.stderr.strip()), 'DIAG_PRIOR_UNCERTAIN')
+
+
+def verify_absent(p, audit, job, token):
+    check_inventory_defaults(qstat_defaults(p))
+    owner = p['expected_owner']['name']
+    verify_listing(query(p,audit,'qstat',inventory_args(owner),'active'),job,token,owner)
+    verify_missing_detail(query(p,audit,'qstat',['-j',job],'detail'),job)
 
 
 def reconcile(prior, root, p, seed, token):

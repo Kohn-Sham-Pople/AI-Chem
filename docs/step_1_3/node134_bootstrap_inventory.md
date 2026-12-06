@@ -1,5 +1,7 @@
 # Acquire the node134 bootstrap pins for Direct Wait v3
 
+For the deployed account with failed Job 39657, use the [versioned loader recovery procedure](node134_bootstrap_recovery.md). It resumes the existing v3 identity.
+
 Use this procedure from the HPC master when v3 setup and its historical reference already exist and no reviewed node pin array is available. Only the **submit** command below dispatches a job. It requests one non-rerunnable, non-AR allocation of 32 slots in `mpi_32` on `all.q@node134`, limited to five minutes or the shorter configured wall time. Its only operand is the deployed Python with `-I -S -B` and a fixed inventory program. The PE may run its normal start/stop helpers. There is no MPI, Bash payload, VASP, or waitpid experiment in this allocation.
 
 ## 1. Restore the existing deployment

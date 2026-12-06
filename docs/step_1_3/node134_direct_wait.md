@@ -1,5 +1,7 @@
 # node134 direct-entry waitpid rehearsal
 
+For the deployed account with failed Job 39657, use the [versioned loader recovery procedure](node134_bootstrap_recovery.md). It resumes the existing v3 identity.
+
 **Step 1-3-D is PENDING.** Run one fixed, non-scientific direct-entry job on node134. Its Bash script observes its own process and deliberately exits 73. This measures the missing boundary between the Bash process and its immediate parent. Job 39639 supplies the ordinary-script reference, so this procedure needs no further ordinary-script submission.
 
 ## What the historical jobs establish

@@ -179,3 +179,166 @@ def test_reject_modified_deployed_release(acquisition, monkeypatch):
     monkeypatch.setattr(acq,'source_pins',lambda path:dict(m['source_files'],unexpected='a'*64))
     with pytest.raises(InputError,match='BOOTSTRAP_WAIT_RELEASE'):
         acq.manifest(root,c.new,c.p,c.seed,sample,m['token'],[],None)
+
+
+@pytest.fixture
+def recovery(acquisition,monkeypatch):
+    acq,c,old,sample,previous,old_policy,_ = acquisition
+    inner = acq.wait.v2.BoundedRunner._run
+    token = 'a'*32
+    recorded = []
+    unavailable = set()
+    def runner(self,spec,deadline=None):
+        recorded.append((spec.kind,spec.argv))
+        if spec.kind == 'qsub' and spec.argv[-1].endswith('/inventory.py'):
+            successor = 'handoff-node134-bootstrap-v2' in spec.argv[-1]
+            fence = acq.field.fence_path(c.p,acq.RECOVERY if successor else acq.LEG)
+            assert fence.is_file()
+            return outcome(b'39901\n' if successor else b'39657\n')
+        if spec.kind == 'qacct' and spec.argv[-1] in unavailable:
+            return outcome(code=1)
+        if spec.kind == 'qacct' and spec.argv[-1] in ('39657','39901'):
+            return outcome(summary(spec.argv[-1],c.owner,old['token'] if spec.argv[-1]=='39657' else token,0))
+        if spec.kind == 'qstat' and spec.argv[-2:] == ('-j','39657'):
+            return outcome(code=1,stderr=b'Following jobs do not exist: 39657\n')
+        return inner(self,spec,deadline)
+    monkeypatch.setattr(acq.wait.v2.BoundedRunner,'_run',runner)
+    acq.submit(c.prior,previous,c.p,c.seed,c.tokens,c.token,old_policy,old,old['token'])
+    (previous/'logs'/(old['token']+'.out')).write_bytes(
+        b'Traceback (most recent call last):\n inventory.py field.validate_node\nparse_loader_list\nBOUNDARY_LOADER_OUTPUT\n')
+    with pytest.raises(InputError,match='BOOTSTRAP_NODE_RECORD'):
+        acq.collect(previous,c.p,old_policy,old,sample)
+    audit, = previous.glob('collection-*')
+    audit.rename(previous/acq.FAILED_AUDIT)
+    # The historical collector did not copy the joined stream into the audit.
+    (previous/acq.FAILED_AUDIT/'joined.stdout').unlink()
+    historical = acq.failed_history(c.new,c.p)
+    root = acq.inventory_root(c.new,acq.RECOVERY)
+    newer = dict(old['source_files'])
+    newer['ai_chem_input/submission/boundary.py'] = 'e'*64
+    monkeypatch.setattr(acq,'source_pins',lambda path: old['source_files'] if path == acq.source_root(c.new) else newer)
+    monkeypatch.setattr(acq,'RECOVERY_SOURCE_DIGEST',sha256(canonical(newer)))
+    m = acq.manifest(root,c.new,c.p,c.seed,sample,token,[],None,historical)
+    acq.prepare(root,m)
+    acq.f.save(root/'reference.json',(c.new/'reference.json').read_bytes())
+    policy = acq.deployed(root,m,c.seed)
+    args = (c.prior,root,c.p,c.seed,c.tokens,c.token,policy,m,token)
+    spec = acq.f.spec_for(c.p,policy,acq.RECOVERY,token)
+    record = report_for(acq,c,m,sample,root,policy,spec)
+    record['version'] = 2
+    node = m['node']
+    raw = acq.f.decode(sample['loader_list']) + (node['loader']['path']+' (0x123)\n').encode()
+    record['node_probe']['loader_probe'] = dict(argv=[node['loader']['path'],'--list',node['shell']['path']],
+        returncode=0, stdout_b64=acq.f.b64(raw),stderr_b64='')
+    return acq,c,previous,m,root,policy,args,record,sample,recorded,unavailable
+
+
+def raw_loader_marker(m, capture):
+    return b'NODE134_LOADER_V2 '+canonical(dict(job='39901',token=m['token'],host='node134',
+             manifest=sha256(canonical(m)),loader_probe=capture))+b'\n'
+
+
+def test_recovery_dispatch_and_wait_transition(recovery):
+    acq,c,previous,m,root,policy,args,record,sample,recorded,unavailable = recovery
+    kept = {p:p.read_bytes() for p in [*previous.rglob('*'),*c.new.rglob('*'),acq.field.fence_path(c.p,acq.LEG)]
+            if p.is_file()}
+    for job in ('39612','39639','39657'):
+        unavailable.add(job)
+        with pytest.raises(InputError,match='FIELD_ACCOUNTING_PENDING'):
+            acq.submit(*args)
+        assert not acq.field.fence_path(c.p,acq.RECOVERY).exists()
+        unavailable.remove(job)
+    recorded.clear()
+    acq.submit(*args)
+    assert [argv[-1] for kind,argv in recorded if kind=='qacct'] == ['39612','39639','39657']
+    assert sum(kind=='qsub' for kind,argv in recorded) == 1
+    with pytest.raises(InputError,match='FIELD_ALREADY_ARMED'):
+        acq.submit(*args)
+    (root/'logs'/(m['token']+'.out')).write_bytes(
+        raw_loader_marker(m,record['node_probe']['loader_probe'])+b'NODE134_BOOTSTRAP_V2 '+canonical(record)+b'\n')
+    acq.collect(root,c.p,policy,m,sample)
+    _,pins,_ = acq.transition(c.new,c.p,c.next_token,m['reference_sha256'])
+    def policy_for(source):
+        return dict(c.next_policy,reference_review_sha256=m['reference_sha256'],source_root=str(source),
+                    bootstrap_files=pins+[dict(path=str(source/k),sha256=v) for k,v in m['source_files'].items()]
+                    +[dict(path='/etc/ld.so.cache',sha256=m['node']['cache_sha256'])])
+    with pytest.raises(InputError,match='BOOTSTRAP_POLICY_PINS'):
+        acq.check_wait_policy(c.new,c.p,c.next_token,policy_for(acq.source_root(c.new)))
+    recorded.clear()
+    acq.wait.submit(c.prior,c.new,c.p,c.seed,c.tokens,policy_for(Path(m['source_root'])),c.next_token,c.token,c.next_token)
+    assert [argv[-1] for kind,argv in recorded if kind=='qacct'] == ['39612','39639','39657','39901']
+    assert all(p.read_bytes()==v for p,v in kept.items())
+    assert all(p.read_bytes()==v for p,v in c.immutable.items())
+    with pytest.raises(InputError,match='FIELD_REHEARSAL_IN_PROGRESS'):
+        acq.field.guard_live_admission(c.p)
+
+
+@pytest.mark.parametrize('fault,code',[('structured','BOOTSTRAP_NODE_FAILURE'),('mixed','BOOTSTRAP_NODE_RECORD'),
+    ('wrong_job','BOOTSTRAP_FAILURE_IDENTITY'),('absent','BOOTSTRAP_NODE_RECORD'),('preload','BOUNDARY_LOADER_OUTPUT')])
+def test_recovery_preserves_rejected_capture(recovery,fault,code):
+    acq,c,previous,m,root,policy,args,record,sample,_,_ = recovery
+    acq.submit(*args)
+    capture = record['node_probe']['loader_probe']
+    capture['stdout_b64'] = acq.f.b64(b'/lib64/libxtables.so.12.2 (0x11)\n'+acq.f.decode(capture['stdout_b64']))
+    failure = dict(job='39901' if fault!='wrong_job' else '39657',token=m['token'],manifest=policy['manifest_sha256'],
+                   host='node134',error='BOUNDARY_LOADER_OUTPUT',loader_probe=capture)
+    fail = b'NODE134_BOOTSTRAP_FAILED_V2 '+canonical(failure)+b'\n'
+    success = b'NODE134_BOOTSTRAP_V2 '+canonical(record)+b'\n'
+    raw = {'mixed':fail+success,'absent':b'PE exit\n','preload':success}.get(fault,fail)
+    raw = raw_loader_marker(m,capture) + raw
+    (root/'logs'/(m['token']+'.out')).write_bytes(raw)
+    with pytest.raises(InputError,match=code):
+        acq.collect(root,c.p,policy,m,sample)
+    audit, = root.glob('collection-*')
+    assert (audit/'joined.stdout').read_bytes() == raw
+    assert loads((audit/'loader.json').read_bytes())['loader_probe'] == capture
+    if fault == 'structured':
+        assert loads((audit/'node-failure.json').read_bytes()) == failure
+    assert not (root/'verified.json').exists() and not (root/'bootstrap-pins.candidate.json').exists()
+
+
+def test_recovery_rechecks_original_capture_before_fencing(recovery):
+    acq,c,previous,m,root,policy,args,record,sample,_,_ = recovery
+    saved = previous/acq.FAILED_AUDIT/'active.stdout'
+    saved.write_bytes(saved.read_bytes()+b'\n')
+    with pytest.raises(InputError,match='BOOTSTRAP_PREDECESSOR_CHANGED'):
+        acq.submit(*args)
+    assert not acq.field.fence_path(c.p,acq.RECOVERY).exists()
+
+
+def test_successor_program_emits_failed_loader_evidence(wait,monkeypatch,capsys):
+    from bootstrap import inventory
+    from ai_chem_input.submission import field
+    def fail(probe):
+        field.shell_closure(Path('/lib64/ld-2.12.so'),Path('/bin/bash'),{'LC_ALL':'C'},{'lib.so':{}},probe)
+    monkeypatch.setattr(inventory,'measure',fail)
+    monkeypatch.setattr(field.b,'verify_pin',lambda p:Path('/lib64/lib.so'))
+    monkeypatch.setattr(subprocess,'run',lambda argv,**kw:subprocess.CompletedProcess(argv,0,b'bad row\n',b''))
+    monkeypatch.setenv('OBS_JOB_ID','39901')
+    with pytest.raises(InputError,match='BOUNDARY_LOADER_OUTPUT'):
+        inventory.main()
+    marker, data = capsys.readouterr().out.split(' ',1)
+    failure = loads(data)
+    assert marker == 'NODE134_BOOTSTRAP_FAILED_V2' and failure['job'] == '39901'
+    assert failure['error'] == 'BOUNDARY_LOADER_OUTPUT' and failure['loader_probe'] == dict(
+        argv=['/lib64/ld-2.12.so','--list','/bin/bash'],returncode=0,stdout_b64='YmFkIHJvdwo=',stderr_b64='')
+
+
+def test_shipped_collectors_match_both_immutable_pins(wait):
+    import bootstrap_inventory as acq
+    assert sha256((acq.f.TOOLS/'bootstrap/inventory_v1.py').read_bytes()) == acq.COLLECTOR
+    assert sha256((acq.f.TOOLS/'bootstrap/inventory.py').read_bytes()) == acq.RECOVERY_COLLECTOR
+
+
+def test_reject_master_preload_even_if_currently_mapped(recovery):
+    acq,c,previous,m,root,policy,args,record,sample,_,_ = recovery
+    path = '/lib64/synthetic.so'
+    preload = acq.MASTER_PRELOAD
+    f = record['files'].pop(path)
+    record['files'][preload] = dict(f,path=preload)
+    del record['map_files'][path]
+    record['map_files'][preload] = preload
+    raw = acq.f.decode(record['maps_b64']).replace(path.encode(),preload.encode())
+    record['maps_b64'] = acq.f.b64(raw)
+    with pytest.raises(InputError,match='BOOTSTRAP_MASTER_PRELOAD'):
+        acq.candidate(record,m,'39901',sample)

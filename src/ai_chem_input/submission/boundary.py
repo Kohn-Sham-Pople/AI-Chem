@@ -282,11 +282,19 @@ def compare_search(env, policy, searches, *, preserve_pe_wrapper=False):
     return env['PATH'] if preserve_pe_wrapper else restored
 
 
-def parse_loader_list(raw, loader, *, preload=None):
+def loader_listing(raw, *, preload=None):
+    """Decode glibc records without consulting the machine replaying a capture."""
     paths = {}
-    loader_seen = False
+    interpreter = None
     preload_seen = False
+    vdso_seen = False
     for line in raw.decode('ascii').splitlines():
+        # The x86-64 kernel vDSO has no filesystem target. glibc 2.12
+        # can print an arrow and an empty target; modern glibc omits both.
+        if re.fullmatch(r'[ \t]*linux-vdso\.so\.1(?: => )? \(0x[0-9a-fA-F]+\)[ \t]*', line):
+            require(not vdso_seen, 'BOUNDARY_LOADER_OUTPUT')
+            vdso_seen = True
+            continue
         entry = re.fullmatch(r'\s*(?:(\S+) => )?(\S+) \(0x[0-9a-fA-F]+\)\s*', line)
         require(entry, 'BOUNDARY_LOADER_OUTPUT')
         name, path = entry.groups()
@@ -294,19 +302,24 @@ def parse_loader_list(raw, loader, *, preload=None):
             require(not preload_seen, 'HANDOFF_PRELOAD_RESOLUTION')
             preload_seen = True
             continue
-        if name is None and path == 'linux-vdso.so.1':
-            continue
+        require(name != 'linux-vdso.so.1', 'BOUNDARY_LOADER_OUTPUT')
         # glibc may print PT_INTERP by itself or as an absolute name => loader.
         if name is None or name == '/lib64/ld-linux-x86-64.so.2':
-            require(not loader_seen and path.startswith('/') and protected_target(path) == loader,
-                    'BOUNDARY_LOADER_OUTPUT')
-            loader_seen = True
+            require(interpreter is None and path.startswith('/'), 'BOUNDARY_LOADER_OUTPUT')
+            interpreter = path
             continue
         require(re.fullmatch(r'[A-Za-z0-9_+.-]+', name) and path.startswith('/')
                 and name not in paths, 'BOUNDARY_LOADER_OUTPUT')
-        paths[name] = str(Path(path).resolve(strict=True))
+        paths[name] = path
     require(preload is None or preload_seen, 'HANDOFF_PRELOAD_RESOLUTION')
-    return paths
+    return paths, interpreter
+
+
+def parse_loader_list(raw, loader, *, preload=None):
+    paths, interpreter = loader_listing(raw, preload=preload)
+    if interpreter is not None:
+        require(protected_target(interpreter) == loader, 'BOUNDARY_LOADER_OUTPUT')
+    return {name:str(Path(path).resolve(strict=True)) for name,path in paths.items()}
 
 
 def protected_target(path):

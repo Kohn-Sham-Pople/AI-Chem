@@ -1,4 +1,5 @@
 """Closed payload and node checks for the two instrumented, non-scientific field legs."""
+import base64
 import os
 from pathlib import Path
 import subprocess
@@ -34,7 +35,9 @@ WAIT_FILES = {
 }
 WAIT_MANIFEST = dict(mode=WAIT_MODE, schema_version=3, payload_files={k:dict(sha256=v) for k,v in WAIT_FILES.items()})
 BOOTSTRAP_LEG = 'bootstrap-node134-v1'
-FIELD_LEGS = ('script', 'direct', 'held-range', DIAGNOSTIC_LEG, WAIT_LEG, BOOTSTRAP_LEG)
+RECOVERY_LEG = 'bootstrap-node134-v2'
+BOOTSTRAP_LEGS = (BOOTSTRAP_LEG, RECOVERY_LEG)
+FIELD_LEGS = ('script', 'direct', 'held-range', DIAGNOSTIC_LEG, WAIT_LEG, *BOOTSTRAP_LEGS)
 
 
 def guard_live_admission(profile):
@@ -77,7 +80,7 @@ def field_environment(env, policy, entry, token):
     return expected
 
 
-def validate_node(env, policy, report):
+def validate_node(env, policy, report, *, record_loader=None):
     require(not os.path.lexists('/etc/ld.so.preload'), 'BOUNDARY_SYSTEM_PRELOAD')
     cache = dict(path='/etc/ld.so.cache', sha256=policy['cache_sha256'])
     require(cache in policy['bootstrap_files'], 'FIELD_CACHE')
@@ -99,9 +102,29 @@ def validate_node(env, policy, report):
     loader_env = dict(LC_ALL='C', PATH=env['PATH'])
     if policy['library_path']:
         loader_env['LD_LIBRARY_PATH'] = env['LD_LIBRARY_PATH']
-    probe = subprocess.run([str(loader), '--list', str(shell)], env=loader_env, cwd='/',
-                           stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
-    closure = {k:str(b.verify_pin(p)) for k,p in policy['dependencies']['shell'].items()}
+    closure = shell_closure(loader, shell, loader_env, policy['dependencies']['shell'], report, record_loader=record_loader)
+    report.update(mode=policy.get('mode', MODE), searches={'rsh':str(rsh)}, loader_dependencies={'shell':closure})
+
+
+def shell_closure(loader, shell, loader_env, pins, report, *, record_loader=None):
+    argv = [str(loader), '--list', str(shell)]
+    evidence = report['loader_probe'] = dict(argv=argv, returncode=None, stdout_b64=None, stderr_b64=None)
+    try:
+        probe = subprocess.run(argv, env=loader_env, cwd='/', stdin=subprocess.DEVNULL,
+                               capture_output=True, timeout=10)
+    except subprocess.TimeoutExpired as exc:
+        evidence.update(timed_out=True, stdout_b64=_encoded(exc.stdout), stderr_b64=_encoded(exc.stderr))
+        raise
+    else:
+        evidence.update(returncode=probe.returncode, stdout_b64=_encoded(probe.stdout), stderr_b64=_encoded(probe.stderr))
+    finally:
+        if record_loader is not None:
+            record_loader(evidence)
+    closure = {k:str(b.verify_pin(p)) for k,p in pins.items()}
     require(probe.returncode == 0 and not probe.stderr and closure
             and b.parse_loader_list(probe.stdout, loader) == closure, 'BOUNDARY_LIBRARY_RESOLUTION')
-    report.update(mode=policy.get('mode', MODE), searches={'rsh':str(rsh)}, loader_dependencies={'shell':closure})
+    return closure
+
+
+def _encoded(raw):
+    return base64.b64encode(raw).decode('ascii') if raw is not None else None

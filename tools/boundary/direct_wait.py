@@ -96,16 +96,23 @@ def submit(prior, root, p, seed, tokens, policy, token, previous_token, confirma
     with global_lock(p['roots']['lock']):
         require(confirmation == token, 'FIELD_OPERATOR_CONFIRMATION')
         require(not os.path.lexists(field.fence_path(p,LEG)), 'FIELD_ALREADY_ARMED')
+        acquired = any(os.path.lexists(field.fence_path(p,leg)) for leg in field.BOOTSTRAP_LEGS)
+        if acquired:
+            from bootstrap_inventory import check_wait_policy, fresh_terminal, RECOVERY
+            inventory = check_wait_policy(root,p,token,policy)
         for leg in field.FIELD_LEGS:
-            if leg == field.BOOTSTRAP_LEG and os.path.lexists(field.fence_path(p,leg)):
-                from bootstrap_inventory import check_wait_policy
-                check_wait_policy(root,p,token,policy)
-            elif leg not in ('script',v2.LEG):
+            if leg not in ('script',v2.LEG,*field.BOOTSTRAP_LEGS):
                 field.guard_field_leg(p,leg)
         require(not list((root/'logs').iterdir()), 'WAIT_LOGS_EXIST')
         field.verify_payload(policy)
         spec = f.spec_for(p,policy,LEG,token)
         scope = recovery(prior,root,p,seed,tokens,previous_token)
+        if acquired and inventory['version'] == 2:
+            previous = inventory['predecessor']
+            scope['reconciliation_39657'] = fresh_terminal(root,p,previous['job'],previous['token'])
+            acquisition_root = Path(inventory['cwd']).parent
+            job = read_small(acquisition_root/(RECOVERY+'.id')).decode('ascii')
+            scope['reconciliation_bootstrap_v2'] = fresh_terminal(root,p,job,inventory['token'])
         f._admit_and_dispatch_locked(root,p,LEG,token,spec,scope)
 
 
@@ -262,7 +269,7 @@ def main():
                 reference_review_sha256=sha256(canonical(review)))
     field.verify_payload(base)
     if args.action == 'candidate':
-        acquired = os.path.lexists(field.fence_path(p,field.BOOTSTRAP_LEG))
+        acquired = any(os.path.lexists(field.fence_path(p,leg)) for leg in field.BOOTSTRAP_LEGS)
         if acquired:
             from bootstrap_inventory import transition
             pins_path, _, _ = transition(root,p,token,base['reference_review_sha256'])
@@ -285,7 +292,7 @@ def main():
     require(all(policy[k] == v for k,v in base.items() if k != 'executables') and
             policy['executables']['rsh'] == base['executables']['rsh'], 'FIELD_PAIR_SCOPE')
     if args.action == 'plan':
-        if os.path.lexists(field.fence_path(p,field.BOOTSTRAP_LEG)):
+        if any(os.path.lexists(field.fence_path(p,leg)) for leg in field.BOOTSTRAP_LEGS):
             from bootstrap_inventory import check_wait_policy
             check_wait_policy(root,p,token,policy)
         require(not os.path.lexists(field.fence_path(p,LEG)), 'FIELD_ALREADY_ARMED')

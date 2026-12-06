@@ -133,7 +133,7 @@ def encoded(path):
     return base64.b64encode(raw).decode('ascii')
 
 
-def measure():
+def measure(probe):
     signal.alarm(180)
     check(sys.version_info[:3] == (3,9,19) and sys.flags.isolated and sys.flags.no_site and
           sys.flags.dont_write_bytecode and sys.argv[1:] == ['measure'], 'wrong Python execution mode')
@@ -172,8 +172,10 @@ def measure():
     validate(policy['python'], schema['properties']['python'])
     node = dict(policy['node'], mode=field.WAIT_MODE, bootstrap_files=[
         dict(path='/etc/ld.so.cache',sha256=policy['node']['cache_sha256'])])
-    probe = {}
-    field.validate_node(env, node, probe)
+    def record_loader(capture):
+        raw = dict(job=job,token=token,manifest=digest,host='node134',loader_probe=capture)
+        print('NODE134_LOADER_V2 ' + json.dumps(raw,sort_keys=True), flush=True)
+    field.validate_node(env, node, probe, record_loader=record_loader)
     alloc = dict(config=encoded(spool/'config'), pe_hostfile=encoded(spool/'pe_hostfile'),
                  machines=encoded(scratch/'machines'), scratch=metadata(scratch),
                  spool={str(p):metadata(p) for p in (spool,spool/'config',spool/'pe_hostfile')},
@@ -182,15 +184,28 @@ def measure():
     maps = handoff.mapped_files(maps_raw)
     modules, files = module_inventory(source, py, maps, policy['supplemental'])
     check(handoff.live_mappings() == maps, 'executable mappings changed during inventory')
-    report = dict(version=1,host=socket.gethostname(), uid=os.getuid(), job=job, token=token,
+    report = dict(version=2,host=socket.gethostname(), uid=os.getuid(), job=job, token=token,
         manifest=digest, cwd=str(cwd), source_root=str(source), python=str(py), python_version=sys.version,
         flags=[sys.flags.isolated,sys.flags.no_site,sys.flags.dont_write_bytecode],
         maps_b64=base64.b64encode(maps_raw).decode('ascii'), modules=modules, files=files,
         map_files={p:str(Path(p).resolve(strict=True)) for p in maps},
         archived_files={p:str(Path(p).resolve(strict=True)) for p in policy['supplemental']},
         allocation=alloc, node_probe=probe)
-    print("NODE134_BOOTSTRAP_V1 " + json.dumps(report,sort_keys=True))
+    print("NODE134_BOOTSTRAP_V2 " + json.dumps(report,sort_keys=True))
+
+
+def main():
+    probe = {}
+    try:
+        measure(probe)
+    except Exception as exc:
+        failure = dict(job=os.environ.get('OBS_JOB_ID'), token=os.environ.get('OBS_AI_CHEM_RUN_TOKEN'),
+                       manifest=os.environ.get('OBS_AI_CHEM_MANIFEST_SHA256'), host=socket.gethostname(),
+                       error=getattr(exc,'code',type(exc).__name__), detail=str(exc),
+                       loader_probe=probe.get('loader_probe'))
+        print('NODE134_BOOTSTRAP_FAILED_V2 ' + json.dumps(failure,sort_keys=True), flush=True)
+        raise
 
 
 if __name__ == '__main__':
-    measure()
+    main()
