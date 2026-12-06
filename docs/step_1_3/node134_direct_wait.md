@@ -14,6 +14,8 @@ The legacy Bash behavior is consistent with upstream change `6c84d09c19ece08acc2
 
 The new reference.json replays the saved v2 collection against its hashes and both original fences. It records the ordinary-script accounting discrepancy for this cluster epoch, owner, OGE version, queue, node, PE and slot count. The original rejected result.json and both fences remain authoritative historical evidence. The site finding changes no production exit or approval rule.
 
+If v3 setup is complete and the reviewed external Python pins are missing, resume at the [node134 bootstrap acquisition procedure](node134_bootstrap_inventory.md). It uses the existing token and reference and ends at the v3 plan.
+
 ## Setup on the HPC master
 
 Use Bash in the AI-Chem checkout. Restore the same deployed master Python, offline config, original site pin and reviewed node bootstrap pin list. The latter is the private JSON array of external Python and runtime dependency pins described in the [node134 build procedure](node134_field_rehearsal.md). Use the previously successful CentOS 6.9 static compiler environment and matching glibc 2.12 library search paths. Keep the evidence directory private; it includes the job environment. Existing scientific jobs can continue. Keep other submission paths idle during admission and dispatch.

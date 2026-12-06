@@ -33,7 +33,8 @@ WAIT_FILES = {
     'provenance/observe_field.py': FILES['provenance/observe_field.py'],
 }
 WAIT_MANIFEST = dict(mode=WAIT_MODE, schema_version=3, payload_files={k:dict(sha256=v) for k,v in WAIT_FILES.items()})
-FIELD_LEGS = ('script', 'direct', 'held-range', DIAGNOSTIC_LEG, WAIT_LEG)
+BOOTSTRAP_LEG = 'bootstrap-node134-v1'
+FIELD_LEGS = ('script', 'direct', 'held-range', DIAGNOSTIC_LEG, WAIT_LEG, BOOTSTRAP_LEG)
 
 
 def guard_live_admission(profile):

@@ -97,7 +97,10 @@ def submit(prior, root, p, seed, tokens, policy, token, previous_token, confirma
         require(confirmation == token, 'FIELD_OPERATOR_CONFIRMATION')
         require(not os.path.lexists(field.fence_path(p,LEG)), 'FIELD_ALREADY_ARMED')
         for leg in field.FIELD_LEGS:
-            if leg not in ('script',v2.LEG):
+            if leg == field.BOOTSTRAP_LEG and os.path.lexists(field.fence_path(p,leg)):
+                from bootstrap_inventory import check_wait_policy
+                check_wait_policy(root,p,token,policy)
+            elif leg not in ('script',v2.LEG):
                 field.guard_field_leg(p,leg)
         require(not list((root/'logs').iterdir()), 'WAIT_LOGS_EXIST')
         field.verify_payload(policy)
@@ -259,7 +262,17 @@ def main():
                 reference_review_sha256=sha256(canonical(review)))
     field.verify_payload(base)
     if args.action == 'candidate':
+        acquired = os.path.lexists(field.fence_path(p,field.BOOTSTRAP_LEG))
+        if acquired:
+            from bootstrap_inventory import transition
+            pins_path, _, _ = transition(root,p,token,base['reference_review_sha256'])
+            require(Path(os.environ['FIELD_BOOTSTRAP_PINS']) == pins_path and
+                    os.environ.get('FIELD_BOOTSTRAP_PINS_SHA256') == sha256(read_small(pins_path)),
+                    'BOOTSTRAP_REVIEW_PIN')
         policy = f.candidate_policy(base,sample)
+        if acquired:
+            from bootstrap_inventory import check_wait_policy
+            check_wait_policy(root,p,token,policy)
         fixed = policy['fixed_environment']
         if 'SGE_O_WORKDIR' in fixed:
             require(fixed['SGE_O_WORKDIR'] == sample['cwd'], 'WAIT_SUBMIT_CWD')
@@ -272,6 +285,9 @@ def main():
     require(all(policy[k] == v for k,v in base.items() if k != 'executables') and
             policy['executables']['rsh'] == base['executables']['rsh'], 'FIELD_PAIR_SCOPE')
     if args.action == 'plan':
+        if os.path.lexists(field.fence_path(p,field.BOOTSTRAP_LEG)):
+            from bootstrap_inventory import check_wait_policy
+            check_wait_policy(root,p,token,policy)
         require(not os.path.lexists(field.fence_path(p,LEG)), 'FIELD_ALREADY_ARMED')
         print(shlex.join(f.spec_for(p,policy,LEG,token).argv))
         print('Operator token:',token)

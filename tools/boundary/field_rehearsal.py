@@ -137,10 +137,25 @@ def spec_for(p, policy, leg, token):
         b.elf_interpreter(b.verify_pin(entry, owners=(0,os.getuid())), static=True)
         profile['controlled_boundary'] = dict(entry=entry, mode='single_user_handoff_v1',
             policy=dict(path=os.environ['FIELD_POLICY'], sha256=os.environ['FIELD_POLICY_SHA256']))
+    if leg == field.BOOTSTRAP_LEG:
+        site = dict(profile.get('site_options', {}))
+        walltime = site.get('walltime')
+        if walltime:
+            hours, minutes, seconds = map(int, walltime.split(':'))
+        if not walltime or not 0 < hours*3600 + minutes*60 + seconds <= 300:
+            site['walltime'] = '00:05:00'
+        profile['site_options'] = site
     spec = build_qsub(profile, policy['cwd'], policy['manifest_sha256'], token)
     args = list(spec.argv[1:])
     args[args.index('-q')+1] = 'all.q@node134'
     args[args.index('-o')+1] = str(Path(policy['log_dir'])/(token+'.out'))
+    if leg == field.BOOTSTRAP_LEG:
+        require(args[:6] == ['-clear','-terse','-b','n','-S','/bin/bash'] and args[-1] == './run.sh',
+                'BOOTSTRAP_COMMAND')
+        args[2:6] = ['-b','y','-shell','n']
+        args[-1:] = [policy['python']['path'],'-I','-S','-B',str(Path(policy['cwd'])/'inventory.py')]
+        args[args.index('-v')+1] += ',SGE_CELL='+policy['cell']
+        return command(p, 'qsub', policy['cwd'], args)
     extra = dict(SGE_CELL=policy['cell'], BASH_ENV=str(Path(policy['cwd'])/'provenance/observe_field.sh'),
                  AI_CHEM_FIELD_PY=policy['python']['path'])
     args[args.index('-v')+1] += ''.join(','+k+'='+v for k,v in extra.items())
@@ -285,6 +300,8 @@ def verify_allocation(root, p, policy, token, leg, job, spec, r):
     spool = Path(policy['active_jobs'])/(job+'.1')
     config = spool_fields(decode(r['config']))
     args = list(spec.argv[-5:]) if leg in ('direct', field.WAIT_LEG) else []
+    if leg == field.BOOTSTRAP_LEG:
+        args = list(spec.argv[-4:])
     identity = dict(job_id=job, ja_task_id='0', job_name='ac_'+token, job_owner=p['expected_owner']['name'],
                     cwd=policy['cwd'], host='node134', queue='all.q', pe='mpi_32', host_slots='32',
                     pe_slots='32', pe_hostfile=str(spool/'pe_hostfile'), njob_args=str(len(args)))
@@ -300,6 +317,8 @@ def verify_allocation(root, p, policy, token, leg, job, spec, r):
                 == (policy['mode'],'MEASURED',token,args[2],args[4],job,'node134',False,'PENDING')
                 and m['allocation_sha256'] == [sha256(decode(r[k])) for k in ('config','pe_hostfile','machines')],
                 'FIELD_MEASUREMENT')
+    elif leg == field.BOOTSTRAP_LEG:
+        require(config['script_file'] == spec.argv[-5] == policy['python']['path'], 'BOOTSTRAP_ENTRY')
     else:
         require(config['script_file'] == r['zero'], 'FIELD_SCRIPT_FILE')
     require(set(r['spool']) == {str(spool),str(spool/'config'),str(spool/'pe_hostfile')}
