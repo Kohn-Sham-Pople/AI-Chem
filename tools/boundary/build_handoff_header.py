@@ -8,13 +8,13 @@ from ai_chem_input.config import loads
 from ai_chem_input.errors import require
 from ai_chem_input.paths import overlaps, read_small
 from ai_chem_input.provenance import sha256
-from ai_chem_input.submission.field import MODE, verify_payload
+from ai_chem_input.submission.field import MODE, WAIT_MODE, verify_payload
 from ai_chem_input.submission.handoff import check_capture, read_handoff_policy
 
 
 def header(policy, digest):
     require(policy['shell'] == policy['executables']['shell'], 'HANDOFF_SHELL')
-    if policy.get('mode') == MODE:
+    if policy.get('mode') in (MODE, WAIT_MODE):
         verify_payload(policy)
         require(dict(path='/etc/ld.so.cache', sha256=policy['cache_sha256']) in policy['bootstrap_files'],
                 'FIELD_CACHE')
@@ -40,6 +40,8 @@ def header(policy, digest):
                   config_digest=preload['config']['sha256'] if preload else '')
     # All interpolated strings are schema-constrained paths, identifiers or hex.
     lines = ['static const char '+k+'[] = '+json.dumps(v)+';' for k,v in values.items()]
+    if policy.get('mode') == WAIT_MODE:
+        lines.append('#define FIELD_WAIT_V3 1')
     lines.append('static const uid_t job_uid = '+str(policy['uid'])+';')
     lines.append('static const struct file_pin release[] = {')
     lines.extend('    {'+json.dumps(p['path'])+', '+json.dumps(p['sha256'])+'},' for p in pins)

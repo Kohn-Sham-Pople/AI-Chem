@@ -93,8 +93,7 @@ def submit(diag, c):
     diag.submit(c.prior, c.root, c.p, c.seed, c.tokens, c.token)
 
 
-def sample_output(diag, c):
-    job = '39650'
+def sample_output(diag, c, job='39650'):
     spool = Path(c.seed['active_jobs'])/(job+'.1')
     scratch = '/tmp/'+job+'.1.all.q'
     operand = '/spool/job_scripts/39650'
@@ -278,11 +277,17 @@ def test_real_bash_measures_actual_payload_shell(diag, tmp_path, mode, bash_env,
         'def main():\n'
         '    assert os.getppid() == int(sys.argv[1])\n'
         '    print("FIELD_V1 " + json.dumps(dict(pid=os.getppid(), point=sys.argv[-1])))\n')
+    if mode in ('ordinary','spool'):
+        # Cross-check the unchanged v2 hook against $0 at startup on this Bash.
+        with (cwd/'provenance/observe_field.sh').open('a') as f:
+            f.write('builtin printf "%s" "$0" > ./startup-operand\n')
     cmd = ['/bin/bash']+(['-p'] if mode == 'privileged' else [])+[operand]
     result = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, timeout=20)
     assert (result.returncode, result.stderr) == (73,b'')
     problems = []
     rows = diag.records(result.stdout, '39650','a'*32,'b'*64,problems)
+    if mode in ('ordinary','spool'):
+        hook = 'MATCH' if (cwd/'startup-operand').read_text() == './run.sh' else 'NO_MATCH'
     assert not problems and rows['SHELL'][7:] == [bash_env,'ABSENT','ABSENT',hook]
     assert rows['OBSERVER_RC'] == rows['DELAY_RC'] == ['0'] and rows['TERMINAL'] == rows['EXIT'] == ['73']
     sample = loads(rows['OBSERVER'][0])

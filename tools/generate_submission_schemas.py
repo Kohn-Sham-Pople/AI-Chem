@@ -147,6 +147,34 @@ catalog['field_diagnostic_result'] = obj(**diag_header, job=dict(S,pattern=r'^[1
     startup_hook=enum('UNKNOWN','UNOBSERVED','EXECUTED'), startup_condition=enum('UNKNOWN','MATCH','NO_MATCH'),
     terminal_marker=status_code, shell_exit=status_code, accounting_exit=status_code, accounting_failed=status_code,
     exit_comparison=enum('UNKNOWN','MISMATCH','AGREES'), scientific_gate={'const':'PENDING'}, issues=arr(ID))
+wait_mode = {'const':'node134_direct_wait_v3'}
+wait_policy = deepcopy(field_policy)
+wait_policy['properties'].update(mode=wait_mode, script_sha256={'const':'28a0da2463b6da0a4861411f4e94e7b36903cbce7b481d7f22a70db6ce264a23'},
+                                reference_review_sha256=H)
+wait_policy['required'].append('reference_review_sha256')
+catalog['field_wait_policy'] = wait_policy
+wait_identity = dict(schema_version={'const':3},rehearsal=wait_mode,job=dict(S,pattern=r'^[1-9][0-9]*$'),
+                     token=dict(S,pattern=r'^[0-9a-f]{32}$'),manifest_sha256=H,policy_sha256=H,entry_sha256=H)
+catalog['field_wait_receipt'] = obj(**wait_identity,measurement_sha256=H,allocation_sha256=dict(arr(H,3),maxItems=3),
+    supervisor_pid=I,child_pid={'type':'integer','minimum':0},kind=enum('exited','signaled','supervisor_failure'),
+    wait_status={'type':'integer','minimum':-1,'maximum':65535},value={'type':'integer','minimum':-1,'maximum':255})
+catalog['field_site_exit_review'] = obj(schema_version={'const':3},kind={'const':'ordinary_script_exit_review'},
+    cluster_id=ID,cluster_epoch=ID,owner=S,site_sha256=H,host={'const':'node134'},queue={'const':'all.q'},
+    pe={'const':'mpi_32'},slots={'const':32},scheduler={'const':'OGE 6.2u7'},script_job={'const':'39612'},
+    diagnostic_job={'const':'39639'},script_fence_sha256=H,diagnostic_fence_sha256=H,
+    collection_index_sha256=H,result_sha256=H,joined_sha256=H,accounting_sha256=H,
+    startup_operand={'type':'null'},startup_condition={'const':'NO_MATCH'},payload_job_script={'const':'MATCH'},
+    shell_exit={'const':73},accounting_exit={'const':0},accounting_failed={'const':0},
+    independent_exit={'type':'null'},acceptance={'const':'FAILED'},scientific_gate={'const':'PENDING'},
+    finding={'const':'ordinary_script_shell_accounting_disagreement'})
+wait_result = obj(schema_version={'const':3},job=wait_identity['job'],token=wait_identity['token'],fence_sha256=H,
+    scheduler_identity=verified,accounting_failed=null({'type':'integer','minimum':0}),
+    accounting_exit=null({'type':'integer','minimum':0}),process_exit=enum('UNMEASURED','VALIDATOR_REJECTED',
+    'EXIT_ZERO','EXIT_NONZERO','SIGNALED','SUPERVISOR_FAILURE'),value=null({'type':'integer','minimum':-1,'maximum':255}),
+    comparison=enum('UNKNOWN','AGREES','MISMATCH'),payload=verified,scientific_gate={'const':'PENDING'},issues=arr(ID))
+wait_result['properties'].update(receipt_sha256=H,payload_operand=S,payload_job_script=null({'type':'string'}),
+    startup=obj(operand=S,job_script=null({'type':'string'}),condition=enum('MATCH','NO_MATCH')))
+catalog['field_wait_result'] = wait_result
 for folder in (Path('schemas/submission_v1'),Path('src/ai_chem_input/submission/schemas')):
  folder.mkdir(parents=True,exist_ok=True)
  for name,value in catalog.items():

@@ -4,6 +4,8 @@
 
 This procedure submits **one non-scientific ordinary script** with a new identity. It reuses the reviewed RQS, Dialect and Job 39368 site pins. It needs the v1 script fence, successful qsub response, numeric ID, original logs and original bundle. Keep other submission paths idle during reconciliation and dispatch. Existing research jobs can continue running. Use the account and repository deployment from the v1 run.
 
+For the completed diagnostic Job 39639, reuse its final collection in the [direct-entry waitpid rehearsal](node134_direct_wait.md).
+
 ## Setup and plan on the master
 
 Run from the AI-Chem checkout in Bash. Restore `AI_CHEM_PY`, `SUBMIT_CONFIG` and the previously recorded `FIELD_SITE_SHA256` from the v1 session. Use the same deployed Python and inherited extension path. Keep these evidence directories private because the shell sample contains its initial environment.

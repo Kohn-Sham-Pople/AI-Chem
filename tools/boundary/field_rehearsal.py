@@ -130,7 +130,7 @@ def load(root, direct):
 def spec_for(p, policy, leg, token):
     profile = dict(p)
     profile.pop('controlled_boundary', None)
-    if leg == 'direct':
+    if leg in ('direct', field.WAIT_LEG):
         entry = dict(path=os.environ['FIELD_ENTRY'], sha256=os.environ['FIELD_ENTRY_SHA256'])
         require(Path(entry['path']) == Path(policy['cwd']).parent/'build/ai-chem-handoff',
                 'FIELD_ENTRY_PATH')
@@ -284,20 +284,20 @@ def collect(root, p, policy, tokens, leg, *, fresh=False):
 def verify_allocation(root, p, policy, token, leg, job, spec, r):
     spool = Path(policy['active_jobs'])/(job+'.1')
     config = spool_fields(decode(r['config']))
-    args = list(spec.argv[-5:]) if leg == 'direct' else []
+    args = list(spec.argv[-5:]) if leg in ('direct', field.WAIT_LEG) else []
     identity = dict(job_id=job, ja_task_id='0', job_name='ac_'+token, job_owner=p['expected_owner']['name'],
                     cwd=policy['cwd'], host='node134', queue='all.q', pe='mpi_32', host_slots='32',
                     pe_slots='32', pe_hostfile=str(spool/'pe_hostfile'), njob_args=str(len(args)))
     require(all(config.get(k) == v for k,v in identity.items())
             and {k:v for k,v in config.items() if k.startswith('job_arg')}
             == {'job_arg'+str(i):v for i,v in enumerate(args,1)}, 'FIELD_SPOOL_IDENTITY')
-    if leg == 'direct':
+    if leg in ('direct', field.WAIT_LEG):
         require(config['script_file'] == spec.argv[-6] and r['zero'] == './run.sh'
                 and decode(r['argv']) == b'/bin/bash\0./run.sh\0', 'FIELD_ENTRY')
         m = loads(read_small(root/'logs'/(token+'.measurement')))
         require((m['mode'],m['check'],m['token'],m['policy_sha256'],m['manifest_sha256'],
                  m['job_id'],m['host'],m['dispatch_allowed'],m['scientific_gate'])
-                == (field.MODE,'MEASURED',token,args[2],args[4],job,'node134',False,'PENDING')
+                == (policy['mode'],'MEASURED',token,args[2],args[4],job,'node134',False,'PENDING')
                 and m['allocation_sha256'] == [sha256(decode(r[k])) for k in ('config','pe_hostfile','machines')],
                 'FIELD_MEASUREMENT')
     else:
@@ -345,7 +345,7 @@ def verify_observation(policy, token, leg, job, r):
     require(r['file_hashes'].get(r['shell']) and r['file_hashes'].get(r['loader'])
             and set(r['resolved_libraries'].values()) | {r['shell'],r['loader']}
             == set(mapped_files(decode(r['shell_maps']))), 'FIELD_SHELL_MAPS')
-    if leg == 'direct':
+    if leg in ('direct', field.WAIT_LEG):
         pins = [policy['shell'], policy['loader'], *policy['dependencies']['shell'].values()]
         require(r['shell'] == policy['shell']['path'] and set(mapped_files(decode(r['shell_maps']))) ==
                 {pin['path'] for pin in pins} and all(r['file_hashes'][pin['path']] == pin['sha256'] for pin in pins),
@@ -355,6 +355,13 @@ def verify_observation(policy, token, leg, job, r):
 
 def candidate(root, p, seed, tokens):
     r = collect(root,p,seed,tokens,'script')
+    policy = candidate_policy(seed, r)
+    checked(policy, 'field_policy')
+    save(root/'policy.candidate.json',canonical(policy))
+    print(root/'policy.candidate.json')
+
+
+def candidate_policy(seed, r):
     def pin(path):
         return dict(path=path,sha256=r['file_hashes'][path])
     env = dict(os.fsdecode(item).split('=',1) for item in decode(r['environment']).rstrip(b'\0').split(b'\0'))
@@ -376,9 +383,7 @@ def candidate(root, p, seed, tokens):
                   loader=pin(r['loader']),dependencies={'shell':{k:pin(v) for k,v in closure.items()}},
                   fixed_environment={k:v for k,v in env.items() if k not in dynamic},
                   bootstrap_files=release+extra+[dict(path='/etc/ld.so.cache',sha256=seed['cache_sha256'])])
-    checked(policy, 'field_policy')
-    save(root/'policy.candidate.json',canonical(policy))
-    print(root/'policy.candidate.json')
+    return policy
 
 
 def main():

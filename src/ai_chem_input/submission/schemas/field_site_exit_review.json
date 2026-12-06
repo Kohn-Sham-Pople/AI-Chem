@@ -1,0 +1,144 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 3
+    },
+    "kind": {
+      "const": "ordinary_script_exit_review"
+    },
+    "cluster_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    },
+    "cluster_epoch": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    },
+    "owner": {
+      "type": "string",
+      "minLength": 1
+    },
+    "site_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "host": {
+      "const": "node134"
+    },
+    "queue": {
+      "const": "all.q"
+    },
+    "pe": {
+      "const": "mpi_32"
+    },
+    "slots": {
+      "const": 32
+    },
+    "scheduler": {
+      "const": "OGE 6.2u7"
+    },
+    "script_job": {
+      "const": "39612"
+    },
+    "diagnostic_job": {
+      "const": "39639"
+    },
+    "script_fence_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "diagnostic_fence_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "collection_index_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "result_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "joined_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "accounting_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "startup_operand": {
+      "type": "null"
+    },
+    "startup_condition": {
+      "const": "NO_MATCH"
+    },
+    "payload_job_script": {
+      "const": "MATCH"
+    },
+    "shell_exit": {
+      "const": 73
+    },
+    "accounting_exit": {
+      "const": 0
+    },
+    "accounting_failed": {
+      "const": 0
+    },
+    "independent_exit": {
+      "type": "null"
+    },
+    "acceptance": {
+      "const": "FAILED"
+    },
+    "scientific_gate": {
+      "const": "PENDING"
+    },
+    "finding": {
+      "const": "ordinary_script_shell_accounting_disagreement"
+    }
+  },
+  "required": [
+    "schema_version",
+    "kind",
+    "cluster_id",
+    "cluster_epoch",
+    "owner",
+    "site_sha256",
+    "host",
+    "queue",
+    "pe",
+    "slots",
+    "scheduler",
+    "script_job",
+    "diagnostic_job",
+    "script_fence_sha256",
+    "diagnostic_fence_sha256",
+    "collection_index_sha256",
+    "result_sha256",
+    "joined_sha256",
+    "accounting_sha256",
+    "startup_operand",
+    "startup_condition",
+    "payload_job_script",
+    "shell_exit",
+    "accounting_exit",
+    "accounting_failed",
+    "independent_exit",
+    "acceptance",
+    "scientific_gate",
+    "finding"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

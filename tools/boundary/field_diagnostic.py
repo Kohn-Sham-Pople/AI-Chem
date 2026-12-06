@@ -109,6 +109,19 @@ def accounting(outcome, p, job, token):
     return info
 
 
+def verify_absent(p, audit, job, token):
+    check_inventory_defaults(qstat_defaults(p))
+    owner = p['expected_owner']['name']
+    listing = query(p, audit, 'qstat', inventory_args(owner), 'active')
+    require(successful(listing) and not listing.stderr.strip() and all(
+        row['job_id'] != job and row['name'] != 'ac_'+token
+        for row in parse_qstat(listing.stdout, owner, require_full_inventory=True)), 'DIAG_PRIOR_ACTIVE')
+    detail = query(p, audit, 'qstat', ['-j', job], 'detail')
+    require(detail.spawn_status == 'PROCESS_STARTED' and detail.returncode == 1 and not detail.timed_out
+            and not detail.output_overflow and not detail.stdout.strip() and
+            re.fullmatch(rb'Following jobs do not exist:\s*'+job.encode('ascii'), detail.stderr.strip()), 'DIAG_PRIOR_UNCERTAIN')
+
+
 def reconcile(prior, root, p, seed, token):
     job, digest, _ = receipt(prior, p, seed, token, 'script')
     require(job == PRIOR_JOB and not os.path.lexists(field.fence_path(p, 'script').with_suffix('.terminal')),
@@ -119,16 +132,7 @@ def reconcile(prior, root, p, seed, token):
     acct = query(p, audit, 'qacct', ['-j', job], 'qacct')
     info = accounting(acct, p, job, token)
     require((info.get('failed'), info.get('exit_status')) == ('0', '0'), 'DIAG_PRIOR_ACCOUNTING')
-    check_inventory_defaults(qstat_defaults(p))
-    owner = p['expected_owner']['name']
-    listing = query(p, audit, 'qstat', inventory_args(owner), 'active')
-    require(successful(listing) and not listing.stderr.strip() and all(
-        row['job_id'] != job and row['name'] != 'ac_'+token
-        for row in parse_qstat(listing.stdout, owner, require_full_inventory=True)), 'DIAG_PRIOR_ACTIVE')
-    detail = query(p, audit, 'qstat', ['-j', job], 'detail')
-    require(detail.spawn_status == 'PROCESS_STARTED' and detail.returncode == 1 and not detail.timed_out
-            and not detail.output_overflow and not detail.stdout.strip() and
-            re.fullmatch(rb'Following jobs do not exist:\s*39612', detail.stderr.strip()), 'DIAG_PRIOR_UNCERTAIN')
+    verify_absent(p, audit, job, token)
     save(audit/'result.json', canonical(dict(job=job, token=token, terminal=True, acceptance='FAILED',
          expected_exit_status=73, accounting_exit_status=0, field_v1_count=0, prior_log_sha256=sha256(log),
          prior_fence_sha256=digest)))

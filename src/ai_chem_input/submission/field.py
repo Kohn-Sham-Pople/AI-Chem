@@ -24,7 +24,16 @@ def fence_path(profile, leg):
 
 
 DIAGNOSTIC_LEG = 'script-diagnostic-v2'
-FIELD_LEGS = ('script', 'direct', 'held-range', DIAGNOSTIC_LEG)
+WAIT_LEG = 'direct-wait-v3'
+WAIT_MODE = 'node134_direct_wait_v3'
+WAIT_FILES = {
+    'run.sh': '28a0da2463b6da0a4861411f4e94e7b36903cbce7b481d7f22a70db6ce264a23',
+    'provenance/observe_field.sh': '3c4a5c687f5996c2f7ef47919ceedad826a18d64cfc92704b80eee2823058cf9',
+    'provenance/observe_wait.py': '08b0db4819043f658e138784a7168dcfb61042124a1fc888667546214f0d2ba8',
+    'provenance/observe_field.py': FILES['provenance/observe_field.py'],
+}
+WAIT_MANIFEST = dict(mode=WAIT_MODE, schema_version=3, payload_files={k:dict(sha256=v) for k,v in WAIT_FILES.items()})
+FIELD_LEGS = ('script', 'direct', 'held-range', DIAGNOSTIC_LEG, WAIT_LEG)
 
 
 def guard_live_admission(profile):
@@ -44,11 +53,12 @@ def guard_field_leg(profile, leg):
 def verify_payload(policy):
     cwd = b.trusted_path(policy['cwd'], (0, os.getuid()))
     raw = read_small(cwd/'provenance/manifest.json')
-    require(policy['mode'] == MODE and policy['script_sha256'] == FILES['run.sh']
-            and sha256(raw) == policy['manifest_sha256'] and loads(raw) == MANIFEST
+    files, manifest = (WAIT_FILES, WAIT_MANIFEST) if policy['mode'] == WAIT_MODE else (FILES, MANIFEST)
+    require(policy['mode'] == manifest['mode'] and policy['script_sha256'] == files['run.sh']
+            and sha256(raw) == policy['manifest_sha256'] and loads(raw) == manifest
             and {str(p.relative_to(cwd)) for p in cwd.rglob('*')}
-            == set(FILES) | {'provenance', 'provenance/manifest.json'}, 'FIELD_PAYLOAD')
-    for name, digest in FILES.items():
+            == set(files) | {'provenance', 'provenance/manifest.json'}, 'FIELD_PAYLOAD')
+    for name, digest in files.items():
         b.verify_pin(dict(path=str(cwd/name), sha256=digest), owners=(0, os.getuid()))
 
 
@@ -93,4 +103,4 @@ def validate_node(env, policy, report):
     closure = {k:str(b.verify_pin(p)) for k,p in policy['dependencies']['shell'].items()}
     require(probe.returncode == 0 and not probe.stderr and closure
             and b.parse_loader_list(probe.stdout, loader) == closure, 'BOUNDARY_LIBRARY_RESOLUTION')
-    report.update(mode=MODE, searches={'rsh':str(rsh)}, loader_dependencies={'shell':closure})
+    report.update(mode=policy.get('mode', MODE), searches={'rsh':str(rsh)}, loader_dependencies={'shell':closure})
