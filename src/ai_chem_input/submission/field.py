@@ -36,7 +36,8 @@ WAIT_FILES = {
 WAIT_MANIFEST = dict(mode=WAIT_MODE, schema_version=3, payload_files={k:dict(sha256=v) for k,v in WAIT_FILES.items()})
 BOOTSTRAP_LEG = 'bootstrap-node134-v1'
 RECOVERY_LEG = 'bootstrap-node134-v2'
-BOOTSTRAP_LEGS = (BOOTSTRAP_LEG, RECOVERY_LEG)
+PERMISSION_LEG = 'bootstrap-node134-v3'
+BOOTSTRAP_LEGS = (BOOTSTRAP_LEG, RECOVERY_LEG, PERMISSION_LEG)
 FIELD_LEGS = ('script', 'direct', 'held-range', DIAGNOSTIC_LEG, WAIT_LEG, *BOOTSTRAP_LEGS)
 
 

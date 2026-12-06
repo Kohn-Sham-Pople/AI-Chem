@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shlex
 import stat
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -12,6 +13,7 @@ import uuid
 import direct_wait as wait
 import field_rehearsal as f
 from bootstrap.inventory import source_pins
+from runtime_preflight import master_preflight
 from ai_chem_input.config import loads
 from ai_chem_input.errors import InputError, require
 from ai_chem_input.paths import read_small, safe_path
@@ -26,6 +28,9 @@ COLLECTOR = '8f9715eb89132812e443558b58864c41fb8a3ae8f8cd5ab2dd9589e1b84d3a6a'
 # Canonical {relative path: SHA256} of git archive 2f3c746d src.
 WAIT_SOURCE_DIGEST = '6f31d865843948029e21298352be8357914c3277311b3401ef5ad7bcf2ba906b'
 RECOVERY = field.RECOVERY_LEG
+PERMISSION = field.PERMISSION_LEG
+PERMISSION_JOB = '39663'
+PERMISSION_AUDIT = 'collection-kug8pz7e'
 RECOVERY_COLLECTOR = '6aa098ac9229ba171a60c0e921e94bfadd0a2bdf62d572c11e79c5aaf4e69ec5'
 RECOVERY_SOURCE_DIGEST = 'a7ebbf366e95a624a020b46f8d54baa20244db912fc1352ef982d415196686dc'
 MASTER_PRELOAD = '/lib64/libxtables.so.12.2'
@@ -35,13 +40,15 @@ PATH = r'/(?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9_+.-]+'
 
 
 def inventory_root(wait_root, leg=LEG):
+    if leg == PERMISSION:
+        return safe_path(wait_root.with_name('handoff-node134-bootstrap-v3'))
     if leg == RECOVERY:
         return safe_path(wait_root.with_name('handoff-node134-bootstrap-v2'))
     return safe_path(wait_root.with_name('handoff-node134-bootstrap-v1'))
 
 
 def source_root(wait_root, leg=LEG):
-    if leg == RECOVERY:
+    if leg in (RECOVERY,PERMISSION):
         return safe_path(wait_root/'release-loader-v2/src')
     return safe_path(wait_root/'release/src')
 
@@ -57,8 +64,8 @@ def supplemental(path):
     return paths, sha256(raw)
 
 
-def manifest(root, wait_root, p, seed, sample, token, paths, archive_digest, predecessor=None):
-    leg = RECOVERY if predecessor else LEG
+def manifest(root, wait_root, p, seed, sample, token, paths, archive_digest, predecessor=None, permission_failure=None):
+    leg = PERMISSION if permission_failure else RECOVERY if predecessor else LEG
     source = source_root(wait_root,leg)
     release = source_pins(source)
     require(sha256(canonical(release)) == (RECOVERY_SOURCE_DIGEST if predecessor else WAIT_SOURCE_DIGEST), 'BOOTSTRAP_WAIT_RELEASE')
@@ -74,14 +81,23 @@ def manifest(root, wait_root, p, seed, sample, token, paths, archive_digest, pre
                 wait_bundle=str(wait_root/'bundle'),wait_manifest_sha256=sha256(canonical(field.WAIT_MANIFEST)),
                 collector_sha256=COLLECTOR,supplemental=paths,archive_sha256=archive_digest,node=node)
     if predecessor:
-        require(root == inventory_root(wait_root,RECOVERY) and token != predecessor['token'], 'BOOTSTRAP_SCOPE')
+        require(root == inventory_root(wait_root,leg) and token != predecessor['token'], 'BOOTSTRAP_SCOPE')
         reference_names, reference_interp = f.b.loader_listing(f.decode(sample['loader_list']))
         require(reference_names.keys() == node['dependencies']['shell'].keys()
                 and reference_interp in (None, node['loader']['path'], '/lib64/ld-linux-x86-64.so.2'),
                 'BOOTSTRAP_REFERENCE_LOADER')
         m.update(version=2,collector_sha256=RECOVERY_COLLECTOR,predecessor=predecessor,
                  reference_loader_list=sample['loader_list'])
+    if permission_failure:
+        require(predecessor and token != permission_failure['token'], 'BOOTSTRAP_SCOPE')
+        m['permission_failure'] = permission_failure
     return m
+
+
+def acquisition_leg(m):
+    if 'permission_failure' in m:
+        return PERMISSION
+    return RECOVERY if m['version'] == 2 else LEG
 
 
 def prepare(root, m):
@@ -105,22 +121,34 @@ def deployed(root, m, seed):
 
 def submit(prior, root, p, seed, tokens, old_token, policy, m, confirmation):
     recovering = m['version'] == 2
-    leg_name = RECOVERY if recovering else LEG
+    leg_name = acquisition_leg(m)
     with global_lock(p['roots']['lock']):
         require(confirmation == m['token'], 'FIELD_OPERATOR_CONFIRMATION')
         require(not os.path.lexists(field.fence_path(p,leg_name)), 'FIELD_ALREADY_ARMED')
         require(not os.path.lexists(field.fence_path(p,field.WAIT_LEG)), 'WAIT_ALREADY_ARMED')
+        historical = {'script',field.DIAGNOSTIC_LEG}
+        if recovering:
+            historical.add(LEG)
+        if leg_name == PERMISSION:
+            historical.add(RECOVERY)
         for leg in field.FIELD_LEGS:
-            if leg not in ('script',field.DIAGNOSTIC_LEG) and not (recovering and leg == LEG):
+            if leg not in historical:
                 field.guard_field_leg(p,leg)
         require(not list((root/'logs').iterdir()), 'BOOTSTRAP_LOG_EXISTS')
         require(deployed(root,m,seed) == policy, 'BOOTSTRAP_MANIFEST')
+        if leg_name == PERMISSION:
+            local = master_preflight(m)
         scope = wait.recovery(prior,root,p,seed,tokens,old_token)
         if recovering:
             wr = prior.with_name('handoff-node134-direct-wait-v3')
             prior_state = failed_history(wr,p)
             require(prior_state == m['predecessor'], 'BOOTSTRAP_PREDECESSOR_CHANGED')
             scope.update(predecessor=prior_state, reconciliation_39657=fresh_terminal(root,p,FAILED_JOB,prior_state['token']))
+        if leg_name == PERMISSION:
+            failure = permission_history(wr,p,prior_state)
+            require(failure == m['permission_failure'], 'BOOTSTRAP_PREDECESSOR_CHANGED')
+            scope.update(permission_failure=failure, master_preflight=local,
+                         reconciliation_39663=fresh_terminal(root,p,PERMISSION_JOB,failure['token']))
         spec = f.spec_for(p,policy,leg_name,m['token'])
         f._admit_and_dispatch_locked(root,p,leg_name,m['token'],spec,dict(scope,wait_token=m['wait_token']))
 
@@ -156,6 +184,52 @@ def failed_history(wr, p):
             b'parse_loader_list',b'BOUNDARY_LOADER_OUTPUT')) and not any(
             line.startswith(b'NODE134_BOOTSTRAP_') for line in joined.splitlines()), 'BOOTSTRAP_PRIOR_FAILURE')
     audit = root/FAILED_AUDIT
+    queries = archived_terminal(audit,p,job,token)
+    return dict(job=job,token=token,manifest_sha256=policy['manifest_sha256'],fence_sha256=fence,
+                joined_sha256=sha256(joined),audit=FAILED_AUDIT,queries=queries,acceptance='FAILED')
+
+
+def permission_history(wr,p,predecessor):
+    """Replay the specific 39663 rejection; accounting success alone is insufficient."""
+    root = inventory_root(wr,RECOVERY)
+    m = loads(read_small(root/'bundle/manifest.json'))
+    src = source_root(wr,RECOVERY)
+    ref = read_small(wr/'reference.json')
+    require(acquisition_leg(m) == RECOVERY and m['collector_sha256'] == RECOVERY_COLLECTOR
+            and m['source_root'] == str(src) and source_pins(src) == m['source_files']
+            and sha256(canonical(m['source_files'])) == RECOVERY_SOURCE_DIGEST
+            and m['wait_token'].encode() == read_small(wr/'token') and m['reference_sha256'] == sha256(ref)
+            and read_small(root/'reference.json') == ref, 'BOOTSTRAP_PREDECESSOR_CHANGED')
+    token = m['token']
+    policy = deployed(root,m,dict(python=m['python'],cell=p['sge_client_env']['SGE_CELL']))
+    job, fence, _ = wait.v2.receipt(root,p,policy,token,RECOVERY)
+    marker = field.fence_path(p,RECOVERY)
+    intent = loads(read_small(marker))
+    require(job == PERMISSION_JOB and intent['wait_token'] == m['wait_token']
+            and predecessor == m['predecessor'] == intent['predecessor']
+            and not any(os.path.lexists(path) for path in (marker.with_suffix('.terminal'),root/'verified.json',
+                        root/'bootstrap-pins.candidate.json')), 'BOOTSTRAP_PRIOR_ACCEPTANCE')
+    audit = root/PERMISSION_AUDIT
+    joined = read_small(root/'logs'/(token+'.out'))
+    require(read_small(audit/'joined.stdout') == joined and b'module_inventory' in joined, 'BOOTSTRAP_PRIOR_FAILURE')
+    records = [row for row in joined.splitlines() if row.startswith((b'NODE134_LOADER_',b'NODE134_BOOTSTRAP_'))]
+    require(len(records) == 2 and records[0].startswith(b'NODE134_LOADER_V2 ')
+            and records[1].startswith(b'NODE134_BOOTSTRAP_FAILED_V2 '), 'BOOTSTRAP_PRIOR_FAILURE')
+    loader, failure = [loads(row.split(b' ',1)[1]) for row in records]
+    cache = Path(m['python']['path']).parent.parent/'lib/python3.9/__pycache__'
+    identity = dict(job=job,token=token,host='node134',manifest=policy['manifest_sha256'])
+    require(all(record.get(k) == v for record in (loader,failure) for k,v in identity.items())
+            and read_small(audit/'loader.json') == canonical(loader)
+            and read_small(audit/'node-failure.json') == canonical(failure)
+            and failure['error'] == 'ValueError' and failure['detail'] == 'unsafe permissions: '+str(cache)
+            and failure['loader_probe'] == loader['loader_probe'], 'BOOTSTRAP_PRIOR_FAILURE')
+    verify_loader_capture(loader['loader_probe'],m)
+    return dict(job=job,token=token,manifest_sha256=policy['manifest_sha256'],fence_sha256=fence,
+                joined_sha256=sha256(joined),audit=PERMISSION_AUDIT,queries=archived_terminal(audit,p,job,token),
+                loader_sha256=sha256(canonical(loader)),failure_sha256=sha256(canonical(failure)),acceptance='FAILED')
+
+
+def archived_terminal(audit,p,job,token):
     queries = query_digests(audit)
     def archived(name):
         return DispatchOutcome(**loads(read_small(audit/(name+'.json'))),
@@ -165,8 +239,21 @@ def failed_history(wr, p):
     wait.v2.verify_missing_detail(archived('detail'),job)
     info = wait.v2.accounting(archived('qacct'),p,job,token)
     require((info.get('failed'),info.get('exit_status')) == ('0','0'), 'BOOTSTRAP_PRIOR_ACCOUNTING')
-    return dict(job=job,token=token,manifest_sha256=policy['manifest_sha256'],fence_sha256=fence,
-                joined_sha256=sha256(joined),audit=FAILED_AUDIT,queries=queries,acceptance='FAILED')
+    return queries
+
+
+def verify_loader_capture(capture,m):
+    node = m['node']
+    require(capture['argv'] == [node['loader']['path'],'--list',node['shell']['path']]
+            and type(capture['returncode']) is int and capture['returncode'] == 0
+            and capture['stderr_b64'] == '' and not capture.get('timed_out'), 'BOOTSTRAP_LOADER_CAPTURE')
+    # Compare actual lookup spellings with node134 job 39639. Canonicalization,
+    # ELF identity, ownership, pin checks and closure equality run on the node.
+    names, interp = f.b.loader_listing(f.decode(capture['stdout_b64']))
+    previous, _ = f.b.loader_listing(f.decode(m['reference_loader_list']))
+    require(names == previous and names.keys() == node['dependencies']['shell'].keys()
+            and interp in (node['loader']['path'], '/lib64/ld-linux-x86-64.so.2'),
+            'BOOTSTRAP_LOADER_CAPTURE')
 
 
 def candidate(report, m, job, sample):
@@ -180,16 +267,7 @@ def candidate(report, m, job, sample):
     probe = dict(report['node_probe'])
     if m['version'] == 2:
         capture = probe.pop('loader_probe')
-        require(capture['argv'] == [node['loader']['path'],'--list',node['shell']['path']]
-                and type(capture['returncode']) is int and capture['returncode'] == 0
-                and capture['stderr_b64'] == '' and not capture.get('timed_out'), 'BOOTSTRAP_LOADER_CAPTURE')
-        # Compare actual lookup spellings with node134 job 39639. Canonicalization,
-        # ELF identity, ownership, pin checks and closure equality run on the node.
-        names, interp = f.b.loader_listing(f.decode(capture['stdout_b64']))
-        previous, _ = f.b.loader_listing(f.decode(m['reference_loader_list']))
-        require(names == previous and names.keys() == node['dependencies']['shell'].keys()
-                and interp in (node['loader']['path'], '/lib64/ld-linux-x86-64.so.2'),
-                'BOOTSTRAP_LOADER_CAPTURE')
+        verify_loader_capture(capture,m)
     require(probe == dict(mode=field.WAIT_MODE, searches={'rsh':'/tmp/'+job+'.1.all.q/rsh'},
             loader_dependencies={'shell':{k:v['path'] for k,v in node['dependencies']['shell'].items()}}),
             'BOOTSTRAP_NODE_PROBE')
@@ -253,9 +331,9 @@ def node_record(joined, version=1):
 def collect(root, p, policy, m, sample):
     with global_lock(p['roots']['lock']):
         token = m['token']
-        leg = RECOVERY if m['version'] == 2 else LEG
+        leg = acquisition_leg(m)
         job, fence_digest, spec = wait.v2.receipt(root,p,policy,token,leg)
-        require(job not in ('39612','39639') and (leg != RECOVERY or job != FAILED_JOB), 'FIELD_JOB_ID_REUSED')
+        require(job not in ('39612','39639') and (leg == LEG or job != FAILED_JOB) and (leg != PERMISSION or job != PERMISSION_JOB), 'FIELD_JOB_ID_REUSED')
         audit = Path(tempfile.mkdtemp(dir=root,prefix='collection-'))
         print('Capture:',audit)
         outcome = wait.v2.query(p,audit,'qacct',['-j',job],'qacct')
@@ -265,7 +343,7 @@ def collect(root, p, policy, m, sample):
         f.save(audit/'joined.stdout',joined)
         identity = dict(job=job,token=token,host='node134',manifest=policy['manifest_sha256'])
         loader = None
-        if leg == RECOVERY:
+        if leg != LEG:
             markers = [r for r in joined.splitlines() if r.startswith(b'NODE134_LOADER_V2')]
             if markers:
                 require(len(markers) == 1 and markers[0].startswith(b'NODE134_LOADER_V2 '), 'BOOTSTRAP_LOADER_CAPTURE')
@@ -275,7 +353,7 @@ def collect(root, p, policy, m, sample):
                 loader = capture['loader_probe']
         failures = [r for r in joined.splitlines() if r.startswith(b'NODE134_BOOTSTRAP_FAILED_V2 ')]
         if failures:
-            require(leg == RECOVERY and len([r for r in joined.splitlines() if r.startswith(
+            require(leg != LEG and len([r for r in joined.splitlines() if r.startswith(
                     b'NODE134_BOOTSTRAP_')]) == 1, 'BOOTSTRAP_NODE_RECORD')
             failure = loads(failures[0].split(b' ',1)[1])
             f.save(audit/'node-failure.json',canonical(failure))
@@ -286,7 +364,7 @@ def collect(root, p, policy, m, sample):
         f.save(audit/'node.json',raw)
         require(info.get('failed') == info.get('exit_status') == '0','BOOTSTRAP_ACCOUNTING')
         report = loads(raw)
-        if leg == RECOVERY:
+        if leg != LEG:
             require(loader is not None and report['node_probe']['loader_probe'] == loader, 'BOOTSTRAP_LOADER_CAPTURE')
         pins = candidate(report,m,job,sample)
         f.verify_allocation(root,p,policy,token,leg,job,spec,report['allocation'])
@@ -294,7 +372,7 @@ def collect(root, p, policy, m, sample):
         commit = dict(job=job,token=token,wait_token=m['wait_token'],manifest=policy['manifest_sha256'],
                       fence_sha256=fence_digest,joined_sha256=sha256(joined),node_sha256=sha256(raw),pins_sha256=sha256(canonical(pins)),
                       reference_sha256=m['reference_sha256'],accounting_sha256=sha256(outcome.stdout))
-        if leg == RECOVERY:
+        if leg != LEG:
             commit['loader_sha256'] = sha256(read_small(audit/'loader.json'))
         # Bind the completed query files as well as the candidate to this intent.
         # A repeat collect can recheck the original audit after an interrupted publication.
@@ -318,17 +396,20 @@ def query_digests(audit):
 
 def transition(wait_root, p, wait_token, review_digest):
     """Only this wait token may consume verified bootstrap evidence; keep every fence."""
-    leg = RECOVERY if os.path.lexists(field.fence_path(p,RECOVERY)) else LEG
+    leg = next((leg for leg in (PERMISSION,RECOVERY) if os.path.lexists(field.fence_path(p,leg))), LEG)
     root = inventory_root(wait_root,leg)
     fence = field.fence_path(p,leg)
     raw = read_small(fence)
     intent = loads(raw)
     verified = loads(read_small(root/'verified.json'))
     m = loads(read_small(root/'bundle/manifest.json'))
-    require(m['version'] == (2 if leg == RECOVERY else 1), 'BOOTSTRAP_TRANSITION')
-    if leg == RECOVERY:
+    require(acquisition_leg(m) == leg and m['version'] == (1 if leg == LEG else 2), 'BOOTSTRAP_TRANSITION')
+    if leg != LEG:
         require(failed_history(wait_root,p) == m['predecessor'] == intent['predecessor']
                 and sha256(canonical(m['source_files'])) == RECOVERY_SOURCE_DIGEST, 'BOOTSTRAP_PREDECESSOR_CHANGED')
+    if leg == PERMISSION:
+        require(permission_history(wait_root,p,m['predecessor']) == m['permission_failure'] == intent['permission_failure'],
+                'BOOTSTRAP_PREDECESSOR_CHANGED')
     pins_path = root/'bootstrap-pins.candidate.json'
     pins = read_small(pins_path)
     joined = read_small(root/'logs'/(m['token']+'.out'))
@@ -340,7 +421,7 @@ def transition(wait_root, p, wait_token, review_digest):
             and verified['pins_sha256'] == sha256(pins), 'BOOTSTRAP_TRANSITION')
     require(re.fullmatch(r'collection-[a-z0-9_]+',verified['audit']), 'BOOTSTRAP_AUDIT')
     audit = root/verified['audit']
-    require((leg != RECOVERY or (read_small(audit/'joined.stdout') == joined
+    require((leg == LEG or (read_small(audit/'joined.stdout') == joined
             and loads(read_small(audit/'loader.json'))['loader_probe'] == loads(read_small(audit/'node.json'))['node_probe']['loader_probe'])) and
             query_digests(audit) == verified['queries_sha256'] and
             verified['accounting_sha256'] == verified['queries_sha256']['qacct.stdout'] and
@@ -366,14 +447,20 @@ def check_wait_policy(root, p, token, policy):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('action', choices=('setup','plan','submit','collect'))
-    ap.add_argument('--recover-39657', action='store_true', help='use the versioned successor release and fence')
+    ap.add_argument('action', choices=('preflight','setup','plan','submit','collect'))
+    recovery = ap.add_mutually_exclusive_group()
+    recovery.add_argument('--recover-39663',action='store_true',help='recover after runtime permission remediation')
+    recovery.add_argument('--recover-39657', action='store_true', help='use the versioned successor release and fence')
     ap.add_argument('--confirm-token')
     ap.add_argument('--maps-39368', help='optional original node134 /proc/PID/maps, used only at setup')
     args = ap.parse_args()
     prior = safe_path(os.environ['FIELD_ROOT'])
     wr = prior.with_name('handoff-node134-direct-wait-v3')
-    leg = RECOVERY if args.recover_39657 else LEG
+    leg = PERMISSION if args.recover_39663 else RECOVERY if args.recover_39657 else LEG
+    require(args.action != 'preflight' or leg == PERMISSION,'BOOTSTRAP_SCOPE')
+    if leg == PERMISSION:
+        require(all(path.is_dir() for path in (prior/'logs',prior.with_name('handoff-node134-script-diagnostic-v2')/'logs')),
+                'BOOTSTRAP_PRIOR_DEPLOYMENT')
     root = inventory_root(wr,leg)
     p, seed, tokens = f.load(prior,False)
     review, sample, old = wait.history(prior,p,seed,tokens)
@@ -381,19 +468,23 @@ def main():
     require(read_small(wr/'reference.json') == reference,'WAIT_REFERENCE_CHANGED')
     field.verify_payload(dict(seed,mode=field.WAIT_MODE,cwd=str(wr/'bundle'),script_sha256=field.WAIT_FILES['run.sh'],
                               manifest_sha256=sha256(canonical(field.WAIT_MANIFEST))))
-    predecessor = failed_history(wr,p) if args.recover_39657 else None
-    if args.recover_39657:
+    predecessor = failed_history(wr,p) if leg != LEG else None
+    failure = permission_history(wr,p,predecessor) if leg == PERMISSION else None
+    if predecessor:
         require(not args.maps_39368, 'BOOTSTRAP_ARCHIVE')
-        previous = loads(read_small(inventory_root(wr)/'bundle/manifest.json'))
+        previous = loads(read_small(inventory_root(wr,RECOVERY if failure else LEG)/'bundle/manifest.json'))
+    if args.action == 'preflight':
+        print(canonical(master_preflight(previous)).decode())
+        return
     if args.action == 'setup':
         paths,digest = (previous['supplemental'],previous['archive_sha256']) if predecessor else supplemental(args.maps_39368)
-        m = manifest(root,wr,p,seed,sample,uuid.uuid4().hex,paths,digest,predecessor)
+        m = manifest(root,wr,p,seed,sample,uuid.uuid4().hex,paths,digest,predecessor,failure)
         prepare(root,m)
         f.save(root/'reference.json',reference)
     else:
         require(not args.maps_39368,'BOOTSTRAP_ARCHIVE')
         saved = loads(read_small(root/'bundle/manifest.json'))
-        m = manifest(root,wr,p,seed,sample,saved['token'],saved['supplemental'],saved['archive_sha256'],predecessor)
+        m = manifest(root,wr,p,seed,sample,saved['token'],saved['supplemental'],saved['archive_sha256'],predecessor,failure)
         if predecessor:
             require(m['supplemental'] == previous['supplemental'] and m['archive_sha256'] == previous['archive_sha256'], 'BOOTSTRAP_ARCHIVE')
     require(read_small(root/'reference.json') == reference and re.fullmatch('[a-f0-9]{32}',m['token'])
@@ -413,5 +504,5 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (InputError,OSError,ValueError,KeyError,TypeError) as error:
+    except (InputError,OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as error:
         sys.exit('STOP '+str(error))

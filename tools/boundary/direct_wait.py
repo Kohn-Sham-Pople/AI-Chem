@@ -98,7 +98,7 @@ def submit(prior, root, p, seed, tokens, policy, token, previous_token, confirma
         require(not os.path.lexists(field.fence_path(p,LEG)), 'FIELD_ALREADY_ARMED')
         acquired = any(os.path.lexists(field.fence_path(p,leg)) for leg in field.BOOTSTRAP_LEGS)
         if acquired:
-            from bootstrap_inventory import check_wait_policy, fresh_terminal, RECOVERY
+            from bootstrap_inventory import check_wait_policy, fresh_terminal, acquisition_leg
             inventory = check_wait_policy(root,p,token,policy)
         for leg in field.FIELD_LEGS:
             if leg not in ('script',v2.LEG,*field.BOOTSTRAP_LEGS):
@@ -110,9 +110,13 @@ def submit(prior, root, p, seed, tokens, policy, token, previous_token, confirma
         if acquired and inventory['version'] == 2:
             previous = inventory['predecessor']
             scope['reconciliation_39657'] = fresh_terminal(root,p,previous['job'],previous['token'])
+            if 'permission_failure' in inventory:
+                prior_failure = inventory['permission_failure']
+                scope['reconciliation_39663'] = fresh_terminal(root,p,prior_failure['job'],prior_failure['token'])
             acquisition_root = Path(inventory['cwd']).parent
-            job = read_small(acquisition_root/(RECOVERY+'.id')).decode('ascii')
-            scope['reconciliation_bootstrap_v2'] = fresh_terminal(root,p,job,inventory['token'])
+            job = read_small(acquisition_root/(acquisition_leg(inventory)+'.id')).decode('ascii')
+            label = 'reconciliation_bootstrap_v3' if 'permission_failure' in inventory else 'reconciliation_bootstrap_v2'
+            scope[label] = fresh_terminal(root,p,job,inventory['token'])
         f._admit_and_dispatch_locked(root,p,LEG,token,spec,scope)
 
 

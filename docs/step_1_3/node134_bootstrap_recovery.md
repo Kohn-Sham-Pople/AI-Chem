@@ -1,5 +1,7 @@
 # Node134 loader recovery after Job 39657
 
+After the structured permission failure in Job 39663, use the [runtime permission recovery procedure](node134_permission_recovery.md).
+
 Job 39657 reached the shell loader parser. Its joined traceback, missing inventory record, and zero scheduler exit coexist. Inventory acceptance **failed**. The supplied CentOS 6.9 master listing reproduces a parser defect: the kernel vDSO can have an arrow and an empty target. The node’s failing line was never recorded. The master’s libxtables preload belongs to the master capture.
 
 The successor uses a separate acquisition directory, token, manifest, five-minute-or-shorter wall time and permanent account-wide fence. It uses the existing Direct Wait v3 token, reference, bundle and future wait fence. The v1 acquisition and original 2f3c746d source release stay at their original paths. The successor release lives in `release-loader-v2/src`. Its exact source contents and collector have separate compiled-in SHA256 expectations in the master helper.

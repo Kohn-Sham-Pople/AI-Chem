@@ -215,7 +215,11 @@ def recovery(acquisition,monkeypatch):
     historical = acq.failed_history(c.new,c.p)
     root = acq.inventory_root(c.new,acq.RECOVERY)
     newer = dict(old['source_files'])
-    newer['ai_chem_input/submission/boundary.py'] = 'e'*64
+    for name in newer:
+        path = acq.source_root(c.new,acq.RECOVERY)/name
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_bytes(('# synthetic release: '+name).encode())
+        newer[name] = sha256(path.read_bytes())
     monkeypatch.setattr(acq,'source_pins',lambda path: old['source_files'] if path == acq.source_root(c.new) else newer)
     monkeypatch.setattr(acq,'RECOVERY_SOURCE_DIGEST',sha256(canonical(newer)))
     m = acq.manifest(root,c.new,c.p,c.seed,sample,token,[],None,historical)
@@ -342,3 +346,128 @@ def test_reject_master_preload_even_if_currently_mapped(recovery):
     record['maps_b64'] = acq.f.b64(raw)
     with pytest.raises(InputError,match='BOOTSTRAP_MASTER_PRELOAD'):
         acq.candidate(record,m,'39901',sample)
+
+
+@pytest.fixture
+def permission_recovery(recovery,monkeypatch):
+    acq,c,first,old,previous,old_policy,args,record,sample,_,unavailable = recovery
+    inner = acq.wait.v2.BoundedRunner._run
+    calls = []
+    token = 'b'*32
+    def runner(self,spec,deadline=None):
+        calls.append((spec.kind,spec.argv))
+        if spec.kind == 'qsub' and spec.argv[-1].endswith('/inventory.py'):
+            if spec.cwd == old['cwd']:
+                assert acq.field.fence_path(c.p,acq.RECOVERY).exists()
+                return outcome(b'39663\n')
+            assert acq.field.fence_path(c.p,acq.PERMISSION).exists()
+            return outcome(b'39901\n')
+        job = spec.argv[-1]
+        if spec.kind == 'qacct' and job in ('39663','39901'):
+            if job in unavailable:
+                return outcome(code=1)
+            return outcome(summary(job,c.owner,old['token'] if job=='39663' else token,0))
+        if spec.kind == 'qstat' and spec.argv[-2:] == ('-j','39663'):
+            return outcome(code=1,stderr=b'Following jobs do not exist: 39663\n')
+        return inner(self,spec,deadline)
+    monkeypatch.setattr(acq.wait.v2.BoundedRunner,'_run',runner)
+    acq.submit(*args)
+    probe = record['node_probe']['loader_probe']
+    identity = dict(job='39663',token=old['token'],host='node134',manifest=old_policy['manifest_sha256'],loader_probe=probe)
+    cache = Path(old['python']['path']).parent.parent/'lib/python3.9/__pycache__'
+    failure = dict(identity,error='ValueError',detail='unsafe permissions: '+str(cache))
+    raw = (b'NODE134_LOADER_V2 '+canonical(identity)+b'\nNODE134_BOOTSTRAP_FAILED_V2 '+canonical(failure)
+           +b'\nTraceback (most recent call last):\n in module_inventory\n')
+    (previous/'logs'/(old['token']+'.out')).write_bytes(raw)
+    with pytest.raises(InputError,match='BOOTSTRAP_NODE_FAILURE'):
+        acq.collect(previous,c.p,old_policy,old,sample)
+    audit, = previous.glob('collection-*')
+    audit.rename(previous/acq.PERMISSION_AUDIT)
+    prior = acq.permission_history(c.new,c.p,old['predecessor'])
+    root = acq.inventory_root(c.new,acq.PERMISSION)
+    m = acq.manifest(root,c.new,c.p,c.seed,sample,token,old['supplemental'],old['archive_sha256'],old['predecessor'],prior)
+    acq.prepare(root,m)
+    acq.f.save(root/'reference.json',(c.new/'reference.json').read_bytes())
+    policy = acq.deployed(root,m,c.seed)
+    spec = acq.f.spec_for(c.p,policy,acq.PERMISSION,token)
+    report = report_for(acq,c,m,sample,root,policy,spec)
+    report['version'] = 2
+    report['node_probe']['loader_probe'] = probe
+    assert (root/'bundle/inventory.py').read_bytes() == (previous/'bundle/inventory.py').read_bytes()
+    assert m['source_root'] == old['source_root'] and m['wait_token'] == c.next_token
+    args = (c.prior,root,c.p,c.seed,c.tokens,c.token,policy,m,token)
+    return acq,c,m,root,policy,args,report,sample,calls,unavailable
+
+
+def test_permission_recovery_one_use_transition(permission_recovery,monkeypatch,capsys):
+    acq,c,m,root,policy,args,record,sample,calls,unavailable = permission_recovery
+    roots = [acq.inventory_root(c.new,leg) for leg in (acq.LEG,acq.RECOVERY)] + [c.new]
+    immutable = {p:p.read_bytes() for base in roots for p in base.rglob('*') if p.is_file()}
+    for leg in (acq.LEG,acq.RECOVERY):
+        path = acq.field.fence_path(c.p,leg)
+        immutable[path] = path.read_bytes()
+    new_fence = acq.field.fence_path(c.p,acq.PERMISSION)
+    calls.clear()
+    def reject(m):
+        raise ValueError('unsafe permissions: cache')
+    monkeypatch.setattr(acq,'master_preflight',reject)
+    with pytest.raises(ValueError,match='unsafe permissions'):
+        acq.submit(*args)
+    assert not calls and not new_fence.exists()
+    monkeypatch.setattr(acq,'master_preflight',lambda m:dict(scope='master_only',modules=210))
+    jobs = ['39612','39639','39657','39663']
+    for job in jobs:
+        unavailable.add(job)
+        with pytest.raises(InputError,match='FIELD_ACCOUNTING_PENDING'):
+            acq.submit(*args)
+        assert not new_fence.exists() and all(kind!='qsub' for kind,argv in calls)
+        unavailable.remove(job)
+    calls.clear()
+    acq.submit(*args)
+    assert [argv[-1] for kind,argv in calls if kind=='qacct'] == jobs
+    with pytest.raises(InputError,match='FIELD_ALREADY_ARMED'):
+        acq.submit(*args)
+    assert sum(kind=='qsub' for kind,argv in calls) == 1
+    assert loads(new_fence.read_bytes())['master_preflight']['scope'] == 'master_only'
+    (root/'logs'/(m['token']+'.out')).write_bytes(raw_loader_marker(m,record['node_probe']['loader_probe'])+
+                                                 b'NODE134_BOOTSTRAP_V2 '+canonical(record)+b'\n')
+    acq.collect(root,c.p,policy,m,sample)
+    _,pins,_ = acq.transition(c.new,c.p,c.next_token,m['reference_sha256'])
+    assert pins == acq.candidate(record,m,'39901',sample)
+    # Drive the production candidate and plan commands with the fixture's
+    # offline profile and non-executable entry. All pin/receipt checks run.
+    seed = dict(c.seed,schema_version=1,host='node134',cluster_root='/opt/sge',preload=None)
+    monkeypatch.setattr(acq.f,'load',lambda path,direct:(c.p,seed,c.tokens))
+    monkeypatch.setenv('FIELD_ROOT',str(c.prior))
+    monkeypatch.setenv('NODE_SOURCE',m['source_root'])
+    pins_file = root/'bootstrap-pins.candidate.json'
+    monkeypatch.setenv('FIELD_BOOTSTRAP_PINS',str(pins_file))
+    monkeypatch.setenv('FIELD_BOOTSTRAP_PINS_SHA256','0'*64)
+    monkeypatch.setattr(sys,'argv',['direct_wait.py','candidate'])
+    with pytest.raises(InputError,match='BOOTSTRAP_REVIEW_PIN'):
+        acq.wait.main()
+    monkeypatch.setenv('FIELD_BOOTSTRAP_PINS_SHA256',sha256(pins_file.read_bytes()))
+    acq.wait.main()
+    policy_bytes = (c.new/'policy.candidate.json').read_bytes()
+    generated = loads(policy_bytes)
+    assert generated['source_root'] == m['source_root']
+    acq.check_wait_policy(c.new,c.p,c.next_token,generated)
+    monkeypatch.setenv('FIELD_POLICY_SHA256',sha256(policy_bytes))
+    monkeypatch.setattr(sys,'argv',['direct_wait.py','plan'])
+    acq.wait.main()
+    assert 'Operator token: '+c.next_token in capsys.readouterr().out
+    assert sum(kind=='qsub' for kind,argv in calls) == 1
+    assert all(p.read_bytes()==v for p,v in {**immutable,**c.immutable}.items())
+    assert not acq.field.fence_path(c.p,acq.field.WAIT_LEG).exists()
+    with pytest.raises(InputError,match='FIELD_REHEARSAL_IN_PROGRESS'):
+        acq.field.guard_live_admission(c.p)
+
+
+@pytest.mark.parametrize('file',['node-failure.json','loader.json','joined.stdout'])
+def test_permission_history_detects_changed_archive(permission_recovery,file):
+    acq,c,m,root,policy,args,record,sample,calls,_ = permission_recovery
+    artifact = acq.inventory_root(c.new,acq.RECOVERY)/acq.PERMISSION_AUDIT/file
+    artifact.write_bytes(artifact.read_bytes()+b' ')
+    with pytest.raises(InputError,match='BOOTSTRAP_PRIOR_FAILURE'):
+        acq.permission_history(c.new,c.p,m['predecessor'])
+    assert not acq.field.fence_path(c.p,acq.PERMISSION).exists()
