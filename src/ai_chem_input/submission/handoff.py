@@ -123,7 +123,7 @@ def validate(args, env, report):
             and b.protected_target('/bin/bash') == b.verify_pin(policy['shell']), 'HANDOFF_RELEASE')
     for pin in policy['bootstrap_files']:
         b.verify_pin(pin, owners=owners)
-    allocation_pins = b.allocation(env, policy, args, field=rehearsal)
+    allocation_pins = b.allocation(env, policy, args, field=rehearsal, report=report)
     require(not any(v.startswith('() {') for v in env.values()), 'BOUNDARY_ENV_OVERRIDE')
     scratch = b.safe_path(env['TMPDIR'])
     require({p.name for p in scratch.iterdir()} == {'rsh','machines'}, 'HANDOFF_SCRATCH')

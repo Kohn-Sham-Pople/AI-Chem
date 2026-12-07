@@ -21,11 +21,17 @@
 
 struct file_pin { const char *path, *digest; };
 #include <handoff_release.h>
+#if defined(FIELD_ENV_ONLY) && !defined(FIELD_WAIT_V3)
+#error diagnostic requires the pinned Direct Wait bundle
+#endif
+#ifndef FIELD_ENV_ONLY
 #ifdef FIELD_WAIT_V3
 static const char rehearsal_digest[] = "28a0da2463b6da0a4861411f4e94e7b36903cbce7b481d7f22a70db6ce264a23";
 #else
 static const char rehearsal_digest[] =
     "e9c275951b7db44c6050ed4a1d0ddb49235ea1cb8af1a37211901f3f2d23cae5";
+#endif
+
 #endif
 
 static int exact_path(const char *path, int directory, int site)
@@ -238,6 +244,7 @@ static int allocation_matches(char pins[3][65])
            !memcmp(link, wrapper_target, (size_t)n);
 }
 
+#ifndef FIELD_ENV_ONLY
 #ifdef FIELD_WAIT_V3
 #include "wait_receipt.h"
 #endif
@@ -274,6 +281,8 @@ static int handoff(char **envp, char **argv, char pins[3][65], const char *logpa
 #endif
 }
 
+#endif
+
 int main(int argc, char **argv, char **envp)
 {
     char host[256] = {0}, self[PATH_MAX], logpath[PATH_MAX];
@@ -305,5 +314,9 @@ int main(int argc, char **argv, char **envp)
     for (size_t i = 0; i < sizeof payload / sizeof payload[0]; ++i)
         if (!digest_matches(payload[i].path, payload[i].digest)) return 4;
     if (!allocation_matches(pins)) return 4;
+#ifdef FIELD_ENV_ONLY
+    return 0;  /* observation complete; this build contains no payload handoff */
+#else
     return handoff(envp,argv,pins,logpath);
+#endif
 }

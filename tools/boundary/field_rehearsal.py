@@ -141,7 +141,16 @@ def spec_for(p, policy, leg, token):
         b.elf_interpreter(b.verify_pin(entry, owners=(0,os.getuid())), static=True)
         profile['controlled_boundary'] = dict(entry=entry, mode='single_user_handoff_v1',
             policy=dict(path=os.environ['FIELD_POLICY'], sha256=os.environ['FIELD_POLICY_SHA256']))
-    if leg in field.BOOTSTRAP_LEGS:
+    if leg == field.ENV_LEG:
+        root = Path(policy['cwd']).parent.with_name('handoff-node134-direct-env-v1')
+        release = loads(read_small(root/'build.json'))
+        path = root/'diagnostic-policy.json'
+        entry = dict(path=str(root/'build/ai-chem-env-only'), sha256=release['entry_sha256'])
+        b.elf_interpreter(b.verify_pin(entry,owners=(0,os.getuid())), static=True)
+        require(release['policy_sha256'] == sha256(read_small(path)), 'ENV_DIAGNOSTIC_BUILD')
+        profile['controlled_boundary'] = dict(entry=entry, mode='single_user_handoff_v1',
+            policy=dict(path=str(path),sha256=release['policy_sha256']))
+    if leg in (*field.BOOTSTRAP_LEGS, field.ENV_LEG):
         site = dict(profile.get('site_options', {}))
         walltime = site.get('walltime')
         if walltime:

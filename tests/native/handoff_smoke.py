@@ -233,6 +233,16 @@ int __wrap_lstat(const char *p, struct stat *s) {
     assert receipt['wait_status'] == expected << 8 and receipt['kind'] == 'exited'
     assert subprocess.run(argv,cwd=wait_cwd,env=env).returncode == 4
     assert (logs/(token+'.exit.json')).read_bytes() == raw
+    subprocess.run([*cc,'-DFIELD_ENV_ONLY',str(TOOLS/'handoff.c'),'-o',str(production)],check=True)
+    elf_interpreter(production,static=True)
+    subprocess.run([build[0],'-DFIELD_ENV_ONLY',*build[1:]],check=True)
+    diag_token = 'e'*32
+    argv[1], argv[4] = pin(exe)['sha256'], diag_token
+    trial = subprocess.run(argv,cwd=wait_cwd,env=dict(env,AI_CHEM_RUN_TOKEN=diag_token),capture_output=True,timeout=90)
+    assert trial.returncode == 0 and not trial.stdout and not trial.stderr, trial
+    assert json.loads((logs/(diag_token+'.measurement')).read_bytes())['check'] == 'MEASURED'
+    assert not (logs/(diag_token+'.exit.json')).exists()
+    print('Static environment-only entry stopped after validation without a payload')
     print('Static wait-v3 entry and one-use receipt passed; independent shell exit',expected)
 
 

@@ -1,5 +1,7 @@
 # Correct the existing Direct Wait v3 candidate after Job 39669
 
+After the Job 39676 rejection, resume with the [direct-entry environment diagnosis](node134_direct_env.md). The correction procedure below applies before the Direct Wait dispatch fence is armed.
+
 Run this on the HPC master from the AI-Chem checkout, in the Python 3.9.19 environment used for Job 39669. Keep the working runtime library path. Have the existing offline submission config path available. The helper restores the Controller SQLite extension path, the existing v3 release and the static glibc library directory.
 
 ```bash
