@@ -471,3 +471,90 @@ def test_permission_history_detects_changed_archive(permission_recovery,file):
     with pytest.raises(InputError,match='BOOTSTRAP_PRIOR_FAILURE'):
         acq.permission_history(c.new,c.p,m['predecessor'])
     assert not acq.field.fence_path(c.p,acq.PERMISSION).exists()
+
+
+def test_correct_existing_wait_candidate(permission_recovery,monkeypatch,capsys):
+    acq,c,m,boot,policy,args,record,sample,calls,_ = permission_recovery
+    w = acq.wait
+    monkeypatch.setattr(acq,'master_preflight',lambda m: dict(scope='master_only'))
+    acq.submit(*args)
+    (boot/'logs'/(m['token']+'.out')).write_bytes(raw_loader_marker(m,record['node_probe']['loader_probe'])+
+                                                  b'NODE134_BOOTSTRAP_V2 '+canonical(record)+b'\n')
+    acq.collect(boot,c.p,policy,m,sample)
+    immutable = {p:p.read_bytes() for base in (boot,c.new) for p in base.rglob('*') if p.is_file()}
+    for leg in ('script',w.v2.LEG,*acq.field.BOOTSTRAP_LEGS):
+        fence = acq.field.fence_path(c.p,leg)
+        immutable[fence] = fence.read_bytes()
+    seed = dict(c.seed,schema_version=1,host='node134',cluster_root='/opt/sge',preload=None)
+    monkeypatch.setattr(acq.f,'load',lambda path,direct:(c.p,seed,c.tokens))
+    pins_file = boot/'bootstrap-pins.candidate.json'
+    for key,value in dict(FIELD_ROOT=c.prior,NODE_SOURCE=m['source_root'],FIELD_BOOTSTRAP_PINS=pins_file,
+                          FIELD_BOOTSTRAP_PINS_SHA256=sha256(pins_file.read_bytes())).items():
+        monkeypatch.setenv(key,str(value))
+    def run(*argv):
+        monkeypatch.setattr(sys,'argv',['direct_wait.py',*argv])
+        w.main()
+    calls.clear()
+    run('candidate')
+    original = c.new/w.CANDIDATE
+    expected = original.read_bytes()
+    policy = loads(expected)
+    assert policy['fixed_environment']['SGE_O_WORKDIR'] == policy['fixed_environment']['SGE_CWD_PATH'] == policy['cwd']
+    # Install the bytes produced by the old generator in this synthetic fixture.
+    policy['fixed_environment']['SGE_CWD_PATH'] = c.policy['cwd']
+    original.write_bytes(canonical(policy))
+    digest = sha256(original.read_bytes())
+    target = c.new/w.f.WAIT_CORRECTED_POLICY
+    receipt = c.new/w.CORRECTION
+    fence = acq.field.fence_path(c.p,w.LEG)
+    def correct(pin=digest):
+        run('correct-candidate','--original-sha256',pin)
+    monkeypatch.setenv('FIELD_POLICY_SHA256',digest)
+    with pytest.raises(InputError,match='WAIT_FIXED_ENV_CHANGED'):
+        run('plan')
+    with pytest.raises(InputError,match='WAIT_ORIGINAL_DIGEST'):
+        correct('0'*64)
+    fence.write_bytes(b'existing dispatch')
+    with pytest.raises(InputError,match='FIELD_ALREADY_ARMED'):
+        correct()
+    assert fence.read_bytes() == b'existing dispatch'
+    fence.unlink()
+    unrelated = canonical(dict(policy,arch='different'))
+    original.write_bytes(unrelated)
+    with pytest.raises(InputError,match='WAIT_ORIGINAL_CANDIDATE'):
+        correct(sha256(unrelated))
+    original.write_bytes(canonical(policy))
+    immutable[original] = original.read_bytes()
+    assert not target.exists() and not receipt.exists()
+    save = acq.f.save
+    def interrupt(path,data):
+        if path == target:
+            raise OSError('interrupted before corrected file')
+        save(path,data)
+    with monkeypatch.context() as patch:
+        patch.setattr(acq.f,'save',interrupt)
+        with pytest.raises(OSError,match='interrupted'):
+            correct()
+    archived = receipt.read_bytes()
+    assert loads(archived)['original_sha256'] == digest and not target.exists()
+    correct()
+    correct()
+    assert receipt.read_bytes() == archived and target.read_bytes() == expected
+    with pytest.raises(InputError,match='FIELD_PAIR_SCOPE'):
+        run('plan')
+    entry = c.new/'build-cwd-corrected/ai-chem-handoff'
+    entry.parent.mkdir()
+    entry.write_bytes((c.new/'build/ai-chem-handoff').read_bytes())
+    monkeypatch.setenv('FIELD_POLICY',str(target))
+    monkeypatch.setenv('FIELD_POLICY_SHA256',sha256(expected))
+    with pytest.raises(InputError,match='FIELD_ENTRY_PATH'):
+        run('plan')
+    monkeypatch.setenv('FIELD_ENTRY',str(entry))
+    run('plan')
+    plan = capsys.readouterr().out
+    assert str(entry) in plan and str(target) in plan and 'Operator token: '+c.next_token in plan
+    assert not calls and not fence.exists()
+    assert all(p.read_bytes()==v for p,v in {**immutable,**c.immutable}.items())
+    receipt.write_bytes(b'{}')
+    with pytest.raises(InputError,match='WAIT_CORRECTION_CHANGED'):
+        run('plan')

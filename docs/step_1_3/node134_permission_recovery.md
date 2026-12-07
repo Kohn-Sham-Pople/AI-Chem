@@ -1,5 +1,7 @@
 # Resume node134 acquisition after Job 39663
 
+For the accepted Job 39669 inventory and an existing candidate with the Job 39639 working directory, resume at [Direct Wait candidate correction](node134_candidate_correction.md).
+
 Job 39663 reached Python module inventory after verifying the Bash loader closure. Its v2 collector rejected the writable Python cache directory. Zero scheduler exit status did not establish inventory success. This procedure replays the structured failure from `collection-kug8pz7e`, checks the repaired installations on the master, and permits one new measurement on node134. The new acquisition has its own v3 directory, token and permanent fence. It runs the exact v2 collector and retains the existing Direct Wait token, reference, payload and `release-loader-v2/src`. Its joined record markers still say V2.
 
 ## 1. Restore the master shell and run the read-only check

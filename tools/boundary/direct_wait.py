@@ -252,11 +252,86 @@ def collect(root, p, policy, token, ordinary):
     require(not issues, 'WAIT_COLLECTION_REJECTED')
 
 
+CANDIDATE = 'policy.candidate.json'
+CORRECTION = 'policy.cwd-correction.json'
+CWD_FIELDS = ('SGE_O_WORKDIR', 'SGE_CWD_PATH')
+
+
+def wait_environment(prior, root, sample, tokens):
+    """Derive fixed values from the verified ordinary-script payload observation."""
+    old = prior.with_name('handoff-node134-script-diagnostic-v2')
+    require(sample['cwd'] == str(old/'bundle'), 'WAIT_HISTORICAL_CWD')
+    env = f.observed_environment(sample)
+    fixed = f.fixed_environment(env)
+    # Look for aliases of the archived per-job values, including inside path lists.
+    markers = (str(old), str(prior), sample['tmpdir'], sample['zero'],
+               str(Path(env['PE_HOSTFILE']).parent), env['AI_CHEM_MANIFEST_SHA256'],
+               env['AI_CHEM_RUN_TOKEN'], *tokens.values())
+    for key, value in fixed.items():
+        if key in CWD_FIELDS:
+            require(value == sample['cwd'], 'WAIT_SUBMIT_CWD', key)
+            fixed[key] = str(root/'bundle')
+        else:
+            require(not any(marker in value for marker in markers)
+                    and not re.search(r'(?<![0-9])(?:39612|39639)(?![0-9])',value),
+                    'WAIT_STALE_FIXED_ENV', key)
+    return fixed
+
+
+def legacy_candidate(policy, historical_cwd):
+    fixed = dict(policy['fixed_environment'])
+    require(all(key in fixed for key in CWD_FIELDS), 'WAIT_CORRECTION_SCOPE')
+    fixed['SGE_CWD_PATH'] = historical_cwd
+    return canonical(dict(policy, fixed_environment=fixed))
+
+
+def correction_record(policy, historical_cwd, token):
+    return canonical(dict(original_sha256=sha256(legacy_candidate(policy,historical_cwd)),
+                          corrected_sha256=sha256(canonical(policy)), token=token,
+                          reference_sha256=policy['reference_review_sha256'],
+                          changed_field='fixed_environment.SGE_CWD_PATH'))
+
+
+def correct_candidate(root, p, policy, historical_cwd, token, original_digest):
+    # The sole writer and dispatch share the Controller lock. Publish the digest
+    # first so an interruption can resume only the identical correction.
+    with global_lock(p['roots']['lock']):
+        require(not os.path.lexists(field.fence_path(p,LEG)), 'FIELD_ALREADY_ARMED')
+        raw = read_small(root/CANDIDATE)
+        require(sha256(raw) == original_digest, 'WAIT_ORIGINAL_DIGEST')
+        require(raw == legacy_candidate(policy,historical_cwd), 'WAIT_ORIGINAL_CANDIDATE')
+        receipt = root/CORRECTION
+        target = root/f.WAIT_CORRECTED_POLICY
+        record = correction_record(policy,historical_cwd,token)
+        if os.path.lexists(receipt):
+            require(read_small(receipt) == record, 'WAIT_CORRECTION_RECORD')
+        else:
+            require(not os.path.lexists(target), 'WAIT_CORRECTION_ORPHAN')
+            f.save(receipt,record)
+        if os.path.lexists(target):
+            require(read_small(target) == canonical(policy), 'WAIT_CORRECTION_CHANGED')
+        else:
+            f.save(target,canonical(policy))
+        print(record.decode())
+
+
+def verify_policy_path(root, path, policy, historical_cwd, token):
+    if path == root/f.WAIT_CORRECTED_POLICY:
+        require(read_small(root/CORRECTION) == correction_record(policy,historical_cwd,token)
+                and read_small(root/CANDIDATE) == legacy_candidate(policy,historical_cwd)
+                and read_small(path) == canonical(policy), 'WAIT_CORRECTION_CHANGED')
+    else:
+        require(path == root/CANDIDATE and not os.path.lexists(root/CORRECTION)
+                and not os.path.lexists(root/f.WAIT_CORRECTED_POLICY), 'FIELD_PAIR_SCOPE')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('action',choices=('setup','candidate','plan','submit','collect'))
+    ap.add_argument('action',choices=('setup','candidate','correct-candidate','plan','submit','collect'))
     ap.add_argument('--confirm-token')
+    ap.add_argument('--original-sha256',help='digest of the existing candidate for correct-candidate')
     args = ap.parse_args()
+    require((args.action == 'correct-candidate') == (args.original_sha256 is not None), 'WAIT_ORIGINAL_DIGEST')
     prior = safe_path(os.environ['FIELD_ROOT'])
     root = safe_path(prior.with_name('handoff-node134-direct-wait-v3'))
     require(prior != root, 'FIELD_ROOT')
@@ -272,8 +347,12 @@ def main():
                 script_sha256=field.WAIT_FILES['run.sh'],manifest_sha256=sha256(canonical(field.WAIT_MANIFEST)),
                 reference_review_sha256=sha256(canonical(review)))
     field.verify_payload(base)
-    if args.action == 'candidate':
+    if args.action != 'collect':
+        fixed = wait_environment(prior,root,sample,tokens)
+    if args.action in ('candidate','correct-candidate'):
         acquired = any(os.path.lexists(field.fence_path(p,leg)) for leg in field.BOOTSTRAP_LEGS)
+        if args.action == 'correct-candidate':
+            require(os.path.lexists(field.fence_path(p,field.PERMISSION_LEG)), 'BOOTSTRAP_TRANSITION')
         if acquired:
             from bootstrap_inventory import transition
             pins_path, _, _ = transition(root,p,token,base['reference_review_sha256'])
@@ -284,15 +363,21 @@ def main():
         if acquired:
             from bootstrap_inventory import check_wait_policy
             check_wait_policy(root,p,token,policy)
-        fixed = policy['fixed_environment']
-        if 'SGE_O_WORKDIR' in fixed:
-            require(fixed['SGE_O_WORKDIR'] == sample['cwd'], 'WAIT_SUBMIT_CWD')
-            fixed['SGE_O_WORKDIR'] = base['cwd']
+        policy['fixed_environment'] = fixed
         checked(policy,'field_wait_policy')
-        f.save(root/'policy.candidate.json',canonical(policy))
+        if args.action == 'correct-candidate':
+            correct_candidate(root,p,policy,sample['cwd'],token,args.original_sha256)
+        else:
+            f.save(root/CANDIDATE,canonical(policy))
         return
-    require(Path(os.environ['FIELD_POLICY']) == root/'policy.candidate.json', 'FIELD_PAIR_SCOPE')
-    policy = f.b.read_policy(os.environ['FIELD_POLICY'],os.environ['FIELD_POLICY_SHA256'],'field_wait_policy')
+    path = Path(os.environ['FIELD_POLICY'])
+    require(path in (root/CANDIDATE,root/f.WAIT_CORRECTED_POLICY), 'FIELD_PAIR_SCOPE')
+    policy = f.b.read_policy(str(path),os.environ['FIELD_POLICY_SHA256'],'field_wait_policy')
+    if path == root/f.WAIT_CORRECTED_POLICY:
+        require(os.path.lexists(field.fence_path(p,field.PERMISSION_LEG)), 'BOOTSTRAP_TRANSITION')
+    verify_policy_path(root,path,policy,sample['cwd'],token)
+    if args.action != 'collect':
+        require(policy['fixed_environment'] == fixed, 'WAIT_FIXED_ENV_CHANGED')
     require(all(policy[k] == v for k,v in base.items() if k != 'executables') and
             policy['executables']['rsh'] == base['executables']['rsh'], 'FIELD_PAIR_SCOPE')
     if args.action == 'plan':

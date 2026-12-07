@@ -1,5 +1,7 @@
 # node134 direct-entry waitpid rehearsal
 
+For the accepted Job 39669 inventory and an existing candidate with the Job 39639 working directory, resume at [Direct Wait candidate correction](node134_candidate_correction.md).
+
 After the structured permission failure in Job 39663, use the [runtime permission recovery procedure](node134_permission_recovery.md).
 
 For the deployed account with failed Job 39657, use the [versioned loader recovery procedure](node134_bootstrap_recovery.md). It resumes the existing v3 identity.

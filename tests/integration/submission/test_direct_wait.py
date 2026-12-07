@@ -121,7 +121,7 @@ def history(wait,diag,site,monkeypatch):
     r = sample['measurement']
     env = diag.rehearsal.decode(r['environment']) + (
         'JOB_SCRIPT='+r['zero']+'\0BASH_ENV='+c.policy['cwd']+'/provenance/observe_field.sh\0AI_CHEM_FIELD_PY='+
-        c.policy['python']['path']+'\0ARC=lx24-amd64\0').encode()
+        c.policy['python']['path']+'\0ARC=lx24-amd64\0SGE_O_WORKDIR='+r['cwd']+'\0SGE_CWD_PATH='+r['cwd']+'\0').encode()
     r['environment'] = diag.rehearsal.b64(env)
     data['OBSERVER'] = b'\t'.join(parts[:-1]+[canonical(sample)])+b'\n'
     (old/'logs'/(c.token+'.out')).write_bytes(b''.join(data.values()))
@@ -289,3 +289,30 @@ def test_collect_keeps_independent_outcomes(wait,diag,history,monkeypatch,child,
     else:
         assert report['payload'] == 'VERIFIED'
         assert loads((audit/'ordinary-comparison.json').read_bytes())['dimensions']['argv']['equal'] is False
+
+@pytest.mark.parametrize('fault', ['none','SGE_O_WORKDIR','SGE_CWD_PATH','alias_cwd','alias_spool',
+                                   'alias_script','alias_job','alias_manifest','alias_tmp','alias_token'])
+def test_wait_fixed_environment_review(wait,tmp_path,fault):
+    prior = tmp_path/'handoff-node134-v1'
+    root = prior.with_name('handoff-node134-direct-wait-v3')
+    old = prior.with_name('handoff-node134-script-diagnostic-v2')/'bundle'
+    sample = dict(cwd=str(old),zero='/spool/job_scripts/39639',tmpdir='/tmp/39639.1.all.q')
+    env = dict(SGE_O_WORKDIR=str(old),SGE_CWD_PATH=str(old),LANG='C',SGE_O_HOME='/home/test',
+               PE_HOSTFILE='/spool/active_jobs/39639.1/pe_hostfile',AI_CHEM_RUN_TOKEN='a'*32,
+               AI_CHEM_MANIFEST_SHA256='b'*64)
+    aliases = dict(alias_cwd='/bin:'+str(old)+'/bin',alias_script=sample['zero'],
+                   alias_spool=env['PE_HOSTFILE'],alias_job='job=39639',
+                   alias_manifest=env['AI_CHEM_MANIFEST_SHA256'],alias_tmp=sample['tmpdir'],
+                   alias_token='ac_'+env['AI_CHEM_RUN_TOKEN'])
+    if fault in wait.CWD_FIELDS:
+        env[fault] = str(old)+'/../bundle'
+    elif fault in aliases:
+        env['EXTRA'] = aliases[fault]
+    sample['environment'] = wait.f.b64(b''.join(os.fsencode(k+'='+v)+b'\0' for k,v in env.items()))
+    if fault != 'none':
+        code = 'WAIT_SUBMIT_CWD' if fault in wait.CWD_FIELDS else 'WAIT_STALE_FIXED_ENV'
+        with pytest.raises(InputError,match=code):
+            wait.wait_environment(prior,root,sample,{})
+    else:
+        assert wait.wait_environment(prior,root,sample,{}) == dict(
+            SGE_O_WORKDIR=str(root/'bundle'),SGE_CWD_PATH=str(root/'bundle'),LANG='C',SGE_O_HOME='/home/test')

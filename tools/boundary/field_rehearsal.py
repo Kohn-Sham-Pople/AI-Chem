@@ -27,6 +27,7 @@ from ai_chem_input.submission.sge import build_qsub, command, command_digest, fi
 from ai_chem_input.submission.store import SubmissionStore
 
 TOOLS = Path(__file__).resolve().parent
+WAIT_CORRECTED_POLICY = 'policy.cwd-corrected.json'
 
 
 def save(path, data):
@@ -132,7 +133,10 @@ def spec_for(p, policy, leg, token):
     profile.pop('controlled_boundary', None)
     if leg in ('direct', field.WAIT_LEG):
         entry = dict(path=os.environ['FIELD_ENTRY'], sha256=os.environ['FIELD_ENTRY_SHA256'])
-        require(Path(entry['path']) == Path(policy['cwd']).parent/'build/ai-chem-handoff',
+        root = Path(policy['cwd']).parent
+        corrected = leg == field.WAIT_LEG and Path(os.environ['FIELD_POLICY']) == root/WAIT_CORRECTED_POLICY
+        build = 'build-cwd-corrected' if corrected else 'build'
+        require(Path(entry['path']) == root/build/'ai-chem-handoff',
                 'FIELD_ENTRY_PATH')
         b.elf_interpreter(b.verify_pin(entry, owners=(0,os.getuid())), static=True)
         profile['controlled_boundary'] = dict(entry=entry, mode='single_user_handoff_v1',
@@ -335,11 +339,7 @@ def verify_allocation(root, p, policy, token, leg, job, spec, r):
 
 
 def verify_observation(policy, token, leg, job, r):
-    env = {}
-    for record in decode(r['environment']).rstrip(b'\0').split(b'\0'):
-        k,v = os.fsdecode(record).split('=',1)
-        require(k not in env, 'FIELD_ENV')
-        env[k] = v
+    env = observed_environment(r)
     tmp = '/tmp/'+job+'.1.all.q'
     spool = Path(policy['active_jobs'])/(job+'.1')
     required_env = dict(JOB_ID=job, JOB_NAME='ac_'+token, NSLOTS='32', PE='mpi_32', QUEUE='all.q',
@@ -380,14 +380,27 @@ def candidate(root, p, seed, tokens):
     print(root/'policy.candidate.json')
 
 
-def candidate_policy(seed, r):
-    def pin(path):
-        return dict(path=path,sha256=r['file_hashes'][path])
-    env = dict(os.fsdecode(item).split('=',1) for item in decode(r['environment']).rstrip(b'\0').split(b'\0'))
+def observed_environment(r):
+    env = {}
+    for record in decode(r['environment']).rstrip(b'\0').split(b'\0'):
+        key, value = os.fsdecode(record).split('=',1)
+        require(key not in env, 'FIELD_ENV')
+        env[key] = value
+    return env
+
+
+def fixed_environment(env):
     dynamic = ('AI_CHEM_RUN_TOKEN AI_CHEM_MANIFEST_SHA256 JOB_NAME QUEUE PE NSLOTS NHOSTS NQUEUES '
                'SGE_TASK_ID TMPDIR SGE_ROOT SGE_CELL ARC JOB_ID PE_HOSTFILE PATH LD_LIBRARY_PATH TMP '
                'REQUEST REQNAME SGE_JOB_SPOOL_DIR HOSTNAME PWD BASH_ENV AI_CHEM_FIELD_PY JOB_SCRIPT '
                'SGE_STDOUT_PATH SGE_STDERR_PATH').split()
+    return {k:v for k,v in env.items() if k not in dynamic}
+
+
+def candidate_policy(seed, r):
+    def pin(path):
+        return dict(path=path,sha256=r['file_hashes'][path])
+    env = observed_environment(r)
     # Resolve aliases on the node during capture, never using the master's libraries.
     closure = r['resolved_libraries']
     roles = dict(seed['executables'],shell=pin(r['shell']),wrapper_shell=pin(r['wrapper_shell']))
@@ -400,7 +413,7 @@ def candidate_policy(seed, r):
     require(isinstance(extra,list) and extra, 'FIELD_BOOTSTRAP')
     policy = dict(seed, arch=env['ARC'], source_root=str(source), shell=roles['shell'],executables=roles,
                   loader=pin(r['loader']),dependencies={'shell':{k:pin(v) for k,v in closure.items()}},
-                  fixed_environment={k:v for k,v in env.items() if k not in dynamic},
+                  fixed_environment=fixed_environment(env),
                   bootstrap_files=release+extra+[dict(path='/etc/ld.so.cache',sha256=seed['cache_sha256'])])
     return policy
 
