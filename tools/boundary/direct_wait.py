@@ -165,9 +165,11 @@ def compare_exit(receipt, account):
     return 'AGREES' if receipt['value'] == account else 'MISMATCH'
 
 
-def collect(root, p, policy, token, ordinary):
-    job, fence_digest, spec = v2.receipt(root,p,policy,token,LEG)
-    require(job not in ('39612',JOB), 'FIELD_JOB_ID_REUSED')
+def collect(root, p, policy, token, ordinary, *, leg=LEG):
+    require(leg in (LEG,field.WAIT_RECOVERY_LEG), 'WAIT_COLLECTION_SCOPE')
+    job, fence_digest, spec = v2.receipt(root,p,policy,token,leg)
+    previous = ('39612',JOB,'39657','39663','39669','39676','39677') if leg == field.WAIT_RECOVERY_LEG else ('39612',JOB)
+    require(job not in previous, 'FIELD_JOB_ID_REUSED')
     audit = Path(tempfile.mkdtemp(dir=root,prefix='collection-'))
     print('Collection:',audit)
     outcome = v2.query(p,audit,'qacct',['-j',job],'qacct')
@@ -225,8 +227,8 @@ def collect(root, p, policy, token, ordinary):
         r = sample['measurement']
         require(sample['operand'] == r['zero'] == './run.sh' and r['first_command'] == 'explicit_payload_v3'
                 and re.fullmatch(r'[0-9]+\.[0-9]+\S*',sample['bash_version']), 'WAIT_PAYLOAD')
-        f.verify_allocation(root,p,policy,token,LEG,job,spec,r)
-        env = f.verify_observation(policy,token,LEG,job,r)
+        f.verify_allocation(root,p,policy,token,leg,job,spec,r)
+        env = f.verify_observation(policy,token,leg,job,r)
         require((sample['job_script_present'],sample['job_script']) ==
                 ('x' if 'JOB_SCRIPT' in env else '',env.get('JOB_SCRIPT','')), 'WAIT_PAYLOAD')
         v2.observer_metadata(r)

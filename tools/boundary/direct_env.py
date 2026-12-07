@@ -90,7 +90,7 @@ def successor(root, original, m, stage=None):
                         log_dir=str(root/'logs')), 'field_wait_policy')
 
 
-def build(root, policy):
+def build(root, policy, *, wait_transition=None):
     build_dir = root/'build'
     build_dir.mkdir(mode=0o700)
     digest = sha256(canonical(policy))
@@ -98,12 +98,20 @@ def build(root, policy):
     static = Path.home()/'apps/glibc-static-2.12-1.209.el6/usr/lib64'
     require(static.is_dir(), 'ENV_STATIC_LIBRARIES')
     env = dict(os.environ, LIBRARY_PATH=str(static)+(':'+os.environ['LIBRARY_PATH'] if os.environ.get('LIBRARY_PATH') else ''))
-    entry = build_dir/'ai-chem-env-only'
-    subprocess.run(['cc','-std=c99','-Wall','-Wextra','-Werror','-DFIELD_ENV_ONLY','-static',
+    require(policy['mode'] == field.WAIT_MODE, 'ENV_BUILD_MODE')
+    if wait_transition is None:
+        entry, flags = build_dir/'ai-chem-env-only', ['-DFIELD_ENV_ONLY']
+    else:
+        require(re.fullmatch('[0-9a-f]{64}',wait_transition), 'WAIT_RECOVERY_BINDING')
+        entry, flags = build_dir/'ai-chem-handoff', []
+    subprocess.run(['cc','-std=c99','-Wall','-Wextra','-Werror',*flags,'-static',
                     '-L'+str(static),'-I'+str(build_dir),str(f.TOOLS/'handoff.c'),'-o',str(entry)],
                    check=True,env=env)
     f.b.elf_interpreter(entry,static=True)
-    f.save(root/'build.json',canonical(dict(policy_sha256=digest, entry_sha256=sha256(read_small(entry)))))
+    release = dict(policy_sha256=digest, entry_sha256=sha256(read_small(entry)))
+    if wait_transition is not None:
+        release['transition_sha256'] = wait_transition
+    f.save(root/'build.json',canonical(release))
 
 
 def archived_environment(path, job, cfg, policy):
@@ -124,20 +132,15 @@ def archived_environment(path, job, cfg, policy):
                 diff=f.b.environment_difference(policy['fixed_environment'], f.fixed_environment(env)))
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('action',choices=('inspect','prepare','plan','submit','collect'))
-    ap.add_argument('--env39368')
-    ap.add_argument('--env39676')
-    ap.add_argument('--config39676')
-    ap.add_argument('--confirm-plan')
-    args = ap.parse_args()
-    prior = safe_path(os.environ['FIELD_ROOT'])
-    wr = prior.with_name('handoff-node134-direct-wait-v3')
-    root = wr.with_name('handoff-node134-direct-env-v1')
-    require((prior/'logs').is_dir() and (prior.with_name('handoff-node134-script-diagnostic-v2')/'logs').is_dir(),
-            'ENV_PRIOR_DEPLOYMENT')
-    p, seed, tokens = f.load(prior,False)
+def reconcile_history(prior, root, p, seed, tokens, old, m):
+    scope = wait.recovery(prior,root,p,seed,tokens,old)
+    for job,name in [('39657',m['predecessor']['token']),('39663',m['permission_failure']['token']),
+                     ('39669',m['token']),(JOB,TOKEN)]:
+        scope['reconciliation_'+job] = boot.fresh_terminal(root,p,job,name)
+    return scope
+
+
+def verified_history(prior, wr, p, seed, tokens):
     review, sample, old = wait.history(prior,p,seed,tokens)
     require(canonical(review) == read_small(wr/'reference.json'), 'WAIT_REFERENCE_CHANGED')
     raw = read_small(field.fence_path(p,field.WAIT_LEG))
@@ -159,6 +162,24 @@ def main():
     pins_raw = read_small(br/'bootstrap-pins.candidate.json')
     require('permission_failure' in m and sha256(pins_raw) == PINS and len(loads(pins_raw)) == 185 and
             read_small(br/(field.PERMISSION_LEG+'.id')) == b'39669', 'ENV_BOOTSTRAP_ID')
+    return review, sample, old, policy, history, m
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('action',choices=('inspect','prepare','plan','submit','collect'))
+    ap.add_argument('--env39368')
+    ap.add_argument('--env39676')
+    ap.add_argument('--config39676')
+    ap.add_argument('--confirm-plan')
+    args = ap.parse_args()
+    prior = safe_path(os.environ['FIELD_ROOT'])
+    wr = prior.with_name('handoff-node134-direct-wait-v3')
+    root = wr.with_name('handoff-node134-direct-env-v1')
+    require((prior/'logs').is_dir() and (prior.with_name('handoff-node134-script-diagnostic-v2')/'logs').is_dir(),
+            'ENV_PRIOR_DEPLOYMENT')
+    p, seed, tokens = f.load(prior,False)
+    review, sample, old, policy, history, m = verified_history(prior,wr,p,seed,tokens)
     if args.action == 'inspect':
         site = loads(read_small(os.environ['FIELD_SITE']))
         cfg = f.spool_fields(f.pinned_record(site['config']))
@@ -168,6 +189,7 @@ def main():
             report['script_comparison_only'] = archived_environment(args.env39368,'39368',cfg,policy)
         require(bool(args.env39676) == bool(args.config39676),'ENV_ARCHIVE_PAIR')
         if args.env39676:
+            entry,entry_sha,path,policy_sha,token,manifest = loads(read_small(field.fence_path(p,field.WAIT_LEG)))['argv'][-6:]
             config_raw = read_small(args.config39676)
             cfg = f.spool_fields(config_raw)
             require(cfg['script_file'] == entry and cfg['njob_args'] == '5' and cfg['cwd'] == policy['cwd']
@@ -228,10 +250,7 @@ def main():
             print('Diagnostic plan SHA256:',confirmation)
             return
         require(args.confirm_plan == confirmation,'FIELD_OPERATOR_CONFIRMATION')
-        scope = wait.recovery(prior,root,p,seed,tokens,old)
-        for job,name in [('39657',m['predecessor']['token']),('39663',m['permission_failure']['token']),
-                         ('39669',m['token']),(JOB,TOKEN)]:
-            scope['reconciliation_'+job] = boot.fresh_terminal(root,p,job,name)
+        scope = reconcile_history(prior,root,p,seed,tokens,old,m)
         f._admit_and_dispatch_locked(root,p,LEG,new,spec,dict(scope,prior=history,plan_sha256=confirmation))
 
 

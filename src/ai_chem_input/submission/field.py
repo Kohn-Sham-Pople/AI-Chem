@@ -39,7 +39,8 @@ RECOVERY_LEG = 'bootstrap-node134-v2'
 PERMISSION_LEG = 'bootstrap-node134-v3'
 BOOTSTRAP_LEGS = (BOOTSTRAP_LEG, RECOVERY_LEG, PERMISSION_LEG)
 ENV_LEG = 'direct-env-v1'
-FIELD_LEGS = (ENV_LEG, 'script', 'direct', 'held-range', DIAGNOSTIC_LEG, WAIT_LEG, *BOOTSTRAP_LEGS)
+WAIT_RECOVERY_LEG = 'direct-wait-after-39677'
+FIELD_LEGS = (WAIT_RECOVERY_LEG, ENV_LEG, 'script', 'direct', 'held-range', DIAGNOSTIC_LEG, WAIT_LEG, *BOOTSTRAP_LEGS)
 
 
 def guard_live_admission(profile):

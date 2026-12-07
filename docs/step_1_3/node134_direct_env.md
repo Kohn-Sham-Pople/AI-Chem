@@ -1,5 +1,7 @@
 # Diagnose the Job 39676 environment rejection
 
+For the completed Job 39677 diagnostic, continue with the [Direct Wait recovery plan](node134_wait_after_39677.md).
+
 Job 39676 reached the fixed environment comparison. At that point the validator had authenticated the static entry, policy, interpreter and bootstrap files and checked job identity, the five spool arguments, PE hostfile and machinefile. Scratch-wrapper and loader checks that follow the comparison did not run to completion. The historical validator recorded the observed PATH and a single rejection code. PATH is handled separately from the fixed dictionary. Zero scheduler exit status, a missing payload observer and an absent waitpid receipt do not supply the missing fixed values.
 
 Job 39368's pinned spool record and the field report identify an ordinary script allocation with zero arguments. Job 39639 captured the initial environment of the ordinary job shell through its parent PID in procfs. Job 39669 used direct Python entry, checked an allocation and captured loader and import evidence. Its accepted collector does not serialize the complete entry environment. None of those facts identifies the differing Job 39676 keys. An execd spool environment file can precede shepherd changes. Shell output can follow them.

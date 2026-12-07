@@ -141,16 +141,20 @@ def spec_for(p, policy, leg, token):
         b.elf_interpreter(b.verify_pin(entry, owners=(0,os.getuid())), static=True)
         profile['controlled_boundary'] = dict(entry=entry, mode='single_user_handoff_v1',
             policy=dict(path=os.environ['FIELD_POLICY'], sha256=os.environ['FIELD_POLICY_SHA256']))
-    if leg == field.ENV_LEG:
-        root = Path(policy['cwd']).parent.with_name('handoff-node134-direct-env-v1')
+    if leg in (field.ENV_LEG, field.WAIT_RECOVERY_LEG):
+        if leg == field.ENV_LEG:
+            name, policy_file, executable = 'handoff-node134-direct-env-v1','diagnostic-policy.json','ai-chem-env-only'
+        else:
+            name, policy_file, executable = 'handoff-node134-direct-wait-after-39677','recovery-policy.json','ai-chem-handoff'
+        root = Path(policy['cwd']).parent.with_name(name)
         release = loads(read_small(root/'build.json'))
-        path = root/'diagnostic-policy.json'
-        entry = dict(path=str(root/'build/ai-chem-env-only'), sha256=release['entry_sha256'])
+        path = root/policy_file
+        entry = dict(path=str(root/'build'/executable), sha256=release['entry_sha256'])
         b.elf_interpreter(b.verify_pin(entry,owners=(0,os.getuid())), static=True)
         require(release['policy_sha256'] == sha256(read_small(path)), 'ENV_DIAGNOSTIC_BUILD')
         profile['controlled_boundary'] = dict(entry=entry, mode='single_user_handoff_v1',
             policy=dict(path=str(path),sha256=release['policy_sha256']))
-    if leg in (*field.BOOTSTRAP_LEGS, field.ENV_LEG):
+    if leg in (*field.BOOTSTRAP_LEGS, field.ENV_LEG, field.WAIT_RECOVERY_LEG):
         site = dict(profile.get('site_options', {}))
         walltime = site.get('walltime')
         if walltime:
@@ -312,7 +316,7 @@ def collect(root, p, policy, tokens, leg, *, fresh=False):
 def verify_allocation(root, p, policy, token, leg, job, spec, r):
     spool = Path(policy['active_jobs'])/(job+'.1')
     config = spool_fields(decode(r['config']))
-    args = list(spec.argv[-5:]) if leg in ('direct', field.WAIT_LEG) else []
+    args = list(spec.argv[-5:]) if leg in ('direct', field.WAIT_LEG, field.WAIT_RECOVERY_LEG) else []
     if leg in field.BOOTSTRAP_LEGS:
         args = list(spec.argv[-4:])
     identity = dict(job_id=job, ja_task_id='0', job_name='ac_'+token, job_owner=p['expected_owner']['name'],
@@ -321,7 +325,7 @@ def verify_allocation(root, p, policy, token, leg, job, spec, r):
     require(all(config.get(k) == v for k,v in identity.items())
             and {k:v for k,v in config.items() if k.startswith('job_arg')}
             == {'job_arg'+str(i):v for i,v in enumerate(args,1)}, 'FIELD_SPOOL_IDENTITY')
-    if leg in ('direct', field.WAIT_LEG):
+    if leg in ('direct', field.WAIT_LEG, field.WAIT_RECOVERY_LEG):
         require(config['script_file'] == spec.argv[-6] and r['zero'] == './run.sh'
                 and decode(r['argv']) == b'/bin/bash\0./run.sh\0', 'FIELD_ENTRY')
         m = loads(read_small(root/'logs'/(token+'.measurement')))
@@ -373,7 +377,7 @@ def verify_observation(policy, token, leg, job, r):
     require(r['file_hashes'].get(r['shell']) and r['file_hashes'].get(r['loader'])
             and set(r['resolved_libraries'].values()) | {r['shell'],r['loader']}
             == set(mapped_files(decode(r['shell_maps']))), 'FIELD_SHELL_MAPS')
-    if leg in ('direct', field.WAIT_LEG):
+    if leg in ('direct', field.WAIT_LEG, field.WAIT_RECOVERY_LEG):
         pins = [policy['shell'], policy['loader'], *policy['dependencies']['shell'].values()]
         require(r['shell'] == policy['shell']['path'] and set(mapped_files(decode(r['shell_maps']))) ==
                 {pin['path'] for pin in pins} and all(r['file_hashes'][pin['path']] == pin['sha256'] for pin in pins),

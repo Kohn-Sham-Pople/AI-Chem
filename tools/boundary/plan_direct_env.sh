@@ -2,7 +2,7 @@
 # Master inspection and preparation only. Neither action dispatches a job.
 set -euo pipefail
 umask 077
-case "${1:-}" in inspect|plan) action="$1";; *) echo 'usage: bash tools/boundary/plan_direct_env.sh inspect|plan' >&2; exit 2;; esac
+case "${1:-}" in inspect|plan|recovery-plan) action="$1";; *) echo 'usage: bash tools/boundary/plan_direct_env.sh inspect|plan|recovery-plan' >&2; exit 2;; esac
 test "$(git symbolic-ref HEAD)" = refs/heads/codex/step1-3-submission
 git diff --quiet HEAD -- src tools/boundary
 repo="$(pwd -P)"
@@ -18,6 +18,9 @@ if test -z "${FIELD_SITE_SHA256:-}"; then
     FIELD_SITE_SHA256="$("$py" -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["site_sha256"])' "$wr/reference.json")"
 fi
 export FIELD_SITE_SHA256
+if test "$action" = recovery-plan && test -z "${WAIT_COLLECTION:-}"; then
+    WAIT_COLLECTION="$("$py" -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["collection"])' "$base/handoff-node134-direct-env-v1/prior.json")"
+fi
 if test -z "${WAIT_COLLECTION:-}"; then
     shopt -s nullglob
     choices=( "$wr"/collection-*/report.json )
@@ -29,7 +32,12 @@ if test -z "${WAIT_COLLECTION:-}"; then
 fi
 export WAIT_COLLECTION
 diag() { "$py" -B "$repo/tools/boundary/direct_env.py" "$@"; }
-if test "$action" = inspect; then
+if test "$action" = recovery-plan; then
+    recovery() { "$py" -B "$repo/tools/boundary/wait_after_env.py" "$@"; }
+    dest="$base/handoff-node134-direct-wait-after-39677"
+    if test ! -e "$dest"; then recovery prepare; fi
+    recovery plan
+elif test "$action" = inspect; then
     for archive in "$base/job-39368" "$base/job-39676" "$wr/logs" "$WAIT_COLLECTION"; do
         if test -d "$archive"; then find "$archive" -type f -print; fi
     done

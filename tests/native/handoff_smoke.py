@@ -4,6 +4,7 @@ Only the synthetic validator and the shipped, digest-locked rehearsal run.
 The link-time adapter models ownership in a temp tree / mapped Cloud root and
 an absent site preload. The production binary does not use that adapter.
 """
+import base64
 import json
 import hashlib
 import os
@@ -211,7 +212,7 @@ int __wrap_lstat(const char *p, struct stat *s) {
     elf_interpreter(production,static=True)
     subprocess.run(build,check=True)
     token = 'd'*32
-    env = dict(environment, FAULT='none',AI_CHEM_FIELD_PY=str(binary),AI_CHEM_RUN_TOKEN=token,
+    env = dict(environment, FAULT='none',SHELL='/bin/csh',AI_CHEM_FIELD_PY=str(binary),AI_CHEM_RUN_TOKEN=token,
                AI_CHEM_MANIFEST_SHA256=policy['manifest_sha256'],BASH_ENV=str(wait_cwd/'provenance/observe_field.sh'),
                PE_HOSTFILE=str(spool/'pe_hostfile'))
     if 'LD_LIBRARY_PATH' in os.environ:
@@ -226,6 +227,10 @@ int __wrap_lstat(const char *p, struct stat *s) {
     assert trial.returncode == receipt['value'] == expected, (trial,receipt)
     if expected == 73:
         sample = json.loads(trial.stdout.split(b'FIELD_WAIT_V3 ')[1])
+        observed = sample['measurement']
+        assert b'SHELL=/bin/csh' in base64.b64decode(observed['environment']).split(b'\0')
+        assert base64.b64decode(observed['argv']) == b'/bin/bash\0./run.sh\0'
+        assert observed['shell'] == shell['path']
         assert receipt['child_pid'] == sample['pid'] and receipt['supervisor_pid'] == sample['ppid']
     else:
         assert b'unexpected shell or node preload' in trial.stderr and not trial.stdout
