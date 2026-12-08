@@ -1,5 +1,7 @@
 # Direct Wait recovery after Job 39677
 
+Job 39682 consumed this recovery. For its read-only evidence replay, accounting disposition and d-shell pilot checklist, see the [execution boundary final review](node134_final_review.md).
+
 The node134 diagnostic measured 34 expected and 34 observed fixed environment keys. Its only difference was `SHELL`, expected `/bin/bash` and observed `/bin/csh`. This is evidence about Job 39677. Job 39676’s known observation remains its pre-payload `BOUNDARY_ENV_CHANGED` rejection.
 
 ## Prepare on the HPC master and stop at plan
