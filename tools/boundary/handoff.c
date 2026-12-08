@@ -21,8 +21,18 @@
 
 struct file_pin { const char *path, *digest; };
 #include <handoff_release.h>
+#if defined(FIELD_ENV_ONLY) && !defined(FIELD_WAIT_V3)
+#error diagnostic requires the pinned Direct Wait bundle
+#endif
+#ifndef FIELD_ENV_ONLY
+#ifdef FIELD_WAIT_V3
+static const char rehearsal_digest[] = "28a0da2463b6da0a4861411f4e94e7b36903cbce7b481d7f22a70db6ce264a23";
+#else
 static const char rehearsal_digest[] =
     "e9c275951b7db44c6050ed4a1d0ddb49235ea1cb8af1a37211901f3f2d23cae5";
+#endif
+
+#endif
 
 static int exact_path(const char *path, int directory, int site)
 {
@@ -44,10 +54,9 @@ static int exact_path(const char *path, int directory, int site)
     }
 }
 
-static int digest_matches(const char *path, const char *expected)
+static int file_digest(const char *path, char hex[65])
 {
     unsigned char buffer[32768], digest[32];
-    char hex[2 * sizeof digest + 1];
     struct sha256 ctx;
     int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) return 0;
@@ -62,7 +71,13 @@ static int digest_matches(const char *path, const char *expected)
     sha256_sum(&ctx, digest);
     for (size_t i = 0; i < sizeof digest; ++i)
         snprintf(hex + 2*i, 3, "%02x", (unsigned)digest[i]);
-    return !strcmp(hex, expected);
+    return 1;
+}
+
+static int digest_matches(const char *path, const char *expected)
+{
+    char hex[65];
+    return file_digest(path, hex) && !strcmp(hex, expected);
 }
 
 static int listed_source_tree(const char *path)
@@ -229,19 +244,44 @@ static int allocation_matches(char pins[3][65])
            !memcmp(link, wrapper_target, (size_t)n);
 }
 
-static int handoff(char **envp)
+#ifndef FIELD_ENV_ONLY
+#ifdef FIELD_WAIT_V3
+#include "wait_receipt.h"
+#endif
+
+static int handoff(char **envp, char **argv, char pins[3][65], const char *logpath)
 {
     char cwd[PATH_MAX], shell[PATH_MAX];
     if (!getcwd(cwd, sizeof cwd) || strcmp(cwd, job_cwd) ||
         !digest_matches("./run.sh", script_digest) || strcmp(script_digest, rehearsal_digest) ||
         !realpath("/bin/bash", shell) || strcmp(shell, shell_path) ||
         !exact_path(shell, 0, 1) || !digest_matches(shell, shell_digest)) return 4;
-    /* Preserve PID, environment vector, cwd, I/O, mask, limits and signal
-     * dispositions. No shell -c, login shell, PATH restoration or MPI wrapper. */
+    /* Both modes pass the original environment and exact script argv.
+     * Only the wait-mode rehearsal forks a payload child. */
     char *args[] = {"/bin/bash", "./run.sh", NULL};
+#ifdef FIELD_WAIT_V3
+    char measurement[65];
+    if (!file_digest(logpath,measurement)) return 125;
+    struct wait_sample sample = measure_exit("/bin/bash",args,envp);
+    char json[2048];
+    int n = snprintf(json,sizeof json,
+        "{\"schema_version\":3,\"rehearsal\":\"node134_direct_wait_v3\","
+        "\"job\":\"%s\",\"token\":\"%s\",\"manifest_sha256\":\"%s\","
+        "\"policy_sha256\":\"%s\",\"entry_sha256\":\"%s\","
+        "\"measurement_sha256\":\"%s\",\"allocation_sha256\":[\"%s\",\"%s\",\"%s\"],"
+        "\"supervisor_pid\":%ld,\"child_pid\":%ld,\"kind\":\"%s\",\"wait_status\":%d,\"value\":%d}\n",
+        getenv("JOB_ID"),argv[4],argv[5],argv[3],argv[1],measurement,pins[0],pins[1],pins[2],
+        (long)getpid(),(long)sample.child,sample.kind,sample.status,sample.value);
+    if (n < 0 || n >= (int)sizeof json || !publish_exit(log_dir,argv[4],json)) return 125;
+    return !strcmp(sample.kind,"exited") ? sample.value : 125;
+#else
+    (void)argv; (void)pins; (void)logpath;
     execve("/bin/bash", args, envp);
     return 4;
+#endif
 }
+
+#endif
 
 int main(int argc, char **argv, char **envp)
 {
@@ -263,6 +303,9 @@ int main(int argc, char **argv, char **envp)
     if (logfd < 0) return 4;
     char pins[3][65];
     int measured = run_child(argv, envp, logfd, pins);
+#ifdef FIELD_WAIT_V3
+    if (fsync(logfd)) measured = 0;
+#endif
     close(logfd);
     if (!measured || !release_matches() || !digest_matches(argv[2], policy_digest)) return 4;
     for (size_t i = 0; i < sizeof runtime_files / sizeof runtime_files[0]; ++i)
@@ -271,5 +314,9 @@ int main(int argc, char **argv, char **envp)
     for (size_t i = 0; i < sizeof payload / sizeof payload[0]; ++i)
         if (!digest_matches(payload[i].path, payload[i].digest)) return 4;
     if (!allocation_matches(pins)) return 4;
-    return handoff(envp);
+#ifdef FIELD_ENV_ONLY
+    return 0;  /* observation complete; this build contains no payload handoff */
+#else
+    return handoff(envp,argv,pins,logpath);
+#endif
 }

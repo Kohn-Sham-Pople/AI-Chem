@@ -1,0 +1,96 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 3
+    },
+    "rehearsal": {
+      "const": "node134_direct_wait_v3"
+    },
+    "job": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "token": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "manifest_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "policy_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "entry_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "measurement_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "allocation_sha256": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "supervisor_pid": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "child_pid": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "kind": {
+      "type": "string",
+      "minLength": 1,
+      "enum": [
+        "exited",
+        "signaled",
+        "supervisor_failure"
+      ]
+    },
+    "wait_status": {
+      "type": "integer",
+      "minimum": -1,
+      "maximum": 65535
+    },
+    "value": {
+      "type": "integer",
+      "minimum": -1,
+      "maximum": 255
+    }
+  },
+  "required": [
+    "schema_version",
+    "rehearsal",
+    "job",
+    "token",
+    "manifest_sha256",
+    "policy_sha256",
+    "entry_sha256",
+    "measurement_sha256",
+    "allocation_sha256",
+    "supervisor_pid",
+    "child_pid",
+    "kind",
+    "wait_status",
+    "value"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

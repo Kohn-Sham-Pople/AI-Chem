@@ -134,3 +134,44 @@ def test_active_job_only_in_default_view_requires_review(tmp_path):
         capture['views'][selector]['stdout'] = capture['views']['s']['stdout']
     with pytest.raises(InputError,match='DIALECT_INVENTORY_DRIFT'):
         check_admission_capture(canonical(capture),p)
+
+
+@pytest.mark.parametrize('marker,wrong_uid,issue', [
+    ('<JB_ar>0</JB_ar>', False, None),
+    ('<JB_ar>42</JB_ar>', False, 'EXTERNAL_AR_JOB'),
+    ('', False, 'AR_STATUS_UNKNOWN'),
+    ('<JB_ar>0</JB_ar>', True, 'RESOURCE_UNKNOWN'),
+])
+def test_omitted_ar_resolved_only_by_matching_qmaster_xml(tmp_path, marker, wrong_uid, issue):
+    from ai_chem_input.submission.models import DispatchOutcome
+    _,_,config,bundle = make_case(tmp_path)
+    p = config['profile']
+    owner = p['expected_owner']['name']
+    uid = p['expected_owner']['uid'] + int(wrong_uid)
+    calls = []
+    class Probe:
+        def query(self,spec,deadline=None):
+            args = tuple(spec.argv[1:])
+            calls.append(args)
+            if args == ('-xml','-s','a','-u',owner):
+                raw = xml(owner,'pending','hqw')
+            elif args == ('-j','1001'):
+                raw = detail(owner,'1-32').replace(b'ar_id: 0\n',b'')
+            elif args == ('-xml','-j','1001'):
+                raw = (f'<detailed_job_info><djob_info><element>'
+                       f'<JB_job_number>1001</JB_job_number><JB_owner>{owner}</JB_owner>'
+                       f'<JB_uid>{uid}</JB_uid><JB_job_name>manual</JB_job_name>'
+                       f'<JB_submission_time>1700000000</JB_submission_time>{marker}'
+                       '</element></djob_info><messages/></detailed_job_info>').encode()
+            else:
+                pytest.fail(str(args))
+            return DispatchOutcome('PROCESS_STARTED',0,stdout=raw)
+    if issue:
+        with pytest.raises(InputError,match=issue):
+            snapshot(p,Probe(),bundle)
+    else:
+        snap = snapshot(p,Probe(),bundle)
+        assert snap.jobs[0]['ar_status'] == 'non_ar'
+        assert snap.jobs[0]['slots'] == 32
+        assert snap.raw[-1][0] == 'qmaster_ar_1001'
+    assert calls[-1] == ('-xml','-j','1001')

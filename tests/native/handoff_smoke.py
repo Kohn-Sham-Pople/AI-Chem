@@ -4,6 +4,8 @@ Only the synthetic validator and the shipped, digest-locked rehearsal run.
 The link-time adapter models ownership in a temp tree / mapped Cloud root and
 an absent site preload. The production binary does not use that adapter.
 """
+import base64
+import json
 import hashlib
 import os
 from pathlib import Path
@@ -180,6 +182,73 @@ int __wrap_lstat(const char *p, struct stat *s) {
         if fault == 'unsafe_preload':
             assert not (logs/(argv[4]+'.measurement')).exists()
         print(fault, trial.returncode)
+
+    # Same synthetic allocation/validator shim, this time compile the actual
+    # wait-mode main and execute the fixed v3 payload and its real observer.
+    from ai_chem_input.submission import boundary, field
+    from unittest.mock import patch
+    wait_cwd = work/'wait-bundle'
+    (wait_cwd/'provenance').mkdir(parents=True)
+    wrapper = work/'rsh'
+    wrapper.write_bytes(b'#!/bin/sh\nexit 1\n')
+    (tmp/'rsh').unlink()
+    (tmp/'rsh').symlink_to(wrapper)
+    for name in field.WAIT_FILES:
+        source_dir = TOOLS if name.endswith('/observe_field.py') else TOOLS/'wait_v3'
+        shutil.copyfile(source_dir/Path(name).name, wait_cwd/name)
+    raw_manifest = canonical(field.WAIT_MANIFEST)
+    (wait_cwd/'provenance/manifest.json').write_bytes(raw_manifest)
+    cache = pin(Path('/etc/ld.so.cache'))
+    policy.update(mode=field.WAIT_MODE,cwd=str(wait_cwd),script_sha256=field.WAIT_FILES['run.sh'],
+                  cache_sha256=cache['sha256'],manifest_sha256=hashlib.sha256(raw_manifest).hexdigest())
+    policy['bootstrap_files'].append(cache)
+    policy['executables']['rsh'] = pin(wrapper)
+    config.write_bytes(canonical(policy))
+    digest = pin(config)['sha256']
+    # Temp tree ownership is modelled by the same test-only linker adapter.
+    with patch.object(boundary,'trusted_path', side_effect=lambda path,owners:Path(path)):
+        (work/'handoff_release.h').write_text(header(policy,digest))
+    subprocess.run([*cc,str(TOOLS/'handoff.c'),'-o',str(production)],check=True)
+    elf_interpreter(production,static=True)
+    subprocess.run(build,check=True)
+    token = 'd'*32
+    env = dict(environment, FAULT='none',SHELL='/bin/csh',AI_CHEM_FIELD_PY=str(binary),AI_CHEM_RUN_TOKEN=token,
+               AI_CHEM_MANIFEST_SHA256=policy['manifest_sha256'],BASH_ENV=str(wait_cwd/'provenance/observe_field.sh'),
+               PE_HOSTFILE=str(spool/'pe_hostfile'))
+    if 'LD_LIBRARY_PATH' in os.environ:
+        env['LD_LIBRARY_PATH'] = os.environ['LD_LIBRARY_PATH']
+    argv = [str(exe),pin(exe)['sha256'],str(config),digest,token,policy['manifest_sha256']]
+    trial = subprocess.run(argv,cwd=wait_cwd,env=env,capture_output=True,timeout=90)
+    raw = (logs/(token+'.exit.json')).read_bytes()
+    receipt = json.loads(raw)
+    # The real sampler deliberately rejects the master's preload configuration.
+    # Only native validation uses the synthetic lstat adapter above.
+    expected = 74 if os.path.lexists('/etc/ld.so.preload') else 73
+    assert trial.returncode == receipt['value'] == expected, (trial,receipt)
+    if expected == 73:
+        sample = json.loads(trial.stdout.split(b'FIELD_WAIT_V3 ')[1])
+        observed = sample['measurement']
+        assert b'SHELL=/bin/csh' in base64.b64decode(observed['environment']).split(b'\0')
+        assert base64.b64decode(observed['argv']) == b'/bin/bash\0./run.sh\0'
+        assert observed['shell'] == shell['path']
+        assert receipt['child_pid'] == sample['pid'] and receipt['supervisor_pid'] == sample['ppid']
+    else:
+        assert b'unexpected shell or node preload' in trial.stderr and not trial.stdout
+    assert receipt['measurement_sha256'] == pin(logs/(token+'.measurement'))['sha256']
+    assert receipt['wait_status'] == expected << 8 and receipt['kind'] == 'exited'
+    assert subprocess.run(argv,cwd=wait_cwd,env=env).returncode == 4
+    assert (logs/(token+'.exit.json')).read_bytes() == raw
+    subprocess.run([*cc,'-DFIELD_ENV_ONLY',str(TOOLS/'handoff.c'),'-o',str(production)],check=True)
+    elf_interpreter(production,static=True)
+    subprocess.run([build[0],'-DFIELD_ENV_ONLY',*build[1:]],check=True)
+    diag_token = 'e'*32
+    argv[1], argv[4] = pin(exe)['sha256'], diag_token
+    trial = subprocess.run(argv,cwd=wait_cwd,env=dict(env,AI_CHEM_RUN_TOKEN=diag_token),capture_output=True,timeout=90)
+    assert trial.returncode == 0 and not trial.stdout and not trial.stderr, trial
+    assert json.loads((logs/(diag_token+'.measurement')).read_bytes())['check'] == 'MEASURED'
+    assert not (logs/(diag_token+'.exit.json')).exists()
+    print('Static environment-only entry stopped after validation without a payload')
+    print('Static wait-v3 entry and one-use receipt passed; independent shell exit',expected)
 
 
 if __name__ == '__main__':

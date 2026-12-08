@@ -1,0 +1,271 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "mode": {
+      "const": "node134_script_diagnostic_v2"
+    },
+    "job": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "token": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "manifest_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "scheduler_identity": {
+      "type": "string",
+      "minLength": 1,
+      "enum": [
+        "VERIFIED",
+        "UNVERIFIED"
+      ]
+    },
+    "allocation": {
+      "type": "string",
+      "minLength": 1,
+      "enum": [
+        "VERIFIED",
+        "UNVERIFIED"
+      ]
+    },
+    "observer": {
+      "type": "string",
+      "minLength": 1,
+      "enum": [
+        "VERIFIED",
+        "UNVERIFIED",
+        "FAILED"
+      ]
+    },
+    "observer_exit": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "shell_environment": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "BASH_ENV": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "ABSENT",
+                "MATCH",
+                "DIFFERENT"
+              ]
+            },
+            "JOB_SCRIPT": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "ABSENT",
+                "MATCH",
+                "DIFFERENT"
+              ]
+            },
+            "AI_CHEM_FIELD_PY": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "ABSENT",
+                "MATCH",
+                "DIFFERENT"
+              ]
+            }
+          },
+          "required": [
+            "BASH_ENV",
+            "JOB_SCRIPT",
+            "AI_CHEM_FIELD_PY"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "exec_environment": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "BASH_ENV": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "ABSENT",
+                "MATCH",
+                "DIFFERENT"
+              ]
+            },
+            "JOB_SCRIPT": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "ABSENT",
+                "MATCH",
+                "DIFFERENT"
+              ]
+            },
+            "AI_CHEM_FIELD_PY": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "ABSENT",
+                "MATCH",
+                "DIFFERENT"
+              ]
+            }
+          },
+          "required": [
+            "BASH_ENV",
+            "JOB_SCRIPT",
+            "AI_CHEM_FIELD_PY"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "startup_hook": {
+      "type": "string",
+      "minLength": 1,
+      "enum": [
+        "UNKNOWN",
+        "UNOBSERVED",
+        "EXECUTED"
+      ]
+    },
+    "startup_condition": {
+      "type": "string",
+      "minLength": 1,
+      "enum": [
+        "UNKNOWN",
+        "MATCH",
+        "NO_MATCH"
+      ]
+    },
+    "terminal_marker": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "shell_exit": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "accounting_exit": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "accounting_failed": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "exit_comparison": {
+      "type": "string",
+      "minLength": 1,
+      "enum": [
+        "UNKNOWN",
+        "MISMATCH",
+        "AGREES"
+      ]
+    },
+    "scientific_gate": {
+      "const": "PENDING"
+    },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+      },
+      "minItems": 0,
+      "maxItems": 1000
+    }
+  },
+  "required": [
+    "schema_version",
+    "mode",
+    "job",
+    "token",
+    "manifest_sha256",
+    "scheduler_identity",
+    "allocation",
+    "observer",
+    "observer_exit",
+    "shell_environment",
+    "exec_environment",
+    "startup_hook",
+    "startup_condition",
+    "terminal_marker",
+    "shell_exit",
+    "accounting_exit",
+    "accounting_failed",
+    "exit_comparison",
+    "scientific_gate",
+    "issues"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

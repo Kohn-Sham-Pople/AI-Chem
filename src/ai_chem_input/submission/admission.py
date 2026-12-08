@@ -4,7 +4,7 @@ import pwd
 import os
 from ..paths import read_small
 from .models import SchedulerSnapshot
-from .sge import command,parse_qstat,parse_detail,combined_ar_fields
+from .sge import command,parse_qstat,parse_detail,combined_ar_fields,bounded_xml_root,reservation_fields
 from ..errors import require,InputError
 
 
@@ -50,6 +50,32 @@ def check_inventory_defaults(records):
                         and not words[1].startswith(b'-')), 'QSTAT_DEFAULTS_UNVERIFIED',exit_code=4)
 
 
+def qmaster_ar_observation(raw, info, owner):
+    """Resolve an omitted AR marker from an identity-bound qmaster detail object."""
+    root = bounded_xml_root(raw)
+    require(root.tag == 'detailed_job_info' and not root.attrib
+            and [n.tag for n in root] == ['djob_info','messages']
+            and len(root[0]) == 1 and root[0][0].tag in ('element','qmaster_response'),
+            'AR_STATUS_UNKNOWN', exit_code=4)
+    row = root[0][0]
+    expected = dict(JB_job_number=info['job_id'], JB_owner=info['owner'],
+                    JB_uid=str(owner['uid']), JB_job_name=info['name'],
+                    JB_submission_time=str(int(info['qsub_time'])))
+    require(info['owner'] == owner['name'] and info['qsub_time'] == int(info['qsub_time']),
+            'RESOURCE_UNKNOWN', exit_code=4)
+    values = {}
+    for child in row:
+        require(child.tag not in values, 'AR_STATUS_UNKNOWN', exit_code=4)
+        values[child.tag] = child.text or ''
+    for key,value in expected.items():
+        require(values.get(key) == value and not len(row.find(key)) and not row.find(key).attrib,
+                'RESOURCE_UNKNOWN', exit_code=4)
+    marker = row.find('JB_ar')
+    require(marker is not None and not len(marker) and not marker.attrib,
+            'AR_STATUS_UNKNOWN', exit_code=4)
+    return reservation_fields(values)
+
+
 def snapshot(profile,runner,cwd,deadline=None,ar_detail_policy='explicit_only'):
     started=time.time()
     check_inventory_defaults(qstat_defaults(profile))
@@ -58,6 +84,7 @@ def snapshot(profile,runner,cwd,deadline=None,ar_detail_policy='explicit_only'):
     raw=[('snapshot',outcome.stdout,outcome.stderr)]
     jobs=list(parse_qstat(outcome.stdout,profile['expected_owner']['name'],require_full_inventory=True))
     require(len(jobs)+1<=profile['max_queries'],'QUERY_LIMIT',exit_code=4)
+    extra_queries=0
     for job in jobs:
         detail=runner.query(command(profile,'qstat',cwd,['-j',job['job_id']]),deadline)
         require(successful(detail) and not detail.stderr.strip(),'OBSERVATION_UNKNOWN',exit_code=4)
@@ -65,6 +92,14 @@ def snapshot(profile,runner,cwd,deadline=None,ar_detail_policy='explicit_only'):
         info=parse_detail(detail.stdout,cluster_timezone=profile['cluster_timezone'])
         require(info['job_id']==job['job_id'] and info['owner']==job['owner'] and info['name']==job['name'],'RESOURCE_UNKNOWN',exit_code=4)
         status = combined_ar_fields(job, info)['ar_status']
+        if status == 'absent' and ar_detail_policy == 'explicit_only':
+            require(len(jobs)+1+extra_queries+1<=profile['max_queries'],'QUERY_LIMIT',exit_code=4)
+            extra_queries += 1
+            master=runner.query(command(profile,'qstat',cwd,['-xml','-j',job['job_id']]),deadline)
+            require(successful(master) and not master.stderr.strip(),'AR_STATUS_UNKNOWN',exit_code=4)
+            raw.append(('qmaster_ar_'+job['job_id'],master.stdout,master.stderr))
+            ar=qmaster_ar_observation(master.stdout,info,profile['expected_owner'])
+            status=combined_ar_fields(job,info,ar)['ar_status']
         require(status != 'ar', 'EXTERNAL_AR_JOB', exit_code=4)
         require(status == 'non_ar' or (status == 'absent' and ar_detail_policy == 'verified_omission_means_non_ar'),
                 'AR_STATUS_UNKNOWN', exit_code=4)

@@ -99,11 +99,13 @@ def node_preload(policy):
 
 
 def read_handoff_policy(path, digest):
-    from .field import MODE
+    from .field import MODE, WAIT_MODE
     from .models import checked
     data = read_small(path)
     require(sha256(data) == digest, 'BOUNDARY_POLICY_CHANGED')
     policy = loads(data)
+    if isinstance(policy, dict) and policy.get('mode') == WAIT_MODE:
+        return checked(policy, 'field_wait_policy')
     return checked(policy, 'field_policy' if isinstance(policy, dict) and policy.get('mode') == MODE
                    else 'handoff_policy')
 
@@ -113,7 +115,7 @@ def validate(args, env, report):
     entry, entry_sha, path, policy_sha, token, manifest = args
     from . import field
     policy = read_handoff_policy(path, policy_sha)
-    rehearsal = policy['mode'] == field.MODE
+    rehearsal = policy['mode'] in (field.MODE, field.WAIT_MODE)
     owners = (0, os.getuid())
     b.elf_interpreter(b.verify_pin(dict(path=entry, sha256=entry_sha), owners=owners), static=True)
     require(Path(sys.executable).resolve(strict=True) == b.verify_pin(policy['python'], owners=owners)
@@ -121,7 +123,7 @@ def validate(args, env, report):
             and b.protected_target('/bin/bash') == b.verify_pin(policy['shell']), 'HANDOFF_RELEASE')
     for pin in policy['bootstrap_files']:
         b.verify_pin(pin, owners=owners)
-    allocation_pins = b.allocation(env, policy, args, field=rehearsal)
+    allocation_pins = b.allocation(env, policy, args, field=rehearsal, report=report)
     require(not any(v.startswith('() {') for v in env.values()), 'BOUNDARY_ENV_OVERRIDE')
     scratch = b.safe_path(env['TMPDIR'])
     require({p.name for p in scratch.iterdir()} == {'rsh','machines'}, 'HANDOFF_SCRATCH')

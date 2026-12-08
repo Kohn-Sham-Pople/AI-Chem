@@ -148,7 +148,27 @@ def check_scope(resolved, policy):
             and os.path.realpath(resolved['profile']['vasp']['path']) == policy['executables']['vasp_ncl']['path'], 'BOUNDARY_SCOPE')
 
 
-def allocation(env, policy, argv, *, field=False):
+def environment_difference(expected, observed):
+    """Diff exact strings first. Disclosure rules only affect serialization."""
+    def display(key, value):
+        # Only these site fields have reviewed public semantics. Do not emit
+        # hashes of passwords, bearer tokens or other unreviewed values.
+        if key in ('SGE_O_WORKDIR', 'SGE_CWD_PATH', 'SGE_O_SHELL', 'SHELL') and re.fullmatch(
+                r'/(?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9_+.-]*', value):
+            return value
+        if key in ('ENVIRONMENT', 'SGE_TASK_FIRST', 'SGE_TASK_LAST', 'SGE_TASK_STEPSIZE') and (
+                value in ('BATCH', 'INTERACTIVE', 'undefined') or re.fullmatch('[0-9]{1,10}', value)):
+            return value
+        return None
+
+    return dict(missing={k:display(k,expected[k]) for k in sorted(expected.keys()-observed.keys())},
+                unexpected={k:display(k,observed[k]) for k in sorted(observed.keys()-expected.keys())},
+                changed={k:dict(expected=display(k,expected[k]),observed=display(k,observed[k]))
+                         for k in sorted(expected.keys() & observed.keys()) if expected[k] != observed[k]},
+                expected_count=len(expected), observed_count=len(observed))
+
+
+def allocation(env, policy, argv, *, field=False, report=None):
     entry, entry_sha, policy_path, policy_sha, token, manifest = argv
     job = env.get('JOB_ID', '')
     host = socket.gethostname()
@@ -203,6 +223,11 @@ def allocation(env, policy, argv, *, field=False):
         from .field import field_environment
         dynamic.update(field_environment(env, policy, entry, token))
     fixed = {k:v for k,v in env.items() if k not in dynamic}
+    allocation_pins = [sha256(data) for data in (config_bytes, pe_bytes, machine_bytes)]
+    if report is not None:
+        report.update(fixed_environment_diff=environment_difference(policy['fixed_environment'], fixed),
+                      job_id=job, host=host, token=token, manifest_sha256=manifest,
+                      policy_sha256=policy_sha, entry_sha256=entry_sha, allocation_sha256=allocation_pins)
     require(fixed == policy['fixed_environment'], 'BOUNDARY_ENV_CHANGED')
     require(not any(k.startswith(('LD_', 'BASH_FUNC_', 'OMPI_MCA_', 'OPAL_', 'ORTE_', 'PMIX_'))
                     or k in ('BASH_ENV','ENV','SHELLOPTS','BASHOPTS','GLIBC_TUNABLES')
@@ -212,7 +237,7 @@ def allocation(env, policy, argv, *, field=False):
         verify_payload(policy)
     else:
         verify_scientific_payload(policy, manifest)
-    return [sha256(data) for data in (config_bytes, pe_bytes, machine_bytes)]
+    return allocation_pins
 
 
 def verify_scientific_payload(policy, manifest):
@@ -282,11 +307,19 @@ def compare_search(env, policy, searches, *, preserve_pe_wrapper=False):
     return env['PATH'] if preserve_pe_wrapper else restored
 
 
-def parse_loader_list(raw, loader, *, preload=None):
+def loader_listing(raw, *, preload=None):
+    """Decode glibc records without consulting the machine replaying a capture."""
     paths = {}
-    loader_seen = False
+    interpreter = None
     preload_seen = False
+    vdso_seen = False
     for line in raw.decode('ascii').splitlines():
+        # The x86-64 kernel vDSO has no filesystem target. glibc 2.12
+        # can print an arrow and an empty target; modern glibc omits both.
+        if re.fullmatch(r'[ \t]*linux-vdso\.so\.1(?: => )? \(0x[0-9a-fA-F]+\)[ \t]*', line):
+            require(not vdso_seen, 'BOUNDARY_LOADER_OUTPUT')
+            vdso_seen = True
+            continue
         entry = re.fullmatch(r'\s*(?:(\S+) => )?(\S+) \(0x[0-9a-fA-F]+\)\s*', line)
         require(entry, 'BOUNDARY_LOADER_OUTPUT')
         name, path = entry.groups()
@@ -294,19 +327,24 @@ def parse_loader_list(raw, loader, *, preload=None):
             require(not preload_seen, 'HANDOFF_PRELOAD_RESOLUTION')
             preload_seen = True
             continue
-        if name is None and path == 'linux-vdso.so.1':
-            continue
+        require(name != 'linux-vdso.so.1', 'BOUNDARY_LOADER_OUTPUT')
         # glibc may print PT_INTERP by itself or as an absolute name => loader.
         if name is None or name == '/lib64/ld-linux-x86-64.so.2':
-            require(not loader_seen and path.startswith('/') and protected_target(path) == loader,
-                    'BOUNDARY_LOADER_OUTPUT')
-            loader_seen = True
+            require(interpreter is None and path.startswith('/'), 'BOUNDARY_LOADER_OUTPUT')
+            interpreter = path
             continue
         require(re.fullmatch(r'[A-Za-z0-9_+.-]+', name) and path.startswith('/')
                 and name not in paths, 'BOUNDARY_LOADER_OUTPUT')
-        paths[name] = str(Path(path).resolve(strict=True))
+        paths[name] = path
     require(preload is None or preload_seen, 'HANDOFF_PRELOAD_RESOLUTION')
-    return paths
+    return paths, interpreter
+
+
+def parse_loader_list(raw, loader, *, preload=None):
+    paths, interpreter = loader_listing(raw, preload=preload)
+    if interpreter is not None:
+        require(protected_target(interpreter) == loader, 'BOUNDARY_LOADER_OUTPUT')
+    return {name:str(Path(path).resolve(strict=True)) for name,path in paths.items()}
 
 
 def protected_target(path):
@@ -416,7 +454,7 @@ def main(argv=None):
         elf_interpreter(verify_pin(dict(path=entry,sha256=entry_sha)), static=True)
         policy = read_policy(path, policy_sha)
         report.update(policy_sha256=policy_sha, manifest_sha256=manifest, token=token)
-        allocation(env, policy, args)
+        allocation(env, policy, args, report=report)
         restored = compare_search(env, policy, report['searches'])
         report['loader_probe_PATH_sha256'] = sha256(os.fsencode(restored))
         report['loader_dependencies'] = check_libraries(policy, restored)

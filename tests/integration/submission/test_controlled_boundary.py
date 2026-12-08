@@ -562,3 +562,30 @@ def test_single_user_plan_retains_live_hold(site, user_policy):
     reply = submit(req, str(path), runner=runner)
     assert not reply['dispatched_this_call'] and reply['issue_codes'] == ['LIVE_AUTHORIZATION_UNVERIFIED']
     assert not runner.calls and not SubmissionStore(profile).all_intents()
+
+
+def test_direct_entry_fixed_environment_report(job):
+    policy, env, args, tmp, pe = job
+    # Synthetic script capture and independent direct entry. Neither models
+    # which keys actually differed on node134.
+    policy['fixed_environment'] = dict(SGE_CWD_PATH='/old', ONLY_SCRIPT='secret-one',
+                                       API_TOKEN='secret-two', SHELL='/bin/bash')
+    env.update(SGE_CWD_PATH='/direct', ONLY_DIRECT='secret-three', API_TOKEN='secret-four', SHELL='/bin/bash')
+    report = {}
+    with pytest.raises(InputError,match='BOUNDARY_ENV_CHANGED'):
+        b.allocation(env,policy,args,report=report)
+    assert report['fixed_environment_diff'] == dict(
+        missing={'ONLY_SCRIPT':None}, unexpected={'ONLY_DIRECT':None},
+        changed={'SGE_CWD_PATH':dict(expected='/old',observed='/direct'),
+                 'API_TOKEN':dict(expected=None,observed=None)},expected_count=4,observed_count=4)
+    assert 'secret-' not in json.dumps(report)
+    assert report['job_id'] == env['JOB_ID'] and report['entry_sha256'] == args[1]
+    assert report['allocation_sha256'] == [sha256(path.read_bytes()) for path in (pe.parent/'config',pe,tmp/'machines')]
+    policy['fixed_environment'] = {k:env[k] for k in ('SGE_CWD_PATH','ONLY_DIRECT','API_TOKEN','SHELL')}
+    b.allocation(env,policy,args,report=report)
+    assert report['fixed_environment_diff'] == dict(missing={},unexpected={},changed={},expected_count=4,observed_count=4)
+
+
+def test_environment_comparison_rejects_disclosure_of_arbitrary_path_text():
+    report = b.environment_difference({'SGE_CWD_PATH':'/old'}, {'SGE_CWD_PATH':'https://user:secret@example.test'})
+    assert report['changed'] == {'SGE_CWD_PATH':dict(expected='/old',observed=None)}

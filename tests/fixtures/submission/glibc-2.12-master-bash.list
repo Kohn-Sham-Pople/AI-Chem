@@ -1,0 +1,6 @@
+linux-vdso.so.1 =>  (0x00007ffcac577000)
+/lib64/libxtables.so.12.2 (0x00002b44577d0000)
+libtinfo.so.5 => /lib64/libtinfo.so.5 (0x0000003967a00000)
+libdl.so.2 => /lib64/libdl.so.2 (0x0000003956000000)
+libc.so.6 => /lib64/libc.so.6 (0x0000003955800000)
+/lib64/ld-linux-x86-64.so.2 => /lib64/ld-2.12.so (0x0000003955000000)
