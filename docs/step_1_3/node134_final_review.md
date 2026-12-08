@@ -2,6 +2,8 @@
 
 **Decision.** The non-scientific Bash payload ran on node134 in all.q / mpi_32 with 32 slots. The validator reported MEASURED and the observer and receipt identify Bash PID 303280 as the child of supervisor PID 303277. The wait word 18688 (0x4900) decodes to a normal exit of 73. SGE reported failed=0 and exit_status=0. The only collection issue is WAIT_ACCOUNTING_DISAGREEMENT. Terminal absence was confirmed by the operator. The existing gate rejects acceptance and scientific execution remains PENDING.
 
+The operator subsequently completed this replay on HPC. The [production candidate review](open_d_production.md) records the field disposition and the next master commands.
+
 ## Offline comparison
 
 The evidence pins supplied for this review are in `tools/boundary/review_39682.py`. Run the command below on the master to produce the field-level report from the private raw records. The checkout contains the observers and validators. It does not contain the private captures. Numeric signal changes, descriptor flags/targets and the complete list of changed environment keys must come from replay.

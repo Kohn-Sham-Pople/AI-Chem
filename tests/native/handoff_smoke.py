@@ -183,6 +183,47 @@ int __wrap_lstat(const char *p, struct stat *s) {
             assert not (logs/(argv[4]+'.measurement')).exists()
         print(fault, trial.returncode)
 
+    # Use the synthetic exit-91 script left by the science_hold fault. Both
+    # the scientific candidate main and the test-only payload harness use the
+    # same compiled pins. Only the standalone harness can enter the wait code.
+    candidate_header = ('#define OPEN_D_CANDIDATE_V1 1\n'
+                        'static const unsigned int production_wall_seconds = 3600;\n'
+                        'static const char production_candidate_sha[] = "'+'b'*64+'";\n')
+    candidate_header += ('static const struct { const char *spelling, *path, *sha; } production_operands[] = '
+                         '{{"/bin/bash",'+json.dumps(shell['path'])+','+json.dumps(shell['sha256'])+'}};\n')
+    (work/'handoff_release.h').write_text(candidate_header+header(policy,digest))
+    subprocess.run([*cc,str(TOOLS/'handoff.c'),'-o',str(production)],check=True)
+    elf_interpreter(production,static=True)
+    subprocess.run(build,check=True)
+    token = 'a'*32
+    argv = [str(exe),pin(exe)['sha256'],str(config),digest,token,policy['manifest_sha256']]
+    options = dict(cwd=cwd,env=dict(environment,FAULT='none'),capture_output=True,timeout=15)
+    trial = subprocess.run(argv,**options)
+    assert trial.returncode == 4 and b'OPEN_D_STDIO_UNVERIFIED' in trial.stderr
+    with (cwd/'vasp.stdout').open('ab') as joined, open('/dev/null','rb') as input_fd:
+        trial = subprocess.run(argv,cwd=cwd,env=options['env'],stdin=input_fd,
+                               stdout=joined,stderr=joined,timeout=15)
+    assert trial.returncode == 4 and b'OPEN_D_PRODUCTION_RELEASE_PENDING' in (cwd/'vasp.stdout').read_bytes()
+    assert not (logs/(token+'.exit.json')).exists()
+    harness = work/'handoff-test.c'
+    harness.write_text('''#define main candidate_main
+#include "handoff.c"
+#undef main
+int main(int argc, char **argv, char **envp) {
+    if (argc != 7) return 2;
+    char pins[3][65] = {{0}};
+    for (int i=0; i<3; ++i) memset(pins[i],'c',64);
+    return handoff(envp,argv,pins,argv[6]);
+}
+''')
+    subprocess.run([*cc,'-I',str(TOOLS),str(harness),str(adapter),'-Wl,--wrap=lstat','-o',str(exe)],check=True)
+    trial = subprocess.run(argv+[str(logs/(token+'.measurement'))],**options)
+    receipt = json.loads((logs/(token+'.exit.json')).read_bytes())
+    assert trial.returncode == receipt['value'] == 91 and receipt['wait_status'] == 91 << 8
+    assert receipt['mode'] == 'node134_open_d_candidate_v1' and receipt['candidate_sha256'] == 'b'*64
+    assert receipt['script_sha256'] == pin(script)['sha256'] and receipt['shell_sha256'] == shell['sha256']
+    print('Static production candidate refused launch; isolated synthetic handoff measured Bash exit 91')
+
     # Same synthetic allocation/validator shim, this time compile the actual
     # wait-mode main and execute the fixed v3 payload and its real observer.
     from ai_chem_input.submission import boundary, field

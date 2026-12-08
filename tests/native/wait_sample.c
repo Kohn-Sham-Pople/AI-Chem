@@ -21,7 +21,7 @@ int main(int argc, char **argv, char **envp) {
     if (argc != 4) return 2;
     const char *shell = !strcmp(argv[3],"noexec") ? "/nonexistent/rehearsal" : "/bin/sh";
     char *args[] = {"sh","-c",argv[3],NULL};
-    struct wait_sample s = measure_exit(shell,args,envp);
+    struct wait_sample s = measure_exit(shell,args,envp,60);
     if (!strcmp(argv[3],"exit 9")) _exit(9); /* simulated loss after wait */
     char record[128];
     snprintf(record,sizeof record,"%s %d %d",s.kind,s.status,s.value);

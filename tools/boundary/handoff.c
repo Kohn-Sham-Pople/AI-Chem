@@ -1,6 +1,6 @@
 /* Single-user SGE supervisor. Link statically for the node ABI.
  * handoff_release.h is generated from the site-specific pinned policy.
- * This revision can exec only the shipped non-scientific rehearsal bytes. */
+ * The production candidate has a validation-only entry point. */
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
@@ -24,7 +24,10 @@ struct file_pin { const char *path, *digest; };
 #if defined(FIELD_ENV_ONLY) && !defined(FIELD_WAIT_V3)
 #error diagnostic requires the pinned Direct Wait bundle
 #endif
-#ifndef FIELD_ENV_ONLY
+#if defined(OPEN_D_CANDIDATE_V1) && (defined(FIELD_WAIT_V3) || defined(FIELD_ENV_ONLY))
+#error incompatible production and rehearsal policies
+#endif
+#if !defined(FIELD_ENV_ONLY) && !defined(OPEN_D_CANDIDATE_V1)
 #ifdef FIELD_WAIT_V3
 static const char rehearsal_digest[] = "28a0da2463b6da0a4861411f4e94e7b36903cbce7b481d7f22a70db6ce264a23";
 #else
@@ -245,7 +248,7 @@ static int allocation_matches(char pins[3][65])
 }
 
 #ifndef FIELD_ENV_ONLY
-#ifdef FIELD_WAIT_V3
+#if defined(FIELD_WAIT_V3) || defined(OPEN_D_CANDIDATE_V1)
 #include "wait_receipt.h"
 #endif
 
@@ -253,23 +256,39 @@ static int handoff(char **envp, char **argv, char pins[3][65], const char *logpa
 {
     char cwd[PATH_MAX], shell[PATH_MAX];
     if (!getcwd(cwd, sizeof cwd) || strcmp(cwd, job_cwd) ||
-        !digest_matches("./run.sh", script_digest) || strcmp(script_digest, rehearsal_digest) ||
+        !digest_matches("./run.sh", script_digest) ||
+#ifndef OPEN_D_CANDIDATE_V1
+        strcmp(script_digest, rehearsal_digest) ||
+#endif
         !realpath("/bin/bash", shell) || strcmp(shell, shell_path) ||
         !exact_path(shell, 0, 1) || !digest_matches(shell, shell_digest)) return 4;
     /* Both modes pass the original environment and exact script argv.
      * Only the wait-mode rehearsal forks a payload child. */
     char *args[] = {"/bin/bash", "./run.sh", NULL};
-#ifdef FIELD_WAIT_V3
+#if defined(FIELD_WAIT_V3) || defined(OPEN_D_CANDIDATE_V1)
     char measurement[65];
     if (!file_digest(logpath,measurement)) return 125;
-    struct wait_sample sample = measure_exit("/bin/bash",args,envp);
+#ifdef OPEN_D_CANDIDATE_V1
+    unsigned int deadline = production_wall_seconds;
+#else
+    unsigned int deadline = 60;
+#endif
+    struct wait_sample sample = measure_exit("/bin/bash",args,envp,deadline);
     char json[2048];
     int n = snprintf(json,sizeof json,
+#ifdef OPEN_D_CANDIDATE_V1
+        "{\"schema_version\":1,\"mode\":\"node134_open_d_candidate_v1\","
+        "\"candidate_sha256\":\"%s\",\"shell_sha256\":\"%s\",\"script_sha256\":\"%s\","
+#else
         "{\"schema_version\":3,\"rehearsal\":\"node134_direct_wait_v3\","
+#endif
         "\"job\":\"%s\",\"token\":\"%s\",\"manifest_sha256\":\"%s\","
         "\"policy_sha256\":\"%s\",\"entry_sha256\":\"%s\","
         "\"measurement_sha256\":\"%s\",\"allocation_sha256\":[\"%s\",\"%s\",\"%s\"],"
         "\"supervisor_pid\":%ld,\"child_pid\":%ld,\"kind\":\"%s\",\"wait_status\":%d,\"value\":%d}\n",
+#ifdef OPEN_D_CANDIDATE_V1
+        production_candidate_sha, shell_digest, script_digest,
+#endif
         getenv("JOB_ID"),argv[4],argv[5],argv[3],argv[1],measurement,pins[0],pins[1],pins[2],
         (long)getpid(),(long)sample.child,sample.kind,sample.status,sample.value);
     if (n < 0 || n >= (int)sizeof json || !publish_exit(log_dir,argv[4],json)) return 125;
@@ -283,6 +302,10 @@ static int handoff(char **envp, char **argv, char pins[3][65], const char *logpa
 
 #endif
 
+#ifdef OPEN_D_CANDIDATE_V1
+#include "open_d_fds.h"
+#endif
+
 int main(int argc, char **argv, char **envp)
 {
     char host[256] = {0}, self[PATH_MAX], logpath[PATH_MAX];
@@ -294,6 +317,12 @@ int main(int argc, char **argv, char **envp)
         !digest_matches(argv[2], policy_digest) || strlen(argv[4]) != 32 ||
         strspn(argv[4], "0123456789abcdef") != 32 || !release_matches()) return 4;
     for (int fd = 0; fd <= 2; ++fd) if (fcntl(fd, F_GETFD) < 0) return 4;
+#ifdef OPEN_D_CANDIDATE_V1
+    if (!production_stdio()) {
+        fputs("OPEN_D_STDIO_UNVERIFIED\n",stderr);
+        return 4;
+    }
+#endif
     struct stat logs;
     if (!exact_path(log_dir, 1, 0) || stat(log_dir, &logs) || logs.st_uid != job_uid ||
         (logs.st_mode & 077)) return 4;
@@ -303,7 +332,7 @@ int main(int argc, char **argv, char **envp)
     if (logfd < 0) return 4;
     char pins[3][65];
     int measured = run_child(argv, envp, logfd, pins);
-#ifdef FIELD_WAIT_V3
+#if defined(FIELD_WAIT_V3) || defined(OPEN_D_CANDIDATE_V1)
     if (fsync(logfd)) measured = 0;
 #endif
     close(logfd);
@@ -314,7 +343,19 @@ int main(int argc, char **argv, char **envp)
     for (size_t i = 0; i < sizeof payload / sizeof payload[0]; ++i)
         if (!digest_matches(payload[i].path, payload[i].digest)) return 4;
     if (!allocation_matches(pins)) return 4;
-#ifdef FIELD_ENV_ONLY
+#ifdef OPEN_D_CANDIDATE_V1
+    for (size_t i=0; i<sizeof production_operands/sizeof production_operands[0]; ++i) {
+        char target[PATH_MAX];
+        if (!realpath(production_operands[i].spelling,target) ||
+            strcmp(target,production_operands[i].path) || !exact_path(target,0,1) ||
+            access(target,X_OK) || !digest_matches(target,production_operands[i].sha)) return 4;
+    }
+    /* There is no approved production release or rank containment contract.
+     * No CLI option, policy field or successful validator can select handoff here. */
+    (void)handoff;
+    fputs("OPEN_D_PRODUCTION_RELEASE_PENDING\n", stderr);
+    return 4;
+#elif defined(FIELD_ENV_ONLY)
     return 0;  /* observation complete; this build contains no payload handoff */
 #else
     return handoff(envp,argv,pins,logpath);
