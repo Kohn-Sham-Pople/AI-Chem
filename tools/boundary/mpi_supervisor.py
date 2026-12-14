@@ -1,4 +1,5 @@
 """Fixed single-host diagnostic. No production script or user-selectable command."""
+import base64
 import os
 from pathlib import Path
 import signal
@@ -162,6 +163,7 @@ def supervise(root,release,deadline):
     require({p.name for p in tmp.iterdir()} == {'machines','rsh'} and
             os.readlink(tmp/'rsh') == str(boundary.verify_pin(runtime['wrapper'])),'MPI_PE_WRAPPER')
     require(boundary.protected_target('/bin/bash') == boundary.verify_pin(runtime['shell']),'MPI_SHELL')
+    integrity.verify_witness(release)
     before = integrity.measure(release['runtime_files'])
     # Component DSOs and the witness receive the same shadow checks as the main images.
     inventory = site.search_inventory({'components':release['component_closure'],
@@ -173,8 +175,11 @@ def supervise(root,release,deadline):
                             dict(LC_ALL='C',LD_LIBRARY_PATH=site.INTEL),release['bash_closure'],{},
                             record_loader=lambda record:save(root/'bash-loader.json',record))
         witness = release['witness']['path']
+        report = {}
         field.shell_closure(Path(loader),Path(witness),dict(LC_ALL='C',LD_LIBRARY_PATH=libs['post_script']),
-                            release['witness_closure'],{},record_loader=lambda record:save(root/'witness-loader.json',record))
+                            release['witness_closure'],report,record_loader=lambda record:save(root/'witness-loader.json',record))
+        stdout = base64.b64decode(report['loader_probe']['stdout_b64'],validate=True)
+        site.loader_objects(stdout,witness,release['witness_closure'],dict(elf=release['witness_elf']),loader)
         save(root/'initial-elf.json',site.acquire(plan,release,token))
         (root/'rank-evidence').mkdir(mode=0o700)
         captures = dict(allocation=scope,cases={})
@@ -213,7 +218,7 @@ def supervise(root,release,deadline):
                 'MPI_COMPONENT_SET')
         require(before == after and inventory == site.search_inventory(
                 {'components':release['component_closure'],'bash':release['bash_closure']}),'MPI_RUNTIME_CHANGED')
-        boundary.verify_pin(release['witness'],owners=(0,1078))
+        integrity.verify_witness(release)
         boundary.verify_pin(release['entry'],owners=(0,1078))
         for path,digest in release['python_pins'].items():
             boundary.verify_pin(dict(path=path,sha256=digest),owners=(0,1078))

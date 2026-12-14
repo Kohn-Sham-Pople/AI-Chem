@@ -301,6 +301,9 @@ def test_shared_token_plan_and_dispatch_recheck(mpi,tmp_path,monkeypatch):
     calls = []
     monkeypatch.setattr(r.f,'_admit_and_dispatch_locked',lambda *a:calls.append(a))
     prepared = r.run(SimpleNamespace(operation='prepare'))
+    assert prepared['draft_sha256'] == '181841d6628138e6e55b619e563f30fac46fcb856995d303565bdbe33ce711e8'
+    assert r.TOKEN == '367e645d9d1e4c94b00108bbab7fab7c'
+    assert field.fence_path(p,r.LEG).name == 'node134-field-v1-open-d-mpi-v1.fence'
     assert prepared['fence_state'] == 'UNARMED' and prepared['token'] == r.TOKEN
     assert prepared['dispatch_allowed'] is False and not calls
     assert not field.fence_path(p,r.LEG).exists()
@@ -330,3 +333,155 @@ def test_shared_pid_exec_requires_map_for_each_rank(mpi):
     trace['maps'].pop()
     with pytest.raises(InputError,match='MPI_RUNTIME_MAP_COVERAGE'):
         mpi.supervisor.verify_map_coverage(trace)
+
+
+def test_gcc_wrapper_environment_and_provenance(mpi,tmp_path,monkeypatch):
+    r = mpi.release
+    integrity = mpi.integrity
+    monkeypatch.setenv('HOME',str(tmp_path))
+    monkeypatch.setenv('OMPI_CC','icc')
+    monkeypatch.setenv('LD_LIBRARY_PATH','/not-for-compilation')
+    stage = tmp_path/'AI-Chem-runtime/evidence/step1-3-d/open-d-mpi-rehearsal-v1/build-abcdefgh'
+    stage.mkdir(parents=True)
+    witness = stage/'mpi-witness'
+    payload = b'synthetic witness'
+    monkeypatch.setattr(r.site,'WITNESS_BINARY',sha256(payload))
+    monkeypatch.setattr(r,'compiler_identity',lambda path:dict(path=path,canonical=path,sha256='b'*64))
+    expected = dict(LC_ALL='C',PATH='/usr/bin:/bin',OMPI_CC='/usr/bin/gcc',
+                    LD_LIBRARY_PATH='/opt/intel/composer_xe_2013_sp1.3.174/compiler/lib/intel64')
+    calls = []
+    def query(argv,env,timeout):
+        assert env == expected
+        calls.append(argv)
+        return b'4.4.7\n' if argv[-1]=='-dumpversion' else b'/usr/bin/gcc -lmpi\n'
+    def compile_only(argv,env,check,umask):
+        assert check and umask == 0o077 and env == expected
+        calls.append(argv)
+        witness.write_bytes(payload)
+    monkeypatch.setattr(subprocess,'check_output',query)
+    monkeypatch.setattr(subprocess,'run',compile_only)
+    env = dict(os.environ)
+    record = r.compile_witness(stage)
+    assert dict(os.environ) == env
+    assert record['environment'] == expected and record['binary_sha256'] == sha256(payload)
+    assert record['source_sha256'] == sha256((r.TOOLS/'open_d_mpi_probe.c').read_bytes())
+    assert (stage/'compiler.json').read_bytes() == canonical(record)
+    assert calls == [['/usr/bin/gcc','-dumpversion'],[integrity.MPICC,'-show'],
+                     [integrity.MPICC,'-std=c99','-O0','-Wall',str(r.TOOLS/'open_d_mpi_probe.c'),'-o',str(witness)]]
+    assert calls[2] == record['argv']
+    for key,value in [('environment',dict(expected,OMPI_CC='icc')),('show','icc -lmpi'),
+                      ('argv',[]),('source_sha256','a'*64),('binary_sha256','f'*64)]:
+        with pytest.raises(InputError,match='MPI_WITNESS_'):
+            integrity.check_compiler(dict(record,**{key:value}),witness)
+    stage.rename(stage.parent/'bin')
+    published = stage.parent/'bin/mpi-witness'
+    integrity.check_compiler(record,published)
+    (published.parent/'compiler.txt').write_bytes(b'icc')
+    with pytest.raises(InputError,match='MPI_WITNESS_PROVENANCE'):
+        integrity.verify_witness(dict(compiler=record,witness=dict(path=str(published),sha256=sha256(payload))))
+
+
+def test_mpi_recursive_site_inventory_and_node_loader(mpi,tmp_path,monkeypatch):
+    """Real readelf over tiny local fixtures. No MPI installation or execution."""
+    import struct
+    site = mpi.release.site
+    integrity = mpi.integrity
+    lib = tmp_path/'lib'
+    lib.mkdir()
+    monkeypatch.setenv('HOME',str(tmp_path))
+    monkeypatch.setattr(site,'MPI_RPATH_OBJECTS',frozenset(str(lib/Path(k).name) for k in site.MPI_RPATH_OBJECTS))
+    monkeypatch.setattr(site,'MPI_LIB',str(lib))
+    leaf,core = 'libopen-rte.so.12','libmpi.so.12'
+    root = tmp_path/'AI-Chem-runtime/evidence/step1-3-d/open-d-mpi-rehearsal-v1'
+    witness = root/'bin/mpi-witness'
+    witness.parent.mkdir(parents=True)
+    def build(path,*flags):
+        subprocess.run(['cc','-x','c','-','-x','none','-nostdlib','-Wl,--no-as-needed',
+                        '-Wl,-rpath,'+str(lib),*flags,'-o',str(path)],check=True,input=b'void _start(void){}')
+    for target in sorted(site.MPI_RPATH_OBJECTS,reverse=True):
+        name = Path(target).name
+        soname = name.rsplit('.',2)[0]
+        deps = [str(lib/leaf)] if soname == core else []
+        build(target,'-shared','-Wl,--disable-new-dtags,-soname,'+soname,*deps)
+        (lib/soname).symlink_to(name)
+    plugins = lib/'openmpi'
+    plugins.mkdir()
+    (plugins/'mca_example.so').symlink_to(lib/leaf)
+    build(witness,'-Wl,--enable-new-dtags',str(lib/core))
+    # Newer ld emits only RUNPATH. Give the fixture both tags on those hosts.
+    data = bytearray(witness.read_bytes())
+    offset, = struct.unpack_from('<Q',data,32)
+    size,count = struct.unpack_from('<HH',data,54)
+    ph = next(offset+i*size for i in range(count) if struct.unpack_from('<I',data,offset+i*size)[0] == 2)
+    start,_,_,length = struct.unpack_from('<QQQQ',data,ph+8)
+    tags = {struct.unpack_from('<Q',data,i)[0]:i for i in range(start,start+length,16)}
+    if 15 not in tags:
+        struct.pack_into('<Q',data,tags[21],15)
+        data[tags[21]+8:tags[21]+16] = data[tags[29]+8:tags[29]+16]
+    witness.write_bytes(data)
+    witness.chmod(0o700)
+    with pytest.raises(InputError,match='BOUNDARY_ELF_SEARCH_POLICY'):
+        boundary.elf_interpreter(witness)
+    digest = sha256(data)
+    monkeypatch.setattr(site,'WITNESS_BINARY',digest)
+    monkeypatch.setattr(boundary,'trusted_path',lambda path,owners:Path(path))
+    monkeypatch.setattr(boundary,'protected_target',lambda path:Path(path).resolve(strict=True))
+    monkeypatch.setattr(os,'geteuid',lambda:1078)
+    chain = site.chain
+    def fixture_chain(path):
+        target,rows = chain(path)
+        for row in rows:
+            row['uid'] = 1078 if target == str(witness) else 0
+            if 'effective_writable' in row:
+                row['effective_writable'] = False
+                row['mode'] &= ~0o022  # model protected parents for the temporary test tree
+        return target,rows
+    monkeypatch.setattr(site,'chain',fixture_chain)
+    provenance = dict(source_sha256=site.WITNESS_SOURCE,binary_sha256=digest,
+                      environment=integrity.compiler_environment(),version='4.4.7',show='/usr/bin/gcc -lmpi',
+                      gcc=dict(path='/usr/bin/gcc'),wrapper=dict(path=integrity.MPICC),
+                      argv=[integrity.MPICC,*integrity.WITNESS_FLAGS,str(mpi.release.TOOLS/'open_d_mpi_probe.c'),
+                            '-o',str(root/'build-abcdefgh/mpi-witness')])
+    (witness.parent/'compiler.json').write_bytes(canonical(provenance))
+    (witness.parent/'compiler.txt').write_text(provenance['show'])
+    monkeypatch.setattr(integrity,'cache_candidates',lambda:{})
+    snapshot = integrity.snapshot
+    sample = site.sample_elf
+    def fixture_snapshot(path):
+        if lib in Path(path).parents:
+            return snapshot(path)
+        return dict(path=site.ORTERUN if path == site.MPI else path,sha256='a'*64,components=[])
+    def fixture_elf(path,**kwargs):
+        if tmp_path in Path(path).parents:
+            return sample(path,**kwargs)
+        return dict(canonical=fixture_snapshot(path)['path'],sha256='a'*64,elf=dict(needed=[]))
+    monkeypatch.setattr(integrity,'snapshot',fixture_snapshot)
+    monkeypatch.setattr(site,'sample_elf',fixture_elf)
+    review = integrity.inventory(witness,dict(dependencies=dict(shell={})),provenance)
+    review.update(compiler=provenance,witness=dict(path=str(witness),sha256=digest))
+    integrity.verify_witness(review)
+    assert review['witness_elf']['interpreters'] == ['/lib64/ld-linux-x86-64.so.2']
+    assert review['witness_elf']['needed'] == [core]
+    assert set(review['witness_closure']) == {core,leaf}
+    assert site.MPI_RPATH_OBJECTS <= review['runtime_files'].keys()
+    pins = review['runtime_files']
+    integrity.measure(pins)
+    loader = '/lib64/ld-linux-x86-64.so.2'
+    listing = (''.join(f'{name} => {lib/name} (0x01)\n' for name in (core,leaf))+loader+' (0x02)\n').encode()
+    def replay():
+        return site.loader_objects(listing,str(witness),review['witness_closure'],dict(elf=review['witness_elf']),
+                                   str(Path(loader).resolve()))
+    assert replay()[core]['elf']['needed'] == [leaf]
+    canonical_leaf = (lib/leaf).resolve()
+    review['rank_map_pins'][str(canonical_leaf)] = '0'*64
+    with pytest.raises(InputError,match='MPI_LIBRARY_PIN'):
+        integrity.verify_search_pins(review)
+    with canonical_leaf.open('ab') as stream:
+        stream.write(b'drift')
+    with pytest.raises(InputError,match='MPI_RUNTIME_CHANGED.*canonical=.*libopen-rte.*sha256'):
+        integrity.measure(pins)
+    with pytest.raises(InputError,match='OPEN_D_NODE_LIBRARY_PINS.*canonical=.*libopen-rte'):
+        replay()
+    witness.write_bytes(data+b'drift')
+    with pytest.raises(InputError,match='OPEN_D_WITNESS_PIN.*operand=.*mpi-witness'):
+        sample(witness,witness_digest=digest)

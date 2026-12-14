@@ -6,13 +6,77 @@ import stat
 import subprocess
 
 from ai_chem_input.errors import require
-from ai_chem_input.paths import inspect, open_read
+from ai_chem_input.paths import inspect, open_read, read_small
+from ai_chem_input.provenance import canonical
 from ai_chem_input.submission import boundary
 from ai_chem_input.submission.handoff import mapped_files
 import open_d_site as site
 
 
+MPICC = str(Path(site.MPI).with_name('mpicc'))
+WITNESS_FLAGS = ('-std=c99','-O0','-Wall')
+
+
+def compiler_environment():
+    return dict(OMPI_CC='/usr/bin/gcc',LD_LIBRARY_PATH=site.INTEL,PATH='/usr/bin:/bin',LC_ALL='C')
+
+
+def check_compiler(record,witness):
+    argv = record['argv']
+    expected = compiler_environment()
+    with site.operand_context(witness):
+        require(record['source_sha256'] == site.WITNESS_SOURCE and record['environment'] == expected
+                and record['version'] == '4.4.7' and record['gcc']['path'] == expected['OMPI_CC']
+                and record['wrapper']['path'] == MPICC and record['show'].split()[:1] == [expected['OMPI_CC']]
+                and len(argv) == 7 and argv[:4] == [MPICC,*WITNESS_FLAGS] and argv[5] == '-o'
+                and Path(argv[4]).name == 'open_d_mpi_probe.c','MPI_WITNESS_PROVENANCE')
+        require(record['binary_sha256'] == site.WITNESS_BINARY,'MPI_WITNESS_DIGEST',
+                f"expected={site.WITNESS_BINARY} observed={record['binary_sha256']}")
+        site.check_witness_target(argv[6],record['binary_sha256'])
+        require(Path(argv[6]).parent.name.startswith('build-') and
+                Path(argv[6]).parent.parent == witness.parent.parent and
+                (witness.parent.name == 'bin' or str(witness) == argv[6]),'MPI_WITNESS_OUTPUT')
+
+
+def verify_witness(review):
+    pin = review['witness']
+    witness = Path(pin['path'])
+    provenance = review['compiler']
+    check_compiler(provenance,witness)
+    require(witness.parent.name == 'bin' and pin['sha256'] == provenance['binary_sha256']
+            and read_small(witness.parent/'compiler.json') == canonical(provenance)
+            and read_small(witness.parent/'compiler.txt') == provenance['show'].encode('ascii'),
+            'MPI_WITNESS_PROVENANCE',str(witness))
+    verify_search_pins(review)
+    sample = site.sample_elf(witness,witness_digest=pin['sha256'])
+    require(sample['elf'] == review['witness_elf'] and
+            set(sample['elf']['needed']) - {'ld-linux-x86-64.so.2'} <= review['witness_closure'].keys(),
+            'MPI_WITNESS_ELF',str(witness))
+
+
+def verify_search_pins(review):
+    # A SONAME alias, canonical file, loader selection and map must agree.
+    files = review['runtime_files']
+    maps = review['rank_map_pins']
+    for target in site.MPI_RPATH_OBJECTS:
+        obj = files.get(target)
+        require(obj and obj['path'] == target and obj['sha256'] == maps.get(target)
+                and obj.get('elf',{}).get('search') == [dict(tag='RPATH',components=[site.MPI_LIB])],
+                'MPI_LIBRARY_PIN',target)
+    for manifest in (files,review['component_closure'],review['witness_closure'],*review['closures'].values()):
+        for name,pin in manifest.items():
+            path = pin['path']
+            require(maps.get(path) == pin['sha256'],'MPI_LIBRARY_PIN',f'operand={name} canonical={path}')
+    require(review['witness_closure'].get('libmpi.so.12',{}).get('path') == site.MPI_LIB+'/libmpi.so.12.0.7',
+            'MPI_WITNESS_LINK')
+
+
 def snapshot(operand):
+    with site.operand_context(operand):
+        return _snapshot(operand)
+
+
+def _snapshot(operand):
     target, rows = site.chain(operand)
     require(rows[-1]['kind'] == stat.S_IFREG, 'MPI_RUNTIME_FILE')
     if operand == site.VASP:
@@ -26,7 +90,13 @@ def snapshot(operand):
         require(target == (site.ORTERUN if operand == site.MPI else site.VASP) and
                 site.SITE_HASH[target] == digest,'MPI_EXECUTABLE_CHANGED')
     require((target,rows) == site.chain(operand),'MPI_PATH_CHANGED')
-    return dict(path=target,components=rows,sha256=digest)
+    record = dict(path=target,components=rows,sha256=digest)
+    if target in site.MPI_RPATH_OBJECTS:
+        obj = site.sample_elf(operand)
+        require(obj['canonical'] == target and obj['components'] == rows and obj['sha256'] == digest,
+                'MPI_RUNTIME_CHANGED')
+        record['elf'] = obj['elf']
+    return record
 
 
 def portable(record):
@@ -37,7 +107,9 @@ def measure(pins):
     records = {}
     for operand,pin in pins.items():
         record = snapshot(operand)
-        require(portable(record) == pin,'MPI_RUNTIME_CHANGED',operand)
+        require(portable(record) == pin,'MPI_RUNTIME_CHANGED',
+                f"operand={operand} canonical={record['path']} changed=" +
+                ','.join(k for k,v in pin.items() if portable(record).get(k) != v))
         records[operand] = record
     return records
 
@@ -69,7 +141,7 @@ def cache_candidates():
     return paths
 
 
-def inventory(witness, runtime):
+def inventory(witness, runtime, provenance):
     """Propose unique master candidates. Actual loader choices must agree on the node."""
     cache = cache_candidates()
     records = {}
@@ -79,9 +151,13 @@ def inventory(witness, runtime):
             rec = snapshot(name)
             records[name] = portable(rec)
             if rec['path'] not in edges:
-                obj = site.sample_elf(name)
-                require(obj['sha256'] == rec['sha256'],'MPI_RUNTIME_CHANGED')
-                edges[rec['path']] = obj['elf']['needed']
+                if 'elf' in rec:
+                    edges[rec['path']] = rec['elf']['needed']
+                else:
+                    obj = site.sample_elf(name)
+                    require(obj['canonical'] == rec['path'] and obj['sha256'] == rec['sha256'],
+                            'MPI_RUNTIME_CHANGED',name)
+                    edges[rec['path']] = obj['elf']['needed']
         return records[name]
     def resolve(soname):
         paths = [str(Path(d)/soname) for d in (site.MPI_LIB,site.INTEL,site.MKL,'/lib64','/usr/lib64')]
@@ -89,12 +165,12 @@ def inventory(witness, runtime):
         for name in dict.fromkeys(paths+cache.get(soname,[])):
             if not os.path.lexists(name):
                 continue
-            with open_read(boundary.protected_target(name)) as stream:
+            with site.operand_context(name), open_read(boundary.protected_target(name)) as stream:
                 if stream.read(5) == b'\x7fELF\x01':
                     continue
             obj = add(name)
             found.add((obj['path'],obj['sha256']))
-        require(len(found) == 1,'MPI_DEPENDENCY_AMBIGUOUS',soname)
+        require(len(found) == 1,'MPI_DEPENDENCY_AMBIGUOUS',f'operand={soname} canonical={sorted(found)}')
         path,digest = found.pop()
         return dict(path=path,sha256=digest)
     resolved = {}
@@ -113,12 +189,14 @@ def inventory(witness, runtime):
     closures = {}
     for role in (site.MPI,site.VASP):
         closures[role] = closure(edges[add(role)['path']])
-    # Read program headers without invoking the private MPI witness.
-    needed = set()
-    require(boundary.elf_interpreter(witness,needed=needed) == '/lib64/ld-linux-x86-64.so.2',
-            'MPI_WITNESS_LOADER')
-    witness_closure = closure(needed)
-    require(any(k.startswith('libmpi.so') for k in witness_closure),'MPI_WITNESS_LINK')
+    check_compiler(provenance,witness)
+    witness_elf = site.sample_elf(witness,witness_digest=provenance['binary_sha256'])['elf']
+    witness_closure = closure(witness_elf['needed'])
+    require(witness_closure.get('libmpi.so.12',{}).get('path') == site.MPI_LIB+'/libmpi.so.12.0.7',
+            'MPI_WITNESS_LINK',str(witness))
+    for target in sorted(site.MPI_RPATH_OBJECTS):
+        require(add(target)['path'] == target,'MPI_LIBRARY_CANONICAL',target)
+        closure(edges[target])
     plugins = sorted((Path(site.MPI_LIB)/'openmpi').glob('mca_*.so'))
     require(plugins,'MPI_COMPONENTS_MISSING')
     for path in plugins:
@@ -131,9 +209,11 @@ def inventory(witness, runtime):
         closure(edges[add(str(path))['path']])
     pins = {rec['path']:rec['sha256'] for rec in records.values()}
     require(site.VASP not in (rec['path'] for rec in witness_closure.values()),'MPI_WITNESS_LINK')
-    return dict(runtime_files=records,closures=closures,witness_closure=witness_closure,
-                component_closure=resolved,rank_map_pins=pins,
-                components={name:records[name]['components'] for name in closures})
+    result = dict(runtime_files=records,closures=closures,witness_elf=witness_elf,witness_closure=witness_closure,
+                  component_closure=resolved,rank_map_pins=pins,
+                  components={name:records[name]['components'] for name in closures})
+    verify_search_pins(result)
+    return result
 
 
 def verify_loaded(result,review,production=False):
@@ -157,7 +237,8 @@ def verify_loaded(result,review,production=False):
             closure = review['bash_closure']
         else:
             require(False,'MPI_UNEXPECTED_EXEC')
-        require(all(pin['path'] in actual for pin in closure.values()),'MPI_RUNTIME_CLOSURE')
+        missing = sorted(pin['path'] for pin in closure.values() if pin['path'] not in actual)
+        require(not missing,'MPI_RUNTIME_CLOSURE',f'operand={executable} missing={missing}')
 
 
 def production_integrity(review,before,rank_images,launcher):

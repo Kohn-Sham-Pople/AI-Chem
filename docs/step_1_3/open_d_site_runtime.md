@@ -4,7 +4,7 @@
 
 ## Master commands
 
-Use the ordinary development checkout on the master. Run in Bash with the working Python 3.9.19 and Open MPI 1.10.7 compiler environment. At the prompt give the **existing offline Controller config from Job 39682**. Its reviewed RQS and Dialect evidence and original lock/state roots are required. Leave the deployed historical releases in place.
+Use the ordinary development checkout on the master. Run in Bash with the working Python 3.9.19. Start from a normal login environment. The tool supplies the witness compiler environment internally. Do not source Intel compiler setup or export GCC overrides for this procedure. At the prompt give the **existing offline Controller config from Job 39682**. Its reviewed RQS and Dialect evidence and original lock/state roots are required. Leave the deployed historical releases in place.
 
 ```bash
 (
@@ -14,6 +14,7 @@ Use the ordinary development checkout on the master. Run in Bash with the workin
   git diff --quiet HEAD -- src tools/boundary
   git fetch origin refs/heads/codex/step1-3-submission
   git merge --ff-only FETCH_HEAD
+  test "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)"
   git rev-parse HEAD
   export AI_CHEM_PY="$HOME/apps/python39/bin/python3.9"
   export PYTHONPATH="$PWD/src:$HOME/apps/phase1_pyext"
@@ -21,6 +22,7 @@ Use the ordinary development checkout on the master. Run in Bash with the workin
   export SUBMIT_CONFIG
   bash tools/boundary/prepare_open_d_site.sh prepare
   root="$HOME/AI-Chem-runtime/evidence/step1-3-d/open-d-mpi-rehearsal-v1"
+  printf '%s  %s\n' f0151dc7cc921d6b0873aed1dcebdcb8fc66022a4b09591e4ec3652a5558a13f "$root/bin/mpi-witness" | sha256sum -c -
   sha256sum "$root/intent.draft.json" "$root/mpi-release.json" "$root/bin/rehearsal-entry" "$root/bin/mpi-witness"
   "$AI_CHEM_PY" -B - "$root" <<'PY'
 import json, os, sys
@@ -28,8 +30,15 @@ from pathlib import Path
 root = Path(sys.argv[1])
 intent = json.loads((root/'intent.draft.json').read_bytes())
 release = json.loads((root/'mpi-release.json').read_bytes())
-if os.path.lexists(intent['fence']) or release['dispatch_allowed'] is not False:
-    sys.exit('STOP fence or scientific hold changed')
+if (os.path.lexists(intent['fence']) or release['dispatch_allowed'] is not False
+        or release['scientific_gate'] != 'PENDING'
+        or release['token'] != intent['token'] or intent['token'] != '367e645d9d1e4c94b00108bbab7fab7c'):
+    sys.exit('STOP identity, fence or scientific hold changed')
+print(json.dumps(release['compiler'],indent=2,sort_keys=True))
+print('Witness',release['witness_elf'])
+for path,obj in sorted(release['runtime_files'].items()):
+    if path == obj['path'] and 'elf' in obj:
+        print(path,obj['sha256'],obj['elf']['search'],obj['components'][-1])
 print('UNARMED', intent['fence'])
 print('Pinned runtime objects',len(release['runtime_files']))
 print('Original token',intent['token'])
@@ -39,6 +48,24 @@ PY
 ```
 
 The helper supports `inspect` for master-only static observations and `plan` to recheck an already staged release. `prepare` builds once, then performs a plan. It uses the existing static library directory `$HOME/apps/glibc-static-2.12-1.209.el6/usr/lib64`, the absolute site mpicc wrapper, and read-only qstat and qacct queries. It does not call qsub. The output includes the fresh budget, audit path, exact proposed argv, release hash and plan hash. Keep the audit and all private runtime paths local. A STOP requires investigation of that issue. Preserve partial builds, evidence, and any armed fence. Never execute the printed argv manually.
+
+## Compiler and ELF review
+
+Keep the earlier ICC failures, private `build-*` directories and `gcc-check.FWIiskMS/mpi-witness` intact. Preparation uses a fresh private staging directory and publishes `bin` once. An existing `bin` is revalidated in place. A stale or incompatible release must stop. Do not delete a directory, regenerate the draft or replace the binary to force a match.
+
+Only compiler subprocesses get `OMPI_CC=/usr/bin/gcc`, `LD_LIBRARY_PATH=/opt/intel/composer_xe_2013_sp1.3.174/compiler/lib/intel64`, `LC_ALL=C` and `PATH=/usr/bin:/bin` as their build environment. The independent runtime library policy still applies. Review `bin/compiler.json` against the release's compiler record and `bin/compiler.txt` for the wrapper expansion. Expect GCC 4.4.7, the original absolute mpicc wrapper, the canonical executable paths and hashes, the exact compilation arguments, source SHA-256 `f53f7d4a926526d4dc0a4b8ea05f4ab3c52e9bd4576cfe29ae19386fd1aaa06f` and the verified binary digest above. The build argv retains its original staging path.
+
+Check the five canonical records printed above under `/opt/mpi/intel-14.0.3/openmpi-1.10.7/lib`. Each must have a single RPATH to that directory and protected ownership. The master measures each SHA-256 during preparation. Review those values locally before relying on this release.
+
+- `libmpi.so.12.0.7`
+- `libmpi_mpifh.so.12.0.1`
+- `libmpi_usempi_ignore_tkr.so.6.2.0`
+- `libmpi_usempif08.so.11.1.1`
+- `libopen-rte.so.12.0.4`
+
+RPATH alone can precede the library environment and apply transitively. On the private witness both tags must be present. RUNPATH supersedes that object's RPATH and applies only to direct dependencies after the library environment. The master requires a unique canonical target and digest for each dependency. It does not simulate loader precedence by flattening the search path. A later node check uses the pinned glibc loader's actual selections, the recursive dependency graph, measured runtime maps and before/after file checks. The five master records do not establish that all five are loaded on a rank. Other ELF objects retain their prior search restrictions. The default bootstrap validator remains strict.
+
+Stop after the unarmed plan. Preserve the reported operand, canonical target and validation error if any check fails. Do not repeat bootstrap, environment or Bash diagnostics.
 
 ## Evidence-bound transition
 

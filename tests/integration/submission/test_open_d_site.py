@@ -287,3 +287,40 @@ def test_bash_entry_rejects_writable_or_divergent_cwd(site,tmp_path,monkeypatch)
     tmp_path.chmod(0o770)
     with pytest.raises(InputError,match='OPEN_D_CWD_CHANGED'):
         site.check_bash_entry(env,str(tmp_path),'7',ident)
+
+
+@pytest.mark.parametrize('library',[
+    'libmpi.so.12.0.7','libmpi_mpifh.so.12.0.1','libmpi_usempi_ignore_tkr.so.6.2.0',
+    'libmpi_usempif08.so.11.1.1','libopen-rte.so.12.0.4'])
+def test_exact_mpi_dso_search_layout(site,library):
+    path = site.MPI_LIB+'/'+library
+    rpath = (15,'RPATH','['+site.MPI_LIB+']')
+    runpath = (29,'RUNPATH','['+site.MPI_LIB+']')
+    elf = site.dynamic_tags(table(rpath),path)
+    assert elf['search'] == [dict(tag='RPATH',components=[site.MPI_LIB])]
+    assert 'down the dependency chain' in elf['scope']
+    for name,tags in ((path,()),(path,(runpath,)),(path,(rpath,runpath)),('/other/'+library,(rpath,))):
+        with pytest.raises(InputError,match='OPEN_D_ELF_TAG_SET'):
+            site.dynamic_tags(table(*tags),name)
+
+
+def test_dual_tags_only_on_reviewed_private_witness(site,tmp_path,monkeypatch):
+    monkeypatch.setenv('HOME',str(tmp_path))
+    root = tmp_path/'AI-Chem-runtime/evidence/step1-3-d/open-d-mpi-rehearsal-v1'
+    path = str(root/'bin/mpi-witness')
+    tags = [(29,'RUNPATH','['+site.MPI_LIB+']'),(15,'RPATH','['+site.MPI_LIB+']')]
+    digest = 'f0151dc7cc921d6b0873aed1dcebdcb8fc66022a4b09591e4ec3652a5558a13f'
+    elf = site.dynamic_tags(table(*tags),path,witness_digest=digest)
+    assert [row['tag'] for row in elf['search']] == ['RUNPATH','RPATH']
+    assert 'direct dependencies only' in elf['scope']
+    for wrong,pin in (('/tmp/mpi-witness',digest),(path,'1'*64)):
+        with pytest.raises(InputError,match='OPEN_D_WITNESS_SCOPE'):
+            site.dynamic_tags(table(*tags),wrong,witness_digest=pin)
+    for records,pin in ((tags,None),(tags[:1],digest),(tags[1:],digest),(tags+tags,digest)):
+        with pytest.raises(InputError,match='OPEN_D_ELF_TAG_SET'):
+            site.dynamic_tags(table(*records),path,witness_digest=pin)
+    for bad in ('relative',site.MPI_LIB+':',':'+site.MPI_LIB,site.MPI_LIB+':/lib64'):
+        with pytest.raises(InputError,match='OPEN_D_ELF_SEARCH_DIRECTORY'):
+            site.dynamic_tags(table(tags[0],(15,'RPATH','['+bad+']')),path,witness_digest=digest)
+    with pytest.raises(InputError,match='OPEN_D_DYNAMIC_TAG'):
+        site.dynamic_tags(table(*tags,(0x6ffeeeee,'unknown','0')),path,witness_digest=digest)

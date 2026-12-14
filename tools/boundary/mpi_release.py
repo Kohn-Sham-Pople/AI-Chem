@@ -23,7 +23,7 @@ from ai_chem_input.submission.sge import command, command_digest
 SITE = '74cf5eff01c33a5682745afe24b1575b2a08050280e01bb9bfe8bf0fae04d9f3'
 DRAFT = '181841d6628138e6e55b619e563f30fac46fcb856995d303565bdbe33ce711e8'
 TOKEN = '367e645d9d1e4c94b00108bbab7fab7c'
-WITNESS = 'f53f7d4a926526d4dc0a4b8ea05f4ab3c52e9bd4576cfe29ae19386fd1aaa06f'
+WITNESS = site.WITNESS_SOURCE
 TOOLS = Path(__file__).resolve().parent
 BASE = Path.home()/'AI-Chem-runtime/evidence/step1-3-d'
 ROOT = BASE/'open-d-mpi-rehearsal-v1'
@@ -52,6 +52,7 @@ def original(profile):
     current = site.dossier(CANDIDATE)
     for name in (site.MPI,site.VASP):
         obj = current['objects'][name]
+        require('issue' not in obj,'MPI_MASTER_ELF',obj.get('detail',name))
         old = saved['objects'][name]
         rows = [{k:v for k,v in r.items() if k != 'effective_writable'} for r in obj['components']]
         require(rows == old['components'] and obj['sha256'] == old['sha256'] and obj['elf'] == old['elf'],
@@ -120,6 +121,36 @@ def header(root,python,pins):
     return ('\n'.join(lines)+'\n};\n').encode()
 
 
+def compiler_identity(path):
+    with site.operand_context(path):
+        target = boundary.protected_target(path)
+        return dict(path=str(path),canonical=str(target),sha256=inspect(target)['sha256'])
+
+
+def compile_witness(stage):
+    source = TOOLS/'open_d_mpi_probe.c'
+    site.checked_bytes(source,WITNESS)
+    witness = stage/'mpi-witness'
+    env = integrity.compiler_environment()
+    wrapper = compiler_identity(integrity.MPICC)
+    gcc = compiler_identity(env['OMPI_CC'])
+    version = subprocess.check_output([gcc['path'],'-dumpversion'],env=env,timeout=10).decode('ascii').strip()
+    require(version == '4.4.7','MPI_GCC_VERSION',version)
+    show = subprocess.check_output([wrapper['path'],'-show'],env=env,timeout=10)
+    f.save(stage/'compiler.txt',show)
+    require(show.split()[:1] == [os.fsencode(gcc['path'])],'MPI_WRAPPER_COMPILER',repr(show))
+    argv = [wrapper['path'],*integrity.WITNESS_FLAGS,str(source),'-o',str(witness)]
+    subprocess.run(argv,env=env,check=True,umask=0o077)
+    site.checked_bytes(source,WITNESS)
+    require(wrapper == compiler_identity(wrapper['path']) and gcc == compiler_identity(gcc['path']),
+            'MPI_COMPILER_CHANGED')
+    record = dict(wrapper=wrapper,gcc=gcc,version=version,show=show.decode('ascii'),argv=argv,
+                  environment=env,source_sha256=WITNESS,binary_sha256=inspect(witness)['sha256'])
+    f.save(stage/'compiler.json',canonical(record))
+    integrity.check_compiler(record,witness)
+    return record
+
+
 def build(policy,runtime):
     stage = Path(tempfile.mkdtemp(dir=ROOT,prefix='build-'))
     src = private_dir(stage/'src')
@@ -139,14 +170,13 @@ def build(policy,runtime):
     subprocess.run(['cc','-std=c99','-Wall','-Wextra','-Werror','-static','-L'+str(static),'-I'+str(stage),
                     str(TOOLS/'mpi_entry.c'),'-o',str(entry)],env=dict(os.environ,LIBRARY_PATH=str(static)),check=True)
     boundary.elf_interpreter(entry,static=True)
-    compiler = Path(site.MPI).with_name('mpicc')
-    boundary.protected_target(compiler)
-    f.save(stage/'compiler.txt',subprocess.check_output([str(compiler),'-show']))
     witness = stage/'mpi-witness'
-    subprocess.run([str(compiler),'-std=c99','-O0','-Wall',str(TOOLS/'open_d_mpi_probe.c'),'-o',str(witness)],check=True)
+    with site.operand_context(witness):
+        provenance = compile_witness(stage)
     def pin(path):
         return dict(path=str(ROOT/'bin'/path.name),sha256=inspect(path)['sha256'])
-    result = dict(entry=pin(entry),witness=pin(witness),python_pins=pins,**integrity.inventory(witness,policy))
+    result = dict(entry=pin(entry),witness=pin(witness),python_pins=pins,compiler=provenance,
+                  **integrity.inventory(witness,policy,provenance))
     f.save(stage/'build.json',canonical(result))
     require(not os.path.lexists(ROOT/'bin'),'MPI_BUILD_EXISTS')
     stage.rename(ROOT/'bin')
@@ -165,8 +195,14 @@ def deployment(profile,policy,runtime,prepare):
                 'MPI_SOURCE_CHANGED')
     entry = boundary.verify_pin(built['entry'],owners=(0,1078))
     boundary.elf_interpreter(entry,static=True)
-    witness = boundary.verify_pin(built['witness'],owners=(0,1078))
+    with site.operand_context(built['witness']['path']):
+        witness = boundary.verify_pin(built['witness'],owners=(0,1078))
     require(entry == ROOT/'bin/rehearsal-entry' and witness == ROOT/'bin/mpi-witness','MPI_BUILD_PATH')
+    integrity.verify_witness(built)
+    provenance = built['compiler']
+    require(provenance['argv'][4] == str(TOOLS/'open_d_mpi_probe.c') and
+            provenance['wrapper'] == compiler_identity(integrity.MPICC) and
+            provenance['gcc'] == compiler_identity('/usr/bin/gcc'),'MPI_COMPILER_CHANGED')
     integrity.measure(built['runtime_files'])
     st = ROOT.stat()
     client = {key:profile[key] for key in ('qsub_path','qsub_timeout_seconds','sge_client_env')}

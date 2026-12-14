@@ -1,5 +1,6 @@
 """Read-only, non-dispatching overlay for the pinned open_d production candidate."""
 import argparse
+from contextlib import contextmanager
 import errno
 import json
 import os
@@ -27,6 +28,16 @@ CANDIDATE = '6c81571a507cebd797d3c3568175fbf0b70d5f624799bc7b7f19bfafb1b9dbc9'
 SCRIPT = 'c9324f17ec9e1701a05722400812b741acc5f59e3139f807c75216b8b889aee0'
 ORTERUN = str(Path(MPI).with_name('orterun'))
 MPI_LIB = '/opt/mpi/intel-14.0.3/openmpi-1.10.7/lib'
+MPI_RPATH_OBJECTS = frozenset(MPI_LIB+'/'+name for name in (
+    'libmpi.so.12.0.7', 'libmpi_mpifh.so.12.0.1', 'libmpi_usempi_ignore_tkr.so.6.2.0',
+    'libmpi_usempif08.so.11.1.1', 'libopen-rte.so.12.0.4'))
+WITNESS_BINARY = 'f0151dc7cc921d6b0873aed1dcebdcb8fc66022a4b09591e4ec3652a5558a13f'
+WITNESS_SOURCE = 'f53f7d4a926526d4dc0a4b8ea05f4ab3c52e9bd4576cfe29ae19386fd1aaa06f'
+# System V dynamic records, GNU hash, symbol versions and relocation counts.
+# Audit/filter records and unknown extensions receive no search authority.
+DYNAMIC_TAGS = frozenset(range(31)) | {32,33,34,0x6ffffef5,0x6ffffff0,
+                                      0x6ffffff9,0x6ffffffa,0x6ffffffb,0x6ffffffc,
+                                      0x6ffffffd,0x6ffffffe,0x6fffffff}
 INTEL = '/opt/intel/composer_xe_2013_sp1.3.174/compiler/lib/intel64'
 MKL = '/opt/intel/composer_xe_2013_sp1.3.174/mkl/lib/intel64/'
 SITE_HASH = {ORTERUN:'6d486a0cdf9465a934fe9e97574b13682940aa3b13ba2ede88ba32404580548e',
@@ -146,7 +157,26 @@ def numeric_owner(rows):
                 identity_authenticated=False)
 
 
-def dynamic_tags(output, target):
+@contextmanager
+def operand_context(operand):
+    try:
+        yield
+    except (InputError,OSError,ValueError,subprocess.SubprocessError) as exc:
+        code = getattr(exc,'code','OPEN_D_ELF_INSPECTION')
+        detail = getattr(exc,'field',str(exc))
+        message = f'operand={operand} canonical={os.path.realpath(operand)} {detail}'
+        raise InputError(code,message.strip(),getattr(exc,'exit_code',3)) from exc
+
+
+def check_witness_target(target,digest):
+    path = Path(target)
+    root = Path.home()/'AI-Chem-runtime/evidence/step1-3-d/open-d-mpi-rehearsal-v1'
+    require(digest == WITNESS_BINARY and path.parent.parent == root and path.name == 'mpi-witness'
+            and (path.parent.name == 'bin' or re.fullmatch(r'build-[a-z0-9_]{8}',path.parent.name)),
+            'OPEN_D_WITNESS_SCOPE',str(path))
+
+
+def dynamic_tags(output, target, *, witness_digest=None):
     """Consume numeric GNU readelf tags under LC_ALL=C. Keep tag and component order."""
     header = re.findall(r'Dynamic section at offset .* contains (\d+) entries:',output)
     records = re.findall(r'^\s*(0x[0-9a-fA-F]+)\s+\([^\n]*?\)([^\n]*)$',output,re.M)
@@ -157,6 +187,7 @@ def dynamic_tags(output, target):
     for tag,description in records:
         tag = int(tag,16)
         require(tag not in (0x6ffffefa,0x6ffffefb,0x6ffffefc,0x7ffffffd,0x7fffffff),'OPEN_D_ELF_AUDIT_FILTER')
+        require(tag in DYNAMIC_TAGS,'OPEN_D_DYNAMIC_TAG',hex(tag))
         if tag in (1,15,29):
             match = re.fullmatch(r'[^\[\]]*\[([^\[\]]*)\]\s*',description)
             require(match,'OPEN_D_DYNAMIC_STRING')
@@ -166,17 +197,33 @@ def dynamic_tags(output, target):
                 needed.append(value)
             else:
                 parts = value.split(':')
-                require(parts == [MPI_LIB],'OPEN_D_ELF_SEARCH_DIRECTORY')
+                require(parts == [MPI_LIB],'OPEN_D_ELF_SEARCH_DIRECTORY',repr(parts))
                 search.append(dict(tag='RPATH' if tag == 15 else 'RUNPATH',components=parts))
-    expected = {ORTERUN:['RPATH'], VASP:['RPATH','RUNPATH']}.get(target,[])
-    require(sorted(row['tag'] for row in search) == expected,'OPEN_D_ELF_TAG_SET')
-    semantics = {ORTERUN:'RPATH precedes LD_LIBRARY_PATH and may apply down the dependency chain',
-                 VASP:'RUNPATH supersedes RPATH; follows LD_LIBRARY_PATH for direct dependencies only'}
-    return dict(needed=needed,search=search,scope=semantics.get(target,'no object-local search tags'))
+    if witness_digest is not None:
+        check_witness_target(target,witness_digest)
+    rpath_only = target == ORTERUN or target in MPI_RPATH_OBJECTS
+    expected = []
+    scope = 'no object-local search tags'
+    if rpath_only:
+        expected = ['RPATH']
+        scope = 'RPATH precedes LD_LIBRARY_PATH and may apply down the dependency chain'
+    elif target == VASP or witness_digest is not None:
+        expected = ['RPATH','RUNPATH']
+        scope = 'RUNPATH supersedes RPATH; follows LD_LIBRARY_PATH for direct dependencies only'
+    observed = [row['tag'] for row in search]
+    require(sorted(observed) == expected,'OPEN_D_ELF_TAG_SET',
+            f'target={target} expected={expected} observed={observed}')
+    return dict(needed=needed,search=search,scope=scope)
 
 
-def sample_elf(operand):
-    target,rows = chain(operand)
+def sample_elf(operand, *, witness_digest=None):
+    operand = str(operand)
+    with operand_context(operand):
+        target,rows = chain(operand)
+        return _sample_elf(operand,target,rows,witness_digest)
+
+
+def _sample_elf(operand,target,rows,witness_digest):
     require(rows[-1]['kind'] == stat.S_IFREG and not rows[-1]['mode'] & 0o6022,'OPEN_D_SITE_MODE')
     try:
         os.getxattr(target,'security.capability')
@@ -189,24 +236,31 @@ def sample_elf(operand):
         ident = f.read(20)
     require(ident.startswith(b'\x7fELF\x02\x01\x01') and ident[18:20] == b'\x3e\x00','OPEN_D_ELF_ARCH')
     before = inspect(target)
-    if target in SITE_HASH or operand in (MPI,VASP):
+    if witness_digest is not None:
+        check_witness_target(target,witness_digest)
+        require(target == operand and rows[-1]['uid'] == os.geteuid() == 1078
+                and rows[-1]['mode'] == 0o700 and before['sha256'] == witness_digest,
+                'OPEN_D_WITNESS_PIN',before['sha256'])
+        boundary.trusted_path(target,(0,1078))
+    elif target in SITE_HASH or operand in (MPI,VASP):
         require(operand in (MPI,ORTERUN,VASP) and target == (VASP if operand == VASP else ORTERUN) and
                 before['sha256'] == SITE_HASH[target] and rows[-1]['uid'] == rows[-1]['gid'] == 0 and
                 rows[-1]['mode'] == 0o755,'OPEN_D_SITE_EXECUTABLE')
     tool = boundary.protected_target('/usr/bin/readelf')
     result = subprocess.run([str(tool),'-W','-l','-d',target],cwd='/',env={'LC_ALL':'C'},stdin=subprocess.DEVNULL,
                             capture_output=True,timeout=15)
-    require(result.returncode == 0 and not result.stderr,'OPEN_D_READELF',target)
+    require(result.returncode == 0 and not result.stderr,'OPEN_D_READELF',
+            f'rc={result.returncode} stderr={result.stderr[:512]!r}')
     output = result.stdout.decode('ascii')
-    elf = dynamic_tags(output,target)
+    elf = dynamic_tags(output,target,witness_digest=witness_digest)
     elf['interpreters'] = re.findall(r'\[Requesting program interpreter: ([^\]]+)\]',output)
-    if operand in (MPI,VASP):
+    if operand in (MPI,VASP) or witness_digest is not None:
         require(elf['interpreters'] == ['/lib64/ld-linux-x86-64.so.2'],'OPEN_D_INTERPRETER')
     require(chain(operand) == (target,rows) and inspect(target) == before,'OPEN_D_SITE_CHANGED')
     risk = None
     if operand == VASP:
         risk = numeric_owner(rows)
-    else:
+    elif witness_digest is None:
         ownership(rows,operand,None)
     return dict(operand=operand,canonical=target,components=rows,sha256=before['sha256'],
                 elf=elf,third_party=risk)
@@ -244,7 +298,7 @@ def dossier(path):
         try:
             objects[name] = sample_elf(name)
         except (InputError,OSError,KeyError,ValueError,subprocess.TimeoutExpired) as exc:
-            objects[name] = dict(issue=getattr(exc,'code',type(exc).__name__))
+            objects[name] = dict(issue=getattr(exc,'code',type(exc).__name__),detail=str(exc))
     directories = {}
     for name in (INTEL,MKL,MPI_LIB):
         target,rows = chain(name)
@@ -390,6 +444,22 @@ def node_prerequisites(plan, review, token):
     return scope,loader,cache,libs
 
 
+def pinned_dependency(operand, pin):
+    obj = sample_elf(operand)
+    require(dict(path=obj['canonical'],sha256=obj['sha256']) == pin,'OPEN_D_NODE_LIBRARY_PINS',
+            f"operand={operand} canonical={obj['canonical']} sha256={obj['sha256']} expected={pin}")
+    return obj
+
+
+def loader_objects(stdout,role,manifest,elf,loader):
+    names,_ = boundary.loader_listing(stdout)
+    require(names.keys() == manifest.keys(),'OPEN_D_NODE_LIBRARY_PINS',
+            f"operand={role} differing names={sorted(names.keys() ^ manifest.keys())}")
+    objects = {name:pinned_dependency(path,manifest[name]) for name,path in names.items()}
+    check_closure(stdout,objects,elf,loader)
+    return objects
+
+
 def node_evidence(plan, review, captures, token):
     scope,loader,cache,libs = node_prerequisites(plan,review,token)
     require(captures['allocation'] == scope and captures['cache_sha256'] == cache['sha256'],
@@ -414,11 +484,7 @@ def node_evidence(plan, review, captures, token):
         stdout = checked_bytes(capture['stdout'],capture['stdout_sha256'])
         trace = checked_bytes(capture['stderr'],capture['stderr_sha256']).decode('ascii')
         require('find library=' in trace and 'trying file=' in trace,'OPEN_D_LOADER_TRACE')
-        names,_ = boundary.loader_listing(stdout)
-        objects = {name:sample_elf(path) for name,path in names.items()}
-        check_closure(stdout,objects,elf,loader)
-        require({name:dict(path=obj['canonical'],sha256=obj['sha256']) for name,obj in objects.items()}
-                == review['closures'][role],'OPEN_D_NODE_LIBRARY_PINS')
+        objects = loader_objects(stdout,role,review['closures'][role],elf,loader)
         result[role] = dict(executable=elf,closure=objects,loader_stdout_sha256=sha256(stdout),
                             search_trace_sha256=capture['stderr_sha256'],
                             search_attempts=re.findall(r'trying file=([^\n]+)',trace))
@@ -488,8 +554,10 @@ def acquire(plan, review, token):
         available = set(manifest) | {'ld-linux-x86-64.so.2'}
         require(set(executable['elf']['needed']) <= available,'OPEN_D_NODE_NEEDED')
         for pin in manifest.values():
-            path = boundary.verify_pin(pin)
-            require(set(sample_elf(str(path))['elf']['needed']) <= available,'OPEN_D_NODE_NEEDED')
+            with operand_context(pin['path']):
+                path = boundary.verify_pin(pin)
+            obj = pinned_dependency(str(path),pin)
+            require(set(obj['elf']['needed']) <= available,'OPEN_D_NODE_NEEDED',str(path))
     candidates = search_inventory(review['closures'])
     (dest/'search-inventory.json').write_bytes(canonical(candidates))
     for role in (MPI,VASP):
@@ -566,8 +634,8 @@ def rank_evidence(plan, review, captures, token):
             raw = checked_bytes(path,context['rank_sha256'][str(i)])
             row = rank_snapshot(raw,case,i,scope,libs['post_script'])
             mapped = row.pop('maps')
-            require(str(binary) in mapped and any(re.fullmatch(r'libmpi\.so(?:\.[0-9]+)*',Path(k).name)
-                    for k in mapped),'OPEN_D_RANK_EXECUTABLE')
+            require(str(binary) in mapped and MPI_LIB+'/libmpi.so.12.0.7' in mapped,
+                    'OPEN_D_RANK_EXECUTABLE')
             for name,identity in mapped.items():
                 require(all_maps.setdefault(name,identity) == identity,'OPEN_D_RANK_MAP_CHANGED')
             rows[i] = row
