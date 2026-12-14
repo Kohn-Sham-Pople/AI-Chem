@@ -59,6 +59,8 @@ BODY = ('export COMPILE_LIB='+INTEL, 'export MKL_LIB='+MKL,
         'export LD_LIBRARY_PATH=$COMPILE_LIB:$MKL_LIB:$LD_LIBRARY_PATH',
         'cd $SGE_O_WORKDIR', MPI+' -np $NSLOTS -machinefile $TMPDIR/machines '+VASP)
 JOBS = ('39612','39639','39657','39663','39669','39676','39677','39682')
+MPI_ROOT = 'open-d-mpi-rehearsal-v1'
+MPI_RECOVERY_ROOT = 'open-d-mpi-rehearsal-after-39913'
 STRICT = dict(dispatch_allowed=False,scientific_gate='PENDING')
 
 
@@ -146,11 +148,11 @@ def chain(name):
     return str(current),rows
 
 
-def ownership(rows, operand, users_gid):
+def ownership(rows, operand, users_gid, *, installer_uid=521):
     for r in rows:
         installer = operand == VASP and r['path'] in INSTALLER_DIRS
         if installer:
-            require(r['uid'] == 521 and r['gid'] == users_gid and r['kind'] == stat.S_IFDIR
+            require(r['uid'] == installer_uid and r['gid'] == users_gid and r['kind'] == stat.S_IFDIR
                     and r['mode'] == 0o755,'OPEN_D_INSTALLER_SCOPE')
         else:
             require(r['uid'] == 0,'OPEN_D_SITE_OWNER',r['path'])
@@ -160,11 +162,13 @@ def ownership(rows, operand, users_gid):
                     'OPEN_D_SITE_MODE',r['path'])
 
 
-def numeric_owner(rows):
+def numeric_owner(rows, *, node=False):
     observed = [r for r in rows if r['path'] in INSTALLER_DIRS]
     require([r['path'] for r in observed] == list(INSTALLER_DIRS),'OPEN_D_INSTALLER_SCOPE')
-    ownership(rows,VASP,observed[0]['gid'])
-    return dict(uid=521,gid=observed[0]['gid'],directories=list(INSTALLER_DIRS),
+    uid = observed[0]['uid'] if node else 521
+    require(not node or uid != os.geteuid(), 'OPEN_D_INSTALLER_SCOPE')
+    ownership(rows,VASP,observed[0]['gid'],installer_uid=uid)
+    return dict(uid=uid,gid=observed[0]['gid'],directories=list(INSTALLER_DIRS),
                 risk='Directory owner can replace entries between integrity measurements',
                 identity_authenticated=False)
 
@@ -182,8 +186,9 @@ def operand_context(operand):
 
 def check_witness_target(target,digest):
     path = Path(target)
-    root = Path.home()/'AI-Chem-runtime/evidence/step1-3-d/open-d-mpi-rehearsal-v1'
-    require(digest == WITNESS_BINARY and path.parent.parent == root and path.name == 'mpi-witness'
+    root = Path.home()/'AI-Chem-runtime/evidence/step1-3-d'
+    require(digest == WITNESS_BINARY and path.parent.parent in (root/MPI_ROOT,root/MPI_RECOVERY_ROOT)
+            and path.name == 'mpi-witness'
             and (path.parent.name == 'bin' or re.fullmatch(r'build-[a-z0-9_]{8}',path.parent.name)),
             'OPEN_D_WITNESS_SCOPE',str(path))
 
@@ -233,14 +238,14 @@ def dynamic_tags(output, target, *, witness_digest=None):
     return dict(needed=needed,search=search,scope=scope)
 
 
-def sample_elf(operand, *, witness_digest=None):
+def sample_elf(operand, *, witness_digest=None, node_ownership=False):
     operand = str(operand)
     with operand_context(operand):
         target,rows = chain(operand)
-        return _sample_elf(operand,target,rows,witness_digest)
+        return _sample_elf(operand,target,rows,witness_digest,node_ownership)
 
 
-def _sample_elf(operand,target,rows,witness_digest):
+def _sample_elf(operand,target,rows,witness_digest,node_ownership):
     require(rows[-1]['kind'] == stat.S_IFREG and not rows[-1]['mode'] & 0o6022,'OPEN_D_SITE_MODE')
     try:
         os.getxattr(target,'security.capability')
@@ -276,7 +281,7 @@ def _sample_elf(operand,target,rows,witness_digest):
     require(chain(operand) == (target,rows) and inspect(target) == before,'OPEN_D_SITE_CHANGED')
     risk = None
     if operand == VASP:
-        risk = numeric_owner(rows)
+        risk = numeric_owner(rows,node=node_ownership)
     elif witness_digest is None:
         ownership(rows,operand,None)
     return dict(operand=operand,canonical=target,components=rows,sha256=before['sha256'],
@@ -407,10 +412,21 @@ def bound_fence(review, token, scope):
     """Read the site Controller's durable intent. The review predates the fence."""
     root = Path(review['draft']).parent
     draft = loads(checked_bytes(root/'intent.draft.json',review['draft_sha256']))
-    require(Path(review['draft']) == root/'intent.draft.json' and root.name == 'open-d-mpi-rehearsal-v1' and
-            draft['leg'] == 'open-d-mpi-v1' and Path(draft['fence']).name == 'node134-field-v1-open-d-mpi-v1.fence' and
-            draft['dispatch_allowed'] is False and draft['scientific_gate'] == 'PENDING' and draft['token'] == token and draft['candidate_sha256'] == CANDIDATE and
-            set(draft['history']) == set(JOBS),'OPEN_D_DRAFT_ID')
+    from ai_chem_input.submission import field
+    leg = review.get('leg',field.MPI_LEG)
+    recovery = leg == field.MPI_RECOVERY_LEG
+    require(leg in (field.MPI_LEG,field.MPI_RECOVERY_LEG) and
+            Path(review['draft']) == root/'intent.draft.json' and
+            root.name == (MPI_RECOVERY_ROOT if recovery else MPI_ROOT) and
+            draft['leg'] == leg and Path(draft['fence']).name == f'node134-field-v1-{leg}.fence' and
+            draft['dispatch_allowed'] is False and draft['scientific_gate'] == 'PENDING' and
+            draft['token'] == token and draft['candidate_sha256'] == CANDIDATE and
+            set(draft['history']) == (set(JOBS) | ({'39913'} if recovery else set())), 'OPEN_D_DRAFT_ID')
+    if recovery:
+        require(review['execution_scope'] == 'mpi-only' and review['prior_failure'] == draft['history']['39913']
+                and scope['job'] != '39913','OPEN_D_RECOVERY_BINDING')
+        previous = Path(draft['fence']).with_name(f'node134-field-v1-{field.MPI_LEG}.fence')
+        checked_bytes(previous,review['prior_failure']['fence_sha256'])
     fence = loads(read_small(draft['fence']))
     require(fence['token'] == token and fence['root'] == str(root) and
             fence['draft_sha256'] == review['draft_sha256'] and
@@ -419,10 +435,7 @@ def bound_fence(review, token, scope):
             fence['rqs_sha256'] == review['rqs_sha256'] and fence['dialect_sha256'] == review['dialect_sha256']
             and fence['terminal_jobs'] == draft['history'],
             'OPEN_D_ACQUISITION_FENCE')
-    a = fence['admission']
-    require(a['permitted'] is True and a['cap'] == 320 and a['S_requested'] == 32 and
-            all(type(a[k]) is int and a[k] >= 0 for k in ('S_seen','S_unseen'))
-            and a['S_seen']+a['S_unseen']+32 <= 320,'OPEN_D_ADMISSION')
+    check_fence_admission(fence)
     from ai_chem_input.submission.sge import command, command_digest
     argv = rehearsal_argv(review)
     spec = command(review['client'],'qsub',root,argv[1:])
@@ -433,9 +446,28 @@ def bound_fence(review, token, scope):
             'OPEN_D_ACQUISITION_ENTRY')
 
 
+def check_fence_admission(fence):
+    a = fence['admission']
+    require(a['permitted'] is True and a['cap'] == 320 and a['S_requested'] == 32 and
+            all(type(a[k]) is int and a[k] >= 0 for k in ('S_seen','S_unseen'))
+            and a['S_seen']+a['S_unseen']+32 <= 320,'OPEN_D_ADMISSION')
+
+
 def portable_components(rows):
     # Master and execution nodes can mount identical bytes on different devices.
     return [{k:v for k,v in row.items() if k not in ('device','inode')} for row in rows]
+
+
+def execution_roles(review):
+    scope = review.get('execution_scope')
+    require(scope in (None,'mpi-only','production'),'OPEN_D_PROBE_SCOPE')
+    return (MPI,) if scope == 'mpi-only' else (MPI,VASP)
+
+
+def node_executable(operand, review):
+    if operand == VASP and review.get('execution_scope') == 'production':
+        return sample_elf(operand,node_ownership=True)
+    return sample_elf(operand)
 
 
 def node_prerequisites(plan, review, token):
@@ -454,8 +486,8 @@ def node_prerequisites(plan, review, token):
     libs = library_environment(INTEL)
     for directory in libs['components']+[MPI_LIB]:
         require(boundary.protected_target(directory).is_dir(),'OPEN_D_NODE_DIRECTORY')
-    for role in (MPI,VASP):
-        obj = sample_elf(role)
+    for role in execution_roles(review):
+        obj = node_executable(role,review)
         require(portable_components(obj['components']) == review['components'][role],
                 'OPEN_D_PATH_IDENTITY_CHANGED',role)
     return scope,loader,cache,libs
@@ -483,10 +515,10 @@ def node_evidence(plan, review, captures, token):
             'OPEN_D_CAPTURE_SCOPE')
     require(sha256(canonical(search_inventory(review['closures']))) == captures['inventory_sha256'],
             'OPEN_D_SEARCH_LAYOUT_CHANGED')
-    require(set(captures['probes']) == set(review['closures']) == {MPI,VASP},'OPEN_D_PROBE_SCOPE')
+    require(set(captures['probes']) == set(review['closures']) == set(execution_roles(review)),'OPEN_D_PROBE_SCOPE')
     result = {}
-    for role in (MPI,VASP):
-        elf = sample_elf(role)
+    for role in execution_roles(review):
+        elf = node_executable(role,review)
         capture = captures['probes'][role]
         require(capture['argv'] == [loader,'--list',role] and capture['cwd'] == os.getcwd() and
                 capture['returncode'] == 0 and capture['env'] ==
@@ -563,9 +595,9 @@ def acquire(plan, review, token):
     captures = dict(allocation=scope,cache_sha256=cache['sha256'],probes={})
     # Before loading, check reviewed objects and their DT_NEEDED graph. The
     # operator must separately review the active cache and possible alternatives.
-    require(set(review['closures']) == {MPI,VASP},'OPEN_D_PROBE_SCOPE')
-    for role in (MPI,VASP):
-        executable = sample_elf(role)
+    require(set(review['closures']) == set(execution_roles(review)),'OPEN_D_PROBE_SCOPE')
+    for role in execution_roles(review):
+        executable = node_executable(role,review)
         manifest = review['closures'][role]
         require(isinstance(manifest,dict) and manifest,'OPEN_D_NODE_LIBRARY_PINS')
         available = set(manifest) | {'ld-linux-x86-64.so.2'}
@@ -577,7 +609,7 @@ def acquire(plan, review, token):
             require(set(obj['elf']['needed']) <= available,'OPEN_D_NODE_NEEDED',str(path))
     candidates = search_inventory(review['closures'])
     (dest/'search-inventory.json').write_bytes(canonical(candidates))
-    for role in (MPI,VASP):
+    for role in execution_roles(review):
         argv = [loader,'--list',role]
         env = dict(LC_ALL='C',LD_DEBUG='libs',LD_LIBRARY_PATH=libs['post_script'])
         record = dict(argv=argv,env=env,cwd=os.getcwd(),returncode=None)
@@ -671,16 +703,18 @@ def rank_evidence(plan, review, captures, token):
                 independent_termination='SEPARATE_WAIT_RECEIPTS_REQUIRED',**STRICT)
 
 
-def reconcile(profile,root):
+def reconcile(profile,root,*,recovery=False,collect=False):
     """Caller holds the shared lock. A terminal scheduler job retains its acceptance decision."""
     from ai_chem_input.paths import private_dir
     from ai_chem_input.submission import field
     import field_diagnostic as diag
-    require(not os.path.lexists(field.fence_path(profile,field.MPI_LEG)),'FIELD_ALREADY_ARMED')
+    active_leg = field.MPI_RECOVERY_LEG if recovery else field.MPI_LEG
+    armed = os.path.lexists(field.fence_path(profile,active_leg))
+    require(armed if collect else not armed,'FIELD_COLLECTION_FENCE' if collect else 'FIELD_ALREADY_ARMED')
     legs = ('script',field.DIAGNOSTIC_LEG,field.BOOTSTRAP_LEG,field.RECOVERY_LEG,field.PERMISSION_LEG,
             field.WAIT_LEG,field.ENV_LEG,field.WAIT_RECOVERY_LEG)
     for other in field.FIELD_LEGS:
-        if other not in legs:
+        if other not in legs and not (recovery and other == field.MPI_LEG) and not (collect and other == active_leg):
             field.guard_field_leg(profile,other)
     private_dir(root)
     audit = Path(tempfile.mkdtemp(prefix='plan-review-',dir=root))

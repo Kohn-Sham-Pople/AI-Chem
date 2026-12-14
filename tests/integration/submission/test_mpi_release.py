@@ -201,7 +201,7 @@ def test_master_to_node_fence_binding(mpi,tmp_path,monkeypatch):
 
 def test_production_requires_all_rank_maps_and_stable_numeric_owner(mpi,monkeypatch):
     site = mpi.release.site
-    rows = [dict(path=p,uid=521,gid=100,mode=0o755,kind=0o040000,effective_writable=False)
+    rows = [dict(path=p,uid=523,gid=101,mode=0o755,kind=0o040000,effective_writable=False)
             for p in site.INSTALLER_DIRS]
     before = {site.VASP:dict(components=rows,sha256=site.SITE_HASH[site.VASP]),
               site.MPI:dict(sha256=site.SITE_HASH[site.ORTERUN])}
@@ -209,10 +209,11 @@ def test_production_requires_all_rank_maps_and_stable_numeric_owner(mpi,monkeypa
                   rank_map_pins=site.SITE_HASH,closures={k:{'lib':dict(path='/lib64/libc.so.6')} for k in before})
     ranks = [dict(pid=10+i,start_ticks=100,exe=site.VASP,rank=i,maps=site.VASP) for i in range(32)]
     launcher = dict(exe=site.ORTERUN,maps=site.ORTERUN)
-    monkeypatch.setattr(mpi.integrity,'measure',lambda _:before)
+    monkeypatch.setattr(mpi.integrity,'measure',lambda _,**kwargs:before)
     monkeypatch.setattr(mpi.integrity,'verify_maps',lambda raw,pins,seen:{raw.decode(),'/lib64/libc.so.6'})
     result = mpi.integrity.production_integrity(review,before,ranks,launcher)
     assert result['risk']['identity_authenticated'] is False and result['dispatch_allowed'] is False
+    assert (result['risk']['uid'],result['risk']['gid']) == (523,101)
     with pytest.raises(InputError,match='MPI_PRODUCTION_SCOPE'):
         mpi.integrity.production_integrity(review,before,ranks[:-1],launcher)
     monkeypatch.setattr(mpi.integrity,'verify_maps',lambda raw,pins,seen:{raw.decode()})
@@ -471,6 +472,9 @@ def test_mpi_recursive_site_inventory_and_node_loader(mpi,tmp_path,monkeypatch,e
     review = integrity.inventory(witness,dict(dependencies=dict(shell={})),provenance)
     review.update(compiler=provenance,witness=dict(path=str(witness),sha256=digest))
     integrity.verify_witness(review)
+    integrity.mpi_only(dict(review,execution_scope='mpi-only'))
+    assert review['closures'].keys() == {site.MPI}
+    assert site.VASP not in review['runtime_files'] and site.VASP not in review['rank_map_pins']
     assert review['witness_elf']['interpreters'] == ['/lib64/ld-linux-x86-64.so.2']
     assert review['witness_elf']['needed'] == [core]
     needed = (core,leaf) if external else (core,leaf,pal)
@@ -522,3 +526,195 @@ def test_mpi_recursive_site_inventory_and_node_loader(mpi,tmp_path,monkeypatch,e
     witness.write_bytes(data+b'drift')
     with pytest.raises(InputError,match='OPEN_D_WITNESS_PIN.*operand=.*mpi-witness'):
         sample(witness,witness_digest=digest)
+
+
+@pytest.fixture
+def rejected_mpi_job(mpi,tmp_path,monkeypatch):
+    r = mpi.release
+    root = tmp_path/r.site.MPI_ROOT
+    recovery = tmp_path/r.site.MPI_RECOVERY_ROOT
+    recovery.mkdir()
+    (root/'bin/src').mkdir(parents=True)
+    monkeypatch.setattr(r,'ROOT',root)
+    monkeypatch.setattr(r,'RECOVERY_ROOT',recovery)
+    sources = {name:b'# synthetic pinned historical source\n' for name in r.PRIOR_SOURCE}
+    monkeypatch.setattr(r,'PRIOR_SOURCE',{name:sha256(data) for name,data in sources.items()})
+    for name,data in sources.items():
+        (root/'bin/src'/name).write_bytes(data)
+    profile = dict(roots={'lock':str(tmp_path)},qsub_path='/sge/qsub',qsub_timeout_seconds=5,
+                   sge_client_env={},expected_owner={'name':'operator'})
+    history = {job:dict(token=job) for job in r.site.JOBS}
+    release = dict(token=r.TOKEN,draft_sha256=r.DRAFT,client=profile,scratch_cwd=str(root),
+                   job_path=['/bin'],runtime={'cell':'default'},candidate_sha256=r.site.CANDIDATE,
+                   entry={'path':str(root/'bin/rehearsal-entry')},rqs_sha256='1'*64,dialect_sha256='2'*64,
+                   python_pins={str(root/'bin/src'/name):digest for name,digest in r.PRIOR_SOURCE.items()},
+                   **r.site.STRICT)
+    release_digest = sha256(canonical(release))
+    spec = r.spec_for(profile,release)
+    fence = dict(token=r.TOKEN,draft_sha256=r.DRAFT,root=str(root),terminal_jobs=history,
+                 argv=list(spec.argv),command_digest=r.command_digest(spec),release_sha256=release_digest,
+                 rqs_sha256='1'*64,dialect_sha256='2'*64,
+                 admission=dict(cap=320,S_requested=32,S_seen=256,S_unseen=32,permitted=True))
+    fence_path = field.fence_path(profile,r.LEG)
+    fence_path.write_bytes(canonical(fence))
+    issue = f'OPEN_D_INSTALLER_SCOPE:operand={r.site.VASP} canonical={r.site.VASP}'
+    files = {'mpi-release.json':canonical(release),'mpi-start.json':canonical(dict(job=r.JOB,token=r.TOKEN,
+                 release_sha256=release_digest,supervisor=dict(pid=42,start_ticks=3))),
+             'mpi-failure.json':canonical(dict(issue=issue,kind='InputError',**r.site.STRICT)),
+             'joined.log':f'  File "open_d_site.py", line 458, in node_prerequisites\nai_chem_input.errors.InputError: {issue}\n'.encode(),
+             r.LEG+'.id':r.JOB.encode(),r.LEG+'.qsub.stdout':r.JOB.encode()+b'\n',r.LEG+'.qsub.stderr':b''}
+    for name,data in files.items():
+        (root/name).write_bytes(data)
+    accounting = dict(jobnumber=r.JOB,jobname='ac_'+r.TOKEN,owner='operator',qname='all.q',
+                      hostname='node134',granted_pe='mpi_32',slots='32',arid='undefined',failed='0',exit_status='0')
+    calls = []
+    def verify_absent(p,a,j,t):
+        # The historical reconciliation already wrote active.stdout in the
+        # parent audit. Query persistence must use a separate directory.
+        assert a.name == 'job-39913'
+        r.f.save(a/'active.stdout',b'no matching job')
+        calls.append((j,t))
+    monkeypatch.setattr(r.diag,'verify_absent',verify_absent)
+    def query(p,a,kind,args,name):
+        assert (kind,args,name) == ('qacct',['-j',r.JOB],'qacct')
+        return SimpleNamespace(stdout=''.join(f'{k} {v}\n' for k,v in accounting.items()).encode(),
+                               stderr=b'',spawn_status='PROCESS_STARTED',returncode=0,
+                               timed_out=False,output_overflow=False)
+    monkeypatch.setattr(r.diag,'query',query)
+    return SimpleNamespace(r=r,root=root,recovery=recovery,profile=profile,history=history,files=files,
+                           fence=fence_path,accounting=accounting,calls=calls,digest=sha256(canonical(fence)))
+
+
+def test_rejected_mpi_recovery_pins_history_and_is_repeatable(rejected_mpi_job):
+    job = rejected_mpi_job
+    r = job.r
+    args = SimpleNamespace(operation='prepare-recovery',confirm_prior_fence=job.digest)
+    contexts = []
+    for name in ('first','second'):
+        audit = job.recovery/name
+        audit.mkdir()
+        terminal, context = r.recovery_context(job.profile,args,job.history,audit)
+        assert terminal[r.JOB] == context['failure']
+        assert context['failure']['terminal'] is True and context['failure']['acceptance'] == 'REJECTED'
+        assert context['failure']['mpi_witness'] == 'NOT_REACHED'
+        assert context['failure']['supervisor_exit'] == 'NOT_INDEPENDENTLY_OBSERVED'
+        assert context['failure']['exit_status'] == '0'
+        contexts.append(context)
+    assert contexts[0] == contexts[1] and contexts[0]['token'] != r.TOKEN
+    assert job.calls == [(r.JOB,r.TOKEN)]*2
+    assert sha256(job.fence.read_bytes()) == job.digest
+    assert not job.fence.with_suffix('.terminal').exists()
+    assert all((job.root/name).read_bytes() == data for name,data in job.files.items())
+    recovery_fence = field.fence_path(job.profile,r.RECOVERY_LEG)
+    assert recovery_fence != job.fence and not recovery_fence.exists()
+    # Even when competing paths could pass the historical-fence guard, an
+    # armed recovery fence independently blocks their admission.
+    job.fence.with_suffix('.terminal').write_text(job.digest)
+    recovery_fence.write_bytes(b'armed')
+    with pytest.raises(InputError,match='FIELD_REHEARSAL_IN_PROGRESS'):
+        field.guard_live_admission(job.profile)
+    with pytest.raises(InputError,match='FIELD_ALREADY_ARMED'):
+        r.site.reconcile(job.profile,job.recovery,recovery=True)
+    assert recovery_fence.read_bytes() == b'armed'
+
+
+@pytest.mark.parametrize('alteration,code',[
+    ('rank-evidence','MPI_PRIOR_LAUNCH_EVIDENCE'),('failure','MPI_PRIOR_FAILURE'),
+    ('accounting-owner','FIELD_ACCOUNTING_IDENTITY'),('fence','OPEN_D_SITE_PIN'),
+    ('archived-source','OPEN_D_SITE_PIN'),('identity','MPI_PRIOR_JOB_ID'),
+])
+def test_recovery_rejects_changed_predecessor(rejected_mpi_job,alteration,code):
+    job = rejected_mpi_job
+    r = job.r
+    if alteration == 'rank-evidence':
+        (job.root/'rank-evidence').mkdir()
+    elif alteration == 'failure':
+        (job.root/'joined.log').write_bytes(b'scheduler exit 0 only\n')
+    elif alteration == 'accounting-owner':
+        job.accounting['owner'] = 'other'
+    elif alteration == 'fence':
+        job.fence.write_bytes(b'changed')
+    elif alteration == 'archived-source':
+        (job.root/'bin/src/open_d_site.py').write_bytes(b'changed')
+    else:
+        (job.root/(r.LEG+'.id')).write_text('39914')
+    with pytest.raises(InputError,match=code):
+        r.recovery_context(job.profile,SimpleNamespace(operation='prepare-recovery',confirm_prior_fence=job.digest),
+                           job.history,job.recovery)
+    assert not (job.recovery/'intent.draft.json').exists()
+    assert not field.fence_path(job.profile,r.RECOVERY_LEG).exists()
+
+
+def test_recovery_plan_reconciles_and_requires_new_operator_confirmation(rejected_mpi_job,monkeypatch):
+    job = rejected_mpi_job
+    r = job.r
+    job.recovery.chmod(0o700)
+    profile = dict(job.profile,queue_pending_policy='single_job_pilot',worker_budget_seconds=30)
+    monkeypatch.setattr(r.f,'offline_profile',lambda:profile)
+    monkeypatch.setattr(r,'original',lambda _: (dict(history=job.history),{},{}))
+    def historical(p,root,*,recovery,collect):
+        assert recovery and not collect
+        audit = root/('audit-'+str(len(list(root.iterdir()))))
+        audit.mkdir()
+        return job.history,audit
+    monkeypatch.setattr(r.site,'reconcile',historical)
+    def deployment(p,policy,runtime,prepare,*,recovery):
+        return dict(client=p,scratch_cwd=str(job.recovery),token=recovery['token'],
+                    draft_sha256=recovery['draft_sha256'],job_path=['/bin'],runtime={'cell':'default'})
+    monkeypatch.setattr(r,'deployment',deployment)
+    monkeypatch.setattr(r.f,'proof',lambda *a:{'ar_detail_policy':'fixture'})
+    monkeypatch.setattr(r.f,'SubmissionStore',lambda _:SimpleNamespace(guard=lambda:None,all_intents=lambda:[]))
+    monkeypatch.setattr(r.f,'BoundedRunner',lambda _:None)
+    monkeypatch.setattr(r.f,'snapshot',lambda *a:object())
+    monkeypatch.setattr(r.f,'check_admission',lambda *a:dict(permitted=True,cap=320,S_requested=32))
+    dispatches = []
+    monkeypatch.setattr(r.f,'_admit_and_dispatch_locked',lambda *a:dispatches.append(a))
+    plan = r.run(SimpleNamespace(operation='prepare-recovery',confirm_prior_fence=job.digest))
+    assert plan['fence_state'] == 'UNARMED' and not dispatches
+    assert plan['terminal_jobs'][r.JOB]['acceptance'] == 'REJECTED'
+    args = SimpleNamespace(operation='submit-recovery',confirm_prior_fence=job.digest,
+                           confirm_token=r.TOKEN,confirm_plan=plan['plan_sha256'])
+    with pytest.raises(InputError,match='FIELD_OPERATOR_CONFIRMATION'):
+        r.run(args)
+    args.confirm_token = plan['token']
+    r.run(args)
+    assert len(dispatches) == 1
+    assert dispatches[0][2:4] == (r.RECOVERY_LEG,plan['token'])
+    assert dispatches[0][-1]['terminal_jobs'] == plan['terminal_jobs']
+
+
+def test_recovery_build_copies_the_verified_witness_without_recompiling(mpi,tmp_path,monkeypatch):
+    r = mpi.release
+    original = tmp_path/r.site.MPI_ROOT
+    recovery = tmp_path/r.site.MPI_RECOVERY_ROOT
+    (original/'bin').mkdir(parents=True)
+    recovery.mkdir()
+    (tmp_path/'apps/glibc-static-2.12-1.209.el6/usr/lib64').mkdir(parents=True)
+    monkeypatch.setenv('HOME',str(tmp_path))
+    monkeypatch.setattr(r,'ROOT',original)
+    monkeypatch.setattr(r,'sources',lambda:{})
+    monkeypatch.setattr(r,'python_pins',lambda *a:{})
+    monkeypatch.setattr(boundary,'verify_pin',lambda pin,**kw:Path(pin['path']))
+    monkeypatch.setattr(boundary,'elf_interpreter',lambda *a,**kw:None)
+    witness = original/'bin/mpi-witness'
+    witness.write_bytes(b'original pinned witness')
+    prior = dict(witness=dict(path=str(witness),sha256=sha256(witness.read_bytes())),
+                 compiler=dict(show='/usr/bin/gcc -lmpi'),runtime_files={},component_closure={},
+                 rank_map_pins={},witness_elf={},witness_closure={},mca_inventory={},
+                 closures={r.site.MPI:{},r.site.VASP:{}})
+    monkeypatch.setattr(r,'compile_witness',lambda *a:pytest.fail('recompiled the witness'))
+    def inventory(path,policy,compiler):
+        assert path.read_bytes() == witness.read_bytes() and compiler == prior['compiler']
+        return dict({k:prior[k] for k in ('runtime_files','component_closure','rank_map_pins','witness_elf',
+                                        'witness_closure','mca_inventory')},closures={r.site.MPI:{}})
+    monkeypatch.setattr(r.integrity,'inventory',inventory)
+    def native_build(argv,**kwargs):
+        assert argv[0] == 'cc' and argv[-1].endswith('/rehearsal-entry') and '-static' in argv
+        Path(argv[-1]).write_bytes(b'synthetic static entry')
+    monkeypatch.setattr(subprocess,'run',native_build)
+    built = r.build({},dict(python={'path':'/usr/bin/python3'}),recovery,'f'*32,prior)
+    assert (recovery/'bin/mpi-witness').read_bytes() == witness.read_bytes()
+    assert built['witness']['sha256'] == prior['witness']['sha256']
+    assert (recovery/'bin/compiler.json').read_bytes() == canonical(prior['compiler'])
+    assert b'"' + b'f'*32 + b'"' in (recovery/'bin/mpi_release.h').read_bytes()
+    assert built['closures'].keys() == {r.site.MPI}

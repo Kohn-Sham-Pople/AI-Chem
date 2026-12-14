@@ -41,7 +41,8 @@ BOOTSTRAP_LEGS = (BOOTSTRAP_LEG, RECOVERY_LEG, PERMISSION_LEG)
 ENV_LEG = 'direct-env-v1'
 WAIT_RECOVERY_LEG = 'direct-wait-after-39677'
 MPI_LEG = 'open-d-mpi-v1'
-FIELD_LEGS = (MPI_LEG, WAIT_RECOVERY_LEG, ENV_LEG, 'script', 'direct', 'held-range', DIAGNOSTIC_LEG, WAIT_LEG, *BOOTSTRAP_LEGS)
+MPI_RECOVERY_LEG = 'open-d-mpi-after-39913'
+FIELD_LEGS = (MPI_LEG, MPI_RECOVERY_LEG, WAIT_RECOVERY_LEG, ENV_LEG, 'script', 'direct', 'held-range', DIAGNOSTIC_LEG, WAIT_LEG, *BOOTSTRAP_LEGS)
 
 
 def guard_live_admission(profile):

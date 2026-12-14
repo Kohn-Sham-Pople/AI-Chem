@@ -2,9 +2,40 @@
 
 **Stop at the unarmed plan.** This operation stages one non-scientific rehearsal for the existing open_d_v1 review of CaCu(SeO3)2, calculation `ac13_d_fm01`, stage `s01_e6`. Scientific dispatch remains PENDING.
 
-## Master commands
+## Recovering from Job 39913
 
-Use the ordinary development checkout on the master. Run in Bash with the working Python 3.9.19. Start from a normal login environment. The tool supplies the witness compiler environment internally. Do not source Intel compiler setup or export GCC overrides for this procedure. At the prompt give the **existing offline Controller config from Job 39682**. Its reviewed RQS and Dialect evidence and original lock/state roots are required. Leave the deployed historical releases in place.
+Job 39913 completed in SGE with `failed=0` and `exit_status=0`. The supervisor reported `OPEN_D_INSTALLER_SCOPE` during the VASP path check. Recovery requires the original fence, release, pinned source, qsub receipts, start report, failure report and joined traceback. The master also checks fresh all-state absence, missing job detail and exact non-AR accounting for node134 and 32 slots. The pinned supervisor code performs the failed check before it starts the witness or creates rank evidence. A conflicting execution artifact stops reconciliation. The outcome is `REJECTED` with witness execution `NOT_REACHED` and supervisor OS exit `NOT_INDEPENDENTLY_OBSERVED`.
+
+Use the same offline Controller configuration from Job 39913. In the updated development checkout, run the following from Bash. The confirmation authorizes preparation against the displayed predecessor fence digest. The command stops at an unarmed plan.
+
+```bash
+(
+  set -eu
+  umask 077
+  test "$(git symbolic-ref HEAD)" = refs/heads/codex/step1-3-submission
+  export AI_CHEM_PY="$HOME/apps/python39/bin/python3.9"
+  read -r -p 'Absolute path of the offline Controller config from Job 39913: ' SUBMIT_CONFIG
+  export SUBMIT_CONFIG
+  mpi_prior_fence=$(
+    PYTHONPATH="$PWD/tools/boundary:$PWD/src:$HOME/apps/phase1_pyext" "$AI_CHEM_PY" -B -c '
+import field_rehearsal
+from ai_chem_input.submission import field
+print(field.fence_path(field_rehearsal.offline_profile(), field.MPI_LEG))
+'
+  )
+  sha256sum "$mpi_prior_fence"
+  read -r -p 'Type the displayed Job 39913 fence SHA-256 to authorize recovery preparation: ' mpi_prior_sha
+  bash tools/boundary/prepare_open_d_site.sh prepare-recovery --confirm-prior-fence "$mpi_prior_sha"
+)
+```
+
+Review `terminal_jobs["39913"]` and the raw scheduler records in the returned audit directory. The recovery root is `$HOME/AI-Chem-runtime/evidence/step1-3-d/open-d-mpi-rehearsal-after-39913`. It keeps a separate draft, new token and permanent fence path ending in `node134-field-v1-open-d-mpi-after-39913.fence`. Leave the original fence armed and preserve its evidence and deployed source. Recovery copies the pinned GCC witness and compiler provenance, checks MPI and MCA inventory against the prior release, and builds only its new static entry. A repeated preparation with the same verified evidence reuses the successor draft and token. Stop if the evidence changes, the plan is blocked, or the recovery fence already exists.
+
+The rehearsal now checks only the MPI executable, witness and their runtime dependencies. The scientific candidate and historical VASP review remain available. A later production review must pin VASP ownership measured on the execution node and verify it again against the node's live files. Scientific dispatch remains PENDING.
+
+## Original master procedure before Job 39913
+
+The following records the original preparation procedure. Use the recovery procedure above for Job 39913. Use the ordinary development checkout on the master. Run in Bash with the working Python 3.9.19. Start from a normal login environment. The tool supplies the witness compiler environment internally. Do not source Intel compiler setup or export GCC overrides for this procedure. At the prompt give the **existing offline Controller config from Job 39682**. Its reviewed RQS and Dialect evidence and original lock/state roots are required. Leave the deployed historical releases in place.
 
 ```bash
 (

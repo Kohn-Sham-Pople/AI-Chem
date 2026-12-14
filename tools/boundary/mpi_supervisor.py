@@ -152,6 +152,7 @@ def check_user_component_paths():
 
 
 def supervise(root,release,deadline):
+    integrity.mpi_only(release)
     token = release['token']
     plan = site.candidate(release['candidate'])
     scope,loader,_,libs = site.node_prerequisites(plan,release,token)
@@ -239,7 +240,7 @@ def main():
     deadline = time.monotonic()+225
     # The master fsyncs the one-use ID immediately after parsing qsub's reply.
     for _ in range(100):
-        if (root/(field.MPI_LEG+'.id')).is_file():
+        if (root/(release.get('leg',field.MPI_LEG)+'.id')).is_file():
             break
         time.sleep(0.1)
     def interrupt(signo,frame):

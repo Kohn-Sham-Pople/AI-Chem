@@ -33,9 +33,13 @@ def check_compiler(record,witness):
         require(record['binary_sha256'] == site.WITNESS_BINARY,'MPI_WITNESS_DIGEST',
                 f"expected={site.WITNESS_BINARY} observed={record['binary_sha256']}")
         site.check_witness_target(argv[6],record['binary_sha256'])
+        original_root = witness.parent.parent.with_name(site.MPI_ROOT)
+        origin = Path(argv[6]).parent.parent
+        reused = witness.parent.parent.name == site.MPI_RECOVERY_ROOT and origin == original_root
         require(Path(argv[6]).parent.name.startswith('build-') and
-                Path(argv[6]).parent.parent == witness.parent.parent and
-                (witness.parent.name == 'bin' or str(witness) == argv[6]),'MPI_WITNESS_OUTPUT')
+                (reused or (origin == witness.parent.parent and
+                            (witness.parent.name == 'bin' or str(witness) == argv[6]))),
+                'MPI_WITNESS_OUTPUT')
 
 
 def verify_witness(review):
@@ -71,16 +75,16 @@ def verify_search_pins(review):
             'MPI_WITNESS_LINK')
 
 
-def snapshot(operand):
+def snapshot(operand, *, node_ownership=False):
     with site.operand_context(operand):
-        return _snapshot(operand)
+        return _snapshot(operand,node_ownership)
 
 
-def _snapshot(operand):
+def _snapshot(operand,node_ownership):
     target, rows = site.chain(operand)
     require(rows[-1]['kind'] == stat.S_IFREG, 'MPI_RUNTIME_FILE')
     if operand == site.VASP:
-        site.numeric_owner(rows)
+        site.numeric_owner(rows,node=node_ownership)
         require(target == operand and rows[-1]['mode'] == 0o755 and rows[-1]['gid'] == 0,
                 'MPI_VASP_IDENTITY')
     else:
@@ -103,10 +107,10 @@ def portable(record):
     return dict(record,components=site.portable_components(record['components']))
 
 
-def measure(pins):
+def measure(pins, *, node_ownership=False):
     records = {}
     for operand,pin in pins.items():
-        record = snapshot(operand)
+        record = snapshot(operand,node_ownership=True) if node_ownership else snapshot(operand)
         require(portable(record) == pin,'MPI_RUNTIME_CHANGED',
                 f"operand={operand} canonical={record['path']} changed=" +
                 ','.join(k for k,v in pin.items() if portable(record).get(k) != v))
@@ -223,6 +227,7 @@ def inventory(witness, runtime, provenance):
     records = {}
     edges = {}
     def add(name):
+        require(name != site.VASP,'MPI_EXECUTION_SCOPE',name)
         if name not in records:
             rec = snapshot(name)
             records[name] = portable(rec)
@@ -262,9 +267,7 @@ def inventory(witness, runtime, provenance):
             selected[name] = resolved[name]
             todo.extend(edges[selected[name]['path']])
         return selected
-    closures = {}
-    for role in (site.MPI,site.VASP):
-        closures[role] = closure(edges[add(role)['path']])
+    closures = {site.MPI:closure(edges[add(site.MPI)['path']])}
     check_compiler(provenance,witness)
     witness_elf = site.sample_elf(witness,witness_digest=provenance['binary_sha256'])['elf']
     witness_closure = closure(witness_elf['needed'])
@@ -295,11 +298,19 @@ def inventory(witness, runtime, provenance):
     return result
 
 
+def mpi_only(review):
+    require(review['execution_scope'] == 'mpi-only' and
+            review['closures'].keys() == {site.MPI} and review['components'].keys() == {site.MPI}
+            and site.VASP not in review['runtime_files'] and site.VASP not in review['rank_map_pins']
+            and all(record['path'] != site.VASP for record in review['runtime_files'].values()),
+            'MPI_EXECUTION_SCOPE')
+
+
 def verify_loaded(result,review,production=False):
     """Check the observed executable and its selected startup DSOs, plus every late executable map."""
     expected = dict(review['rank_map_pins'])
     if not production:
-        expected.pop(site.VASP)
+        expected.pop(site.VASP,None)
         expected[review['witness']['path']] = review['witness']['sha256']
     verified = {}
     for event in result:
@@ -328,9 +339,9 @@ def production_integrity(review,before,rank_images,launcher):
             and len({row['pid'] for row in rank_images}) == 32 and
             all(row['exe'] == site.VASP and row['start_ticks'] > 0 for row in rank_images),
             'MPI_PRODUCTION_SCOPE')
-    require(before == measure(review['runtime_files']),'MPI_RUNTIME_CHANGED')
+    require(before == measure(review['runtime_files'],node_ownership=True),'MPI_RUNTIME_CHANGED')
     for role,target in ((site.MPI,site.ORTERUN),(site.VASP,site.VASP)):
         require(before[role]['sha256'] == review['rank_map_pins'][target] == site.SITE_HASH[target]
                 and review['closures'][role],'MPI_PRODUCTION_PINS')
     verify_loaded([launcher,*rank_images],review,production=True)
-    return dict(integrity='OBSERVED_AT_SAMPLES',risk=site.numeric_owner(before[site.VASP]['components']),**site.STRICT)
+    return dict(integrity='OBSERVED_AT_SAMPLES',risk=site.numeric_owner(before[site.VASP]['components'],node=True),**site.STRICT)

@@ -216,7 +216,8 @@ def test_site_candidate_reader_preserves_file_and_rejects_changes(site,tmp_path,
     assert path.read_bytes() == data+b'\n'
 
 
-def test_loader_replay_bound_to_private_capture(site,tmp_path,monkeypatch):
+@pytest.mark.parametrize('mpi_only',[False,True])
+def test_loader_replay_bound_to_private_capture(site,tmp_path,monkeypatch,mpi_only):
     from ai_chem_input.provenance import canonical
     work = tmp_path/'elf-capture-example'
     work.mkdir()
@@ -227,13 +228,16 @@ def test_loader_replay_bound_to_private_capture(site,tmp_path,monkeypatch):
     monkeypatch.setattr(boundary,'protected_target',Path)
     library = '/lib64/libexample.so'
     def sample(role,installer=False):
+        assert not mpi_only or role != site.VASP
         return dict(operand=role,canonical=role,sha256='a'*64,
                     elf=dict(needed=[] if role == library else ['libexample.so']))
     monkeypatch.setattr(site,'sample_elf',sample)
     monkeypatch.chdir(tmp_path)
     captures = dict(allocation=scope,cache_sha256=cache['sha256'],probes={},inventory_sha256=sha256(canonical({})))
     review = dict(scratch_cwd=str(tmp_path),closures={})
-    for role in (site.MPI,site.VASP):
+    if mpi_only:
+        review['execution_scope'] = 'mpi-only'
+    for role in (site.MPI,) if mpi_only else (site.MPI,site.VASP):
         review['closures'][role] = {'libexample.so':dict(path=library,sha256='a'*64)}
         rec = dict(argv=[loader,'--list',role],cwd=str(tmp_path),returncode=0,
                    env=dict(LC_ALL='C',LD_DEBUG='libs',LD_LIBRARY_PATH=libs['post_script']))
@@ -247,6 +251,8 @@ def test_loader_replay_bound_to_private_capture(site,tmp_path,monkeypatch):
     (work/'captures.json').write_bytes(canonical(captures))
     plan = dict(diagnostic=dict(runtime=dict(loader={'path':loader})))
     result = site.node_evidence(plan,review,captures,'synthetic')
+    if mpi_only:
+        assert result['objects'].keys() == {site.MPI}
     assert result['mca_runtime'] == 'UNVERIFIED' and result['dispatch_allowed'] is False
     captures['probes'][site.MPI]['stdout'] = str(tmp_path/'different'/'mpirun.stdout')
     with pytest.raises(InputError,match='OPEN_D_CAPTURE_SCOPE'):
