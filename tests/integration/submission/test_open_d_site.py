@@ -324,3 +324,52 @@ def test_dual_tags_only_on_reviewed_private_witness(site,tmp_path,monkeypatch):
             site.dynamic_tags(table(tags[0],(15,'RPATH','['+bad+']')),path,witness_digest=digest)
     with pytest.raises(InputError,match='OPEN_D_DYNAMIC_TAG'):
         site.dynamic_tags(table(*tags,(0x6ffeeeee,'unknown','0')),path,witness_digest=digest)
+
+
+@pytest.mark.parametrize('target,dependencies', [
+    ('/lib64/libc-2.12.so', ['ld-linux-x86-64.so.2']),
+    ('/bin/bash', ['libtinfo.so.5', 'libdl.so.2', 'libc.so.6']),
+])
+def test_centos6_prelink_preserves_needed_and_search_policy(site, target, dependencies):
+    metadata = [(0x6ffffdf5, 'GNU_PRELINKED', '2026-12-14T00:00:00'),
+                (0x6ffffdf8, 'CHECKSUM', '0x12345678')]
+    if target == '/bin/bash':
+        metadata += [(0x6ffffdf6, 'GNU_CONFLICTSZ', '48 (bytes)'),
+                     (0x6ffffdf7, 'GNU_LIBLISTSZ', '60 (bytes)'),
+                     (0x6ffffef8, 'GNU_CONFLICT', '0x400300'),
+                     (0x6ffffef9, 'GNU_LIBLIST', '0x400380')]
+    needed = [(1, 'NEEDED', f'Shared library: [{name}]') for name in dependencies]
+    assert site.dynamic_tags(table(*needed, *metadata), target) == dict(
+        needed=dependencies, search=[], scope='no object-local search tags')
+    for tag, code in [
+        ((0x6ffffdfa, 'UNKNOWN', '0x0'), 'OPEN_D_DYNAMIC_TAG'),
+        ((0x6ffffefc, 'AUDIT', '[unreviewed.so]'), 'OPEN_D_ELF_AUDIT_FILTER'),
+        ((15, 'RPATH', f'[{site.MPI_LIB}]'), 'OPEN_D_ELF_TAG_SET'),
+    ]:
+        with pytest.raises(InputError, match=code):
+            site.dynamic_tags(table(*needed, *metadata, tag), target)
+
+
+def test_prelink_tag_scope(site):
+    checksum = (0x6ffffdf8, 'CHECKSUM', '0x12345678')
+    conflict = (0x6ffffef8, 'GNU_CONFLICT', '0x400300')
+    with pytest.raises(InputError, match='OPEN_D_DYNAMIC_TAG:0x6ffffdf8'):
+        site.dynamic_tags(table(checksum), site.MPI_LIB+'/libexample.so')
+    with pytest.raises(InputError, match='OPEN_D_DYNAMIC_TAG:0x6ffffef8'):
+        site.dynamic_tags(table(conflict), '/lib64/libc-2.12.so')
+
+
+def test_prelinked_bash_requires_loader_dependency_closure(site, monkeypatch):
+    monkeypatch.setattr(boundary, 'protected_target', Path)
+    loader = '/lib64/ld-2.12.so'
+    bash = dict(elf=site.dynamic_tags(table(
+        (1, 'NEEDED', 'Shared library: [libc.so.6]'),
+        (0x6ffffef9, 'GNU_LIBLIST', '0x400380')), '/bin/bash'))
+    libc = dict(operand='/lib64/libc.so.6', elf=site.dynamic_tags(table(
+        (1, 'NEEDED', 'Shared library: [ld-linux-x86-64.so.2]'),
+        (0x6ffffdf8, 'CHECKSUM', '0x12345678')), '/lib64/libc-2.12.so'))
+    listing = b'libc.so.6 => /lib64/libc.so.6 (0x1)\n/lib64/ld-2.12.so (0x2)\n'
+    assert site.check_closure(listing, {'libc.so.6': libc}, bash, loader) == {
+        'libc.so.6': '/lib64/libc.so.6'}
+    with pytest.raises(InputError, match='OPEN_D_SITE_NEEDED:libc.so.6'):
+        site.check_closure(b'/lib64/ld-2.12.so (0x2)\n', {}, bash, loader)

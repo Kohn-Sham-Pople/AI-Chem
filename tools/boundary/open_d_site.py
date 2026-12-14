@@ -38,6 +38,18 @@ WITNESS_SOURCE = 'f53f7d4a926526d4dc0a4b8ea05f4ab3c52e9bd4576cfe29ae19386fd1aaa0
 DYNAMIC_TAGS = frozenset(range(31)) | {32,33,34,0x6ffffef5,0x6ffffff0,
                                       0x6ffffff9,0x6ffffffa,0x6ffffffb,0x6ffffffc,
                                       0x6ffffffd,0x6ffffffe,0x6fffffff}
+# CentOS 6 system objects carry GNU Prelink metadata. DT_NEEDED and the
+# observed loader selections still determine the verified dependency closure.
+SYSTEM_PRELINK_TAGS = frozenset({
+    0x6ffffdf5,  # DT_GNU_PRELINKED
+    0x6ffffdf8,  # DT_CHECKSUM
+})
+BASH_PRELINK_TAGS = SYSTEM_PRELINK_TAGS | {
+    0x6ffffdf6,  # DT_GNU_CONFLICTSZ
+    0x6ffffdf7,  # DT_GNU_LIBLISTSZ
+    0x6ffffef8,  # DT_GNU_CONFLICT
+    0x6ffffef9,  # DT_GNU_LIBLIST
+}
 INTEL = '/opt/intel/composer_xe_2013_sp1.3.174/compiler/lib/intel64'
 MKL = '/opt/intel/composer_xe_2013_sp1.3.174/mkl/lib/intel64/'
 SITE_HASH = {ORTERUN:'6d486a0cdf9465a934fe9e97574b13682940aa3b13ba2ede88ba32404580548e',
@@ -182,12 +194,17 @@ def dynamic_tags(output, target, *, witness_digest=None):
     records = re.findall(r'^\s*(0x[0-9a-fA-F]+)\s+\([^\n]*?\)([^\n]*)$',output,re.M)
     require(len(header) == 1 and int(header[0]) == len(records) and records and
             int(records[-1][0],16) == 0,'OPEN_D_DYNAMIC_TABLE')
+    allowed = DYNAMIC_TAGS
+    if target == '/bin/bash':
+        allowed |= BASH_PRELINK_TAGS
+    elif Path(target).is_relative_to('/lib64') or Path(target).is_relative_to('/usr/lib64'):
+        allowed |= SYSTEM_PRELINK_TAGS
     search,needed = [],[]
     require(sum(int(tag,16) == 0 for tag,_ in records) == 1,'OPEN_D_DYNAMIC_TABLE')
     for tag,description in records:
         tag = int(tag,16)
         require(tag not in (0x6ffffefa,0x6ffffefb,0x6ffffefc,0x7ffffffd,0x7fffffff),'OPEN_D_ELF_AUDIT_FILTER')
-        require(tag in DYNAMIC_TAGS,'OPEN_D_DYNAMIC_TAG',hex(tag))
+        require(tag in allowed,'OPEN_D_DYNAMIC_TAG',hex(tag))
         if tag in (1,15,29):
             match = re.fullmatch(r'[^\[\]]*\[([^\[\]]*)\]\s*',description)
             require(match,'OPEN_D_DYNAMIC_STRING')
