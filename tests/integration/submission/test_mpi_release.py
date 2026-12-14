@@ -381,7 +381,8 @@ def test_gcc_wrapper_environment_and_provenance(mpi,tmp_path,monkeypatch):
         integrity.verify_witness(dict(compiler=record,witness=dict(path=str(published),sha256=sha256(payload))))
 
 
-def test_mpi_recursive_site_inventory_and_node_loader(mpi,tmp_path,monkeypatch):
+@pytest.mark.parametrize('external', [False, True], ids=['builtin-only', 'external-dso'])
+def test_mpi_recursive_site_inventory_and_node_loader(mpi,tmp_path,monkeypatch,external):
     """Real readelf over tiny local fixtures. No MPI installation or execution."""
     import struct
     site = mpi.release.site
@@ -395,18 +396,28 @@ def test_mpi_recursive_site_inventory_and_node_loader(mpi,tmp_path,monkeypatch):
     root = tmp_path/'AI-Chem-runtime/evidence/step1-3-d/open-d-mpi-rehearsal-v1'
     witness = root/'bin/mpi-witness'
     witness.parent.mkdir(parents=True)
-    def build(path,*flags):
+    def build(path,*flags,component=None,search=True):
+        source = 'void _start(void){}'
+        if component:
+            source += ' int ' + component + ' = 1;'
         subprocess.run(['cc','-x','c','-','-x','none','-nostdlib','-Wl,--no-as-needed',
-                        '-Wl,-rpath,'+str(lib),*flags,'-o',str(path)],check=True,input=b'void _start(void){}')
+                        *(['-Wl,-rpath,'+str(lib)] if search else []),*flags,'-o',str(path)],check=True,input=source.encode())
+    pal = 'libopen-pal.so.13'
+    if not external:
+        build(lib/pal,'-shared','-Wl,-soname,'+pal,component='mca_memory_linux_component',search=False)
     for target in sorted(site.MPI_RPATH_OBJECTS,reverse=True):
         name = Path(target).name
         soname = name.rsplit('.',2)[0]
         deps = [str(lib/leaf)] if soname == core else []
-        build(target,'-shared','-Wl,--disable-new-dtags,-soname,'+soname,*deps)
+        if not external and soname == leaf:
+            deps.append(str(lib/pal))
+        component = None if external else {core:'mca_btl_self_component',leaf:'mca_plm_rsh_component'}.get(soname)
+        build(target,'-shared','-Wl,--disable-new-dtags,-soname,'+soname,*deps,component=component)
         (lib/soname).symlink_to(name)
     plugins = lib/'openmpi'
     plugins.mkdir()
-    (plugins/'mca_example.so').symlink_to(lib/leaf)
+    if external:
+        (plugins/'mca_example.so').symlink_to(lib/leaf)
     build(witness,'-Wl,--enable-new-dtags',str(lib/core))
     # Newer ld emits only RUNPATH. Give the fixture both tags on those hosts.
     data = bytearray(witness.read_bytes())
@@ -424,7 +435,7 @@ def test_mpi_recursive_site_inventory_and_node_loader(mpi,tmp_path,monkeypatch):
         boundary.elf_interpreter(witness)
     digest = sha256(data)
     monkeypatch.setattr(site,'WITNESS_BINARY',digest)
-    monkeypatch.setattr(boundary,'trusted_path',lambda path,owners:Path(path))
+    monkeypatch.setattr(boundary,'trusted_path',lambda path,owners=None:Path(path))
     monkeypatch.setattr(boundary,'protected_target',lambda path:Path(path).resolve(strict=True))
     monkeypatch.setattr(os,'geteuid',lambda:1078)
     chain = site.chain
@@ -462,12 +473,38 @@ def test_mpi_recursive_site_inventory_and_node_loader(mpi,tmp_path,monkeypatch):
     integrity.verify_witness(review)
     assert review['witness_elf']['interpreters'] == ['/lib64/ld-linux-x86-64.so.2']
     assert review['witness_elf']['needed'] == [core]
-    assert set(review['witness_closure']) == {core,leaf}
+    needed = (core,leaf) if external else (core,leaf,pal)
+    assert set(review['witness_closure']) == set(needed)
+    evidence = integrity.verify_components(review)
+    assert evidence == review['mca_inventory']
+    if external:
+        assert set(evidence['external']) == {str(plugins/'mca_example.so')}
+        assert all(not pin['symbols'] for pin in evidence['builtin'].values())
+    else:
+        assert not evidence['external']
+        assert {k: v['symbols'] for k,v in evidence['builtin'].items()} == {
+            'libmpi':['mca_btl_self_component'],
+            'libopen-rte':['mca_plm_rsh_component'],
+            'libopen-pal':['mca_memory_linux_component'],
+        }
+        for record in evidence['builtin'].values():
+            assert record['sha256'] == sha256(Path(record['path']).read_bytes())
+        before = integrity.component_symbols
+        with monkeypatch.context() as patch:
+            patch.setattr(integrity,'component_symbols',lambda pin: [] if pin['path'] == str(lib/pal) else before(pin))
+            with pytest.raises(InputError,match='MPI_COMPONENTS_MISSING:libopen-pal'):
+                integrity.verify_components(review)
+    added = plugins/'mca_unexpected.so'
+    added.symlink_to(lib/leaf)
+    with pytest.raises(InputError,match='MPI_COMPONENT_SET'):
+        integrity.verify_components(review)
+    added.unlink()
+    assert integrity.verify_components(review) == evidence
     assert site.MPI_RPATH_OBJECTS <= review['runtime_files'].keys()
     pins = review['runtime_files']
     integrity.measure(pins)
     loader = '/lib64/ld-linux-x86-64.so.2'
-    listing = (''.join(f'{name} => {lib/name} (0x01)\n' for name in (core,leaf))+loader+' (0x02)\n').encode()
+    listing = (''.join(f'{name} => {lib/name} (0x01)\n' for name in needed)+loader+' (0x02)\n').encode()
     def replay():
         return site.loader_objects(listing,str(witness),review['witness_closure'],dict(elf=review['witness_elf']),
                                    str(Path(loader).resolve()))

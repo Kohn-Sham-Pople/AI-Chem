@@ -20,7 +20,7 @@ from ai_chem_input.submission import boundary, field
 from ai_chem_input.submission.sge import job_path_value
 
 
-ARTIFACTS = ('mpi-start.json','runtime.before','runtime.after','search.before','bash-loader.json',
+ARTIFACTS = ('mpi-start.json','runtime.before','runtime.after','mca.before.json','mca.after.json','search.before','bash-loader.json',
                  'witness-loader.json','initial-elf.json','rank-manifest.json','rank-failure.wait.json','signal.wait.json')
 
 
@@ -145,18 +145,17 @@ def verify_termination(trace,case,rows,witness,shell):
                 term_deliveries=len(delivered))
 
 
+def check_user_component_paths():
+    require(not os.path.lexists(Path(os.environ['HOME'])/'.openmpi/mca-params.conf'),
+            'MPI_USER_MCA_OVERRIDES')
+    require(not os.path.lexists(Path(os.environ['HOME'])/'.openmpi/components'),'MPI_USER_MCA_COMPONENTS')
+
+
 def supervise(root,release,deadline):
     token = release['token']
     plan = site.candidate(release['candidate'])
     scope,loader,_,libs = site.node_prerequisites(plan,release,token)
-    # The component search directory must contain exactly the staged plugins.
-    expected_plugins = {path for path in release['runtime_files']
-                        if Path(path).parent == Path(site.MPI_LIB)/'openmpi'}
-    require(expected_plugins and expected_plugins == {str(p) for p in
-            (Path(site.MPI_LIB)/'openmpi').glob('mca_*.so')},'MPI_COMPONENT_SET')
-    require(not os.path.lexists(Path(os.environ['HOME'])/'.openmpi/mca-params.conf'),
-            'MPI_USER_MCA_OVERRIDES')
-    require(not os.path.lexists(Path(os.environ['HOME'])/'.openmpi/components'),'MPI_USER_MCA_COMPONENTS')
+    check_user_component_paths()
     bash = fixed_environment(dict(os.environ),release)
     runtime = release['runtime']
     tmp = Path(bash['TMPDIR'])
@@ -170,6 +169,7 @@ def supervise(root,release,deadline):
                                        'bash':release['bash_closure']})
     save(root/'search.before',inventory)
     save(root/'runtime.before',before)
+    save(root/'mca.before.json',integrity.verify_components(release))
     try:
         field.shell_closure(Path(loader),Path(runtime['shell']['path']),
                             dict(LC_ALL='C',LD_LIBRARY_PATH=site.INTEL),release['bash_closure'],{},
@@ -187,6 +187,8 @@ def supervise(root,release,deadline):
         for case,body in site.diagnostic_bodies(Path(witness)).items():
             require(time.monotonic() < deadline and site.allocation(plan,token) == scope,'MPI_ALLOCATION_CHANGED')
             require(integrity.measure(release['runtime_files']) == before,'MPI_RUNTIME_CHANGED')
+            check_user_component_paths()
+            integrity.verify_components(release)
             site.checked_bytes(root/(case+'.bash'),sha256(body.encode()))
             boundary.verify_pin(release['witness'],owners=(0,1078))
             argv = ['/bin/bash','./'+case+'.bash']
@@ -214,8 +216,8 @@ def supervise(root,release,deadline):
     finally:
         after = integrity.measure(release['runtime_files'])
         save(root/'runtime.after',after)
-        require(expected_plugins == {str(p) for p in (Path(site.MPI_LIB)/'openmpi').glob('mca_*.so')},
-                'MPI_COMPONENT_SET')
+        check_user_component_paths()
+        save(root/'mca.after.json',integrity.verify_components(release))
         require(before == after and inventory == site.search_inventory(
                 {'components':release['component_closure'],'bash':release['bash_closure']}),'MPI_RUNTIME_CHANGED')
         integrity.verify_witness(release)

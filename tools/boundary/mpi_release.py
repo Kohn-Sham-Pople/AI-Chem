@@ -204,6 +204,7 @@ def deployment(profile,policy,runtime,prepare):
             provenance['wrapper'] == compiler_identity(integrity.MPICC) and
             provenance['gcc'] == compiler_identity('/usr/bin/gcc'),'MPI_COMPILER_CHANGED')
     integrity.measure(built['runtime_files'])
+    integrity.verify_components(built)
     st = ROOT.stat()
     client = {key:profile[key] for key in ('qsub_path','qsub_timeout_seconds','sge_client_env')}
     release = dict(built,client=client,version=2,integrity_model='numeric_owner_v2',candidate=str(CANDIDATE),candidate_sha256=site.CANDIDATE,
@@ -246,7 +247,9 @@ def collect(profile,release,spec):
     required = set(ARTIFACTS)
     require(set(result['evidence']) == required and not os.path.lexists(ROOT/'mpi-failure.json') and
             all(inspect(ROOT/name)['sha256'] == result['evidence'][name] for name in required) and
-            result['evidence']['runtime.before'] == result['evidence']['runtime.after'],'MPI_COLLECTION_EVIDENCE')
+            result['evidence']['runtime.before'] == result['evidence']['runtime.after'] and
+            result['evidence']['mca.before.json'] == result['evidence']['mca.after.json']
+            == sha256(canonical(release['mca_inventory'])),'MPI_COLLECTION_EVIDENCE')
     start = loads(read_small(ROOT/'mpi-start.json'))
     require(start['token'] == TOKEN and start['job'] == job and start['release_sha256'] == digest
             and result['allocation']['entry'] == list(spec.argv[-3:]),'MPI_COLLECTION_SCOPE')

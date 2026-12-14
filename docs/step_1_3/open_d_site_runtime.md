@@ -36,6 +36,7 @@ if (os.path.lexists(intent['fence']) or release['dispatch_allowed'] is not False
     sys.exit('STOP identity, fence or scientific hold changed')
 print(json.dumps(release['compiler'],indent=2,sort_keys=True))
 print('Witness',release['witness_elf'])
+print('MCA inventory',json.dumps(release['mca_inventory'],indent=2,sort_keys=True))
 for path,obj in sorted(release['runtime_files'].items()):
     if path == obj['path'] and 'elf' in obj:
         print(path,obj['sha256'],obj['elf']['search'],obj['components'][-1])
@@ -88,6 +89,8 @@ No administrative operation, external installer confirmation, NSS lookup for UID
 The directory owner can replace entries between checks. Pre/post checks and mapped device/inode/hash checks can expose changes, but transient replacements and malicious same-UID tampering remain possible. Successful measurements support reproducibility within this single-account model. They confer no installer identity or system-wide trust.
 
 The launcher retains its literal RPATH. The VASP binary has both RPATH and RUNPATH, with RUNPATH controlling its direct lookups after the library environment. The only reviewed embedded directory is `/opt/mpi/intel-14.0.3/openmpi-1.10.7/lib`. The separate site reader rejects ambiguous, missing and unreviewed alternatives. It checks recursive dependencies and pins discovered MCA components and dependencies. The actual node loader, cache, hwcap search tree and node-resolved libraries are measured separately. Master libxtables is excluded. Additional isolated Python and libffi candidates must match on the node. The pinned loader's `--list` inspects the VASP ELF without entering the VASP program.
+
+For an empty external MCA inventory, preparation requires defined component object symbols in each of the pinned `libmpi`, `libopen-rte` and `libopen-pal` libraries. The release records the symbols, canonical library paths and SHA-256 digests. It also records whether the protected system component directory exists and the exact external component set. Review the `mca_inventory` record printed by the master procedure. The supervisor compares this inventory before and after the rehearsal and preserves both measurements. Defined symbols establish that components are built into the libraries. Selection remains a runtime question, and the existing checks on user overrides and loaded objects still apply.
 
 The original script remains byte-identical, with digest `c9324f17ec9e1701a05722400812b741acc5f59e3139f807c75216b8b889aee0`. Pinned non-login Bash interprets its five executable lines. Unchecked `cd` may continue on failure. Verify the private initial cwd identity, literal unquoted expansions and actual exec cwd. The final simple command ordinarily supplies Bash status. Direct `SHELL=/bin/csh` remains visible. The ordinary Bash basename/spooled operand and direct absolute Bash/relative operand differ. The earlier STDIO, FD 255 and sixteen caught-signal differences still apply only at their sampling points.
 

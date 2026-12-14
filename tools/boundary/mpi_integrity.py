@@ -141,6 +141,82 @@ def cache_candidates():
     return paths
 
 
+def external_components():
+    directory = Path(site.MPI_LIB)/'openmpi'
+    # An installation built without external components may omit pkglibdir.
+    parent, rows = site.chain(directory.parent)
+    site.ownership(rows, str(directory.parent), None)
+    require(parent == str(directory.parent) and rows[-1]['kind'] == stat.S_IFDIR,
+            'MPI_COMPONENT_DIRECTORY', str(directory))
+    try:
+        directory.lstat()
+    except FileNotFoundError:
+        return None, []
+    target, rows = site.chain(directory)
+    site.ownership(rows, str(directory), None)
+    require(target == str(directory) and rows[-1]['kind'] == stat.S_IFDIR,
+            'MPI_COMPONENT_DIRECTORY', str(directory))
+    entries = sorted(str(path) for path in directory.iterdir() if path.name.startswith('mca_'))
+    require(all(re.fullmatch(r'mca_[A-Za-z0-9_]+\.so', Path(path).name) for path in entries),
+            'MPI_COMPONENT_SET', repr(entries))
+    return str(directory), entries
+
+
+def component_symbols(pin):
+    path = pin['path']
+    with site.operand_context(path):
+        boundary.verify_pin(pin)
+        tool = boundary.protected_target('/usr/bin/readelf')
+        # -Ws works with the legacy binutils and includes local definitions
+        # when the library still has a regular symbol table.
+        result = subprocess.run([str(tool), '-Ws', path], env={'LC_ALL': 'C'}, cwd='/',
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+        require(result.returncode == 0 and not result.stderr, 'MPI_COMPONENT_SYMBOLS')
+        symbols = set()
+        for line in result.stdout.decode('ascii').splitlines():
+            fields = line.split()
+            if (len(fields) < 8 or not re.fullmatch(r'[0-9]+:', fields[0])
+                    or fields[3] != 'OBJECT' or not fields[6].isdigit()
+                    or not fields[2].isdigit() or int(fields[2]) == 0):
+                continue
+            name = fields[7].split('@', 1)[0]
+            if re.fullmatch(r'mca_(?!base_)[A-Za-z0-9]+_[A-Za-z0-9_]+_component', name):
+                symbols.add(name)
+        boundary.verify_pin(pin)
+    return sorted(symbols)
+
+
+def component_inventory(directory, external, closure):
+    builtin = {}
+    for library in ('libmpi', 'libopen-rte', 'libopen-pal'):
+        candidates = {pin['path']: pin for name, pin in closure.items()
+                      if re.fullmatch(re.escape(library) + r'\.so\.[0-9]+', name)
+                      and Path(pin['path']).parent == Path(site.MPI_LIB)}
+        require(len(candidates) <= 1, 'MPI_COMPONENT_LIBRARY', library)
+        if candidates:
+            pin = next(iter(candidates.values()))
+            builtin[library] = dict(pin, symbols=component_symbols(pin))
+        if not external:
+            require(builtin.get(library, {}).get('symbols'), 'MPI_COMPONENTS_MISSING', library)
+    return dict(directory=directory, external=external, builtin=builtin)
+
+
+def verify_components(review):
+    directory, paths = external_components()
+    expected = review['mca_inventory']
+    require(directory == expected['directory'] and set(paths) == expected['external'].keys(),
+            'MPI_COMPONENT_SET', repr(paths))
+    external = {}
+    for path in paths:
+        record = review['runtime_files'][path]
+        pin = dict(path=record['path'], sha256=record['sha256'])
+        boundary.verify_pin(pin)
+        external[path] = pin
+    actual = component_inventory(directory, external, review['component_closure'])
+    require(actual == expected, 'MPI_COMPONENT_EVIDENCE_CHANGED')
+    return actual
+
+
 def inventory(witness, runtime, provenance):
     """Propose unique master candidates. Actual loader choices must agree on the node."""
     cache = cache_candidates()
@@ -197,10 +273,13 @@ def inventory(witness, runtime, provenance):
     for target in sorted(site.MPI_RPATH_OBJECTS):
         require(add(target)['path'] == target,'MPI_LIBRARY_CANONICAL',target)
         closure(edges[target])
-    plugins = sorted((Path(site.MPI_LIB)/'openmpi').glob('mca_*.so'))
-    require(plugins,'MPI_COMPONENTS_MISSING')
+    directory, plugins = external_components()
+    external = {}
     for path in plugins:
-        closure(edges[add(str(path))['path']])
+        record = add(path)
+        closure(edges[record['path']])
+        external[path] = dict(path=record['path'], sha256=record['sha256'])
+    mca_inventory = component_inventory(directory, external, resolved)
     for name in ('/bin/bash','/lib64/ld-linux-x86-64.so.2'):
         add(name)
     for pin in runtime['dependencies']['shell'].values():
@@ -210,7 +289,7 @@ def inventory(witness, runtime, provenance):
     pins = {rec['path']:rec['sha256'] for rec in records.values()}
     require(site.VASP not in (rec['path'] for rec in witness_closure.values()),'MPI_WITNESS_LINK')
     result = dict(runtime_files=records,closures=closures,witness_elf=witness_elf,witness_closure=witness_closure,
-                  component_closure=resolved,rank_map_pins=pins,
+                  component_closure=resolved,rank_map_pins=pins,mca_inventory=mca_inventory,
                   components={name:records[name]['components'] for name in closures})
     verify_search_pins(result)
     return result
