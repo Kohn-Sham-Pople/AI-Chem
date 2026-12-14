@@ -1,14 +1,14 @@
-/* Direct-rehearsal-only wait boundary. Same process group and unmodified
+/* Immediate-child wait boundary. Same process group and unmodified
  * envp for Bash. The close-on-exec pipe distinguishes exec failure from
  * payload exit 125. A dead parent kills its immediate diagnostic child. */
 struct wait_sample { pid_t child; int status; const char *kind; int value; };
 
-static struct wait_sample measure_exit(const char *shell, char **args, char **envp)
+static struct wait_sample measure_exit(const char *shell, char **args, char **envp, unsigned int seconds)
 {
     struct wait_sample s = {0, -1, "supervisor_failure", -1};
     struct timespec start, now, interval = {0, 20000000};
     int pipefd[2];
-    if (!monotonic_now(&start) || pipe2(pipefd, O_CLOEXEC | O_NONBLOCK)) return s;
+    if (!seconds || !monotonic_now(&start) || pipe2(pipefd, O_CLOEXEC | O_NONBLOCK)) return s;
     pid_t parent = getpid(), child = fork();
     if (child == 0) {
         close(pipefd[0]);
@@ -37,7 +37,8 @@ static struct wait_sample measure_exit(const char *shell, char **args, char **en
                 break;
             }
             if (done < 0 && errno != EINTR) break;
-            if (!monotonic_now(&now) || now.tv_sec - start.tv_sec >= 60) {
+            if (!monotonic_now(&now) || now.tv_sec - start.tv_sec > (time_t)seconds ||
+                (now.tv_sec - start.tv_sec == (time_t)seconds && now.tv_nsec >= start.tv_nsec)) {
                 kill(child, SIGKILL);
                 while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
                 break;
