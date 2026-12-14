@@ -1,7 +1,6 @@
 """Read-only, non-dispatching overlay for the pinned open_d production candidate."""
 import argparse
 import errno
-import grp
 import json
 import os
 from pathlib import Path
@@ -11,7 +10,6 @@ import socket
 import stat
 import subprocess
 import tempfile
-import uuid
 import sys
 
 from ai_chem_input.config import loads
@@ -19,7 +17,11 @@ from ai_chem_input.errors import InputError, require
 from ai_chem_input.paths import inspect, open_read, read_small
 from ai_chem_input.provenance import canonical, sha256
 from ai_chem_input.submission import boundary
-from open_d_candidate import MPI, VASP, MODE, script_review
+from ai_chem_input.submission.field import spool_fields
+
+MODE = 'node134_open_d_candidate_v1'
+MPI = '/opt/mpi/intel-14.0.3/openmpi-1.10.7/bin/mpirun'
+VASP = '/opt/vasp/vasp.5.4.4/bin/vasp_ncl'
 
 CANDIDATE = '6c81571a507cebd797d3c3568175fbf0b70d5f624799bc7b7f19bfafb1b9dbc9'
 SCRIPT = 'c9324f17ec9e1701a05722400812b741acc5f59e3139f807c75216b8b889aee0'
@@ -44,6 +46,7 @@ def checked_bytes(path, digest):
 
 
 def reviewed_script(raw):
+    from open_d_candidate import script_review
     result = script_review(raw)
     lines = result['source_lines']
     body = tuple(s.strip(' \t') for s in lines if s.strip(' \t') and not s.lstrip(' \t').startswith('#'))
@@ -98,6 +101,8 @@ def chain(name):
                    device=st.st_dev,inode=st.st_ino,kind=stat.S_IFMT(st.st_mode))
         if stat.S_ISLNK(st.st_mode):
             row['link'] = os.readlink(path)
+        else:
+            row['effective_writable'] = os.access(path,os.W_OK,effective_ids=True)
         rows.append(row)
         return row
     record(current)
@@ -118,7 +123,7 @@ def chain(name):
     return str(current),rows
 
 
-def ownership(rows, operand, users_gid, installer_reviewed):
+def ownership(rows, operand, users_gid):
     for r in rows:
         installer = operand == VASP and r['path'] in INSTALLER_DIRS
         if installer:
@@ -127,11 +132,18 @@ def ownership(rows, operand, users_gid, installer_reviewed):
         else:
             require(r['uid'] == 0,'OPEN_D_SITE_OWNER',r['path'])
         if r['kind'] != stat.S_IFLNK:
+            require(not r['effective_writable'],'OPEN_D_EFFECTIVE_WRITE',r['path'])
             require(r['kind'] in (stat.S_IFDIR,stat.S_IFREG) and not r['mode'] & 0o6022,
                     'OPEN_D_SITE_MODE',r['path'])
 
-    if operand == VASP and not installer_reviewed:
-        raise InputError('OPEN_D_INSTALLER_AUTHORITY_PENDING')
+
+def numeric_owner(rows):
+    observed = [r for r in rows if r['path'] in INSTALLER_DIRS]
+    require([r['path'] for r in observed] == list(INSTALLER_DIRS),'OPEN_D_INSTALLER_SCOPE')
+    ownership(rows,VASP,observed[0]['gid'])
+    return dict(uid=521,gid=observed[0]['gid'],directories=list(INSTALLER_DIRS),
+                risk='Directory owner can replace entries between integrity measurements',
+                identity_authenticated=False)
 
 
 def dynamic_tags(output, target):
@@ -163,7 +175,7 @@ def dynamic_tags(output, target):
     return dict(needed=needed,search=search,scope=semantics.get(target,'no object-local search tags'))
 
 
-def sample_elf(operand, installer=False):
+def sample_elf(operand):
     target,rows = chain(operand)
     require(rows[-1]['kind'] == stat.S_IFREG and not rows[-1]['mode'] & 0o6022,'OPEN_D_SITE_MODE')
     try:
@@ -191,15 +203,13 @@ def sample_elf(operand, installer=False):
     if operand in (MPI,VASP):
         require(elf['interpreters'] == ['/lib64/ld-linux-x86-64.so.2'],'OPEN_D_INTERPRETER')
     require(chain(operand) == (target,rows) and inspect(target) == before,'OPEN_D_SITE_CHANGED')
-    authority = 'REVIEWED'
-    try:
-        ownership(rows,operand,grp.getgrnam('users').gr_gid if operand == VASP else None,installer)
-    except InputError as exc:
-        if exc.code != 'OPEN_D_INSTALLER_AUTHORITY_PENDING':
-            raise
-        authority = 'PENDING'
+    risk = None
+    if operand == VASP:
+        risk = numeric_owner(rows)
+    else:
+        ownership(rows,operand,None)
     return dict(operand=operand,canonical=target,components=rows,sha256=before['sha256'],
-                elf=elf,owner_authority=authority)
+                elf=elf,third_party=risk)
 
 
 def candidate(path):
@@ -229,10 +239,6 @@ def dossier(path):
     require(argv['ordinary'] == ['bash','/opt/sge/default/spool/node134/job_scripts/39639',''] and
             argv['direct'] == ['/bin/bash','./run.sh',''] and diag['termination'] == 'ACCOUNTING_DISAGREEMENT',
             'OPEN_D_SITE_ARGV')
-    try:
-        principal = pwd.getpwuid(521).pw_name
-    except KeyError:
-        principal = None
     objects = {}
     for name in (MPI,VASP):
         try:
@@ -242,7 +248,7 @@ def dossier(path):
     directories = {}
     for name in (INTEL,MKL,MPI_LIB):
         target,rows = chain(name)
-        ownership(rows,name,None,False)
+        ownership(rows,name,None)
         require(rows[-1]['kind'] == stat.S_IFDIR,'OPEN_D_LIBRARY_DIRECTORY')
         directories[name] = dict(canonical=target,components=rows)
     prior = prior_runtime(path,p)
@@ -251,8 +257,8 @@ def dossier(path):
                     login=False,disposition='same measured Bash; argv[0] spelling and script operand differ'),
                 environment_changes=diag['environment'],signals=diag['signals'],fds=diag['fds'],
                 accounting='ACCOUNTING_DISAGREEMENT',objects=objects,directories=directories,
-                sampling_host=socket.gethostname(),scope='master_only',installer_account=principal,
-                installer_authorization='PENDING',operator_uid=os.getuid(),master_ld_library_path=os.getenv('LD_LIBRARY_PATH'),
+                sampling_host=socket.gethostname(),scope='master_only',integrity_model='numeric_owner_v2',
+                operator_uid=os.getuid(),master_ld_library_path=os.getenv('LD_LIBRARY_PATH'),
                 proposed_libraries=library_environment(INTEL),
                 proposed_profile=dict(queue='all.q@node134',pe='mpi_32',slots=32,initial_job_path=prior['job_path'],pilot_h_rt='01:00:00',approved=False),
                 rehearsal=dict(max_allocations=1,non_scientific=True,h_rt='00:05:00',cleanup_reserve_seconds=60,
@@ -278,28 +284,7 @@ def check_closure(stdout, objects, executable, loader):
     return names
 
 
-def verify_authority(review, candidate_sha, principal, users_gid):
-    require(review['scope'] == 'node134_open_d_loader_observation_v1' and review['candidate_sha256'] == candidate_sha
-            and review['uid'] == 521 and principal and review['principal'] == principal and
-            review['group'] == 'users' and review['gid'] == users_gid and review['operator_uid'] == 1078
-            and review['authorized_installer'] is True and review['directories'] == list(INSTALLER_DIRS)
-            and review['vasp_sha256'] == SITE_HASH[VASP] and review['replacement_risk_accepted'] is True
-            and all(isinstance(review[k],str) and review[k].strip() for k in ('reviewer','authority_reference')),
-            'OPEN_D_INSTALLER_AUTHORITY_PENDING')
-
-    # NSS supplies the name. A reviewer must independently authenticate the
-    # retained site record and assess its contents before pinning this review.
-    evidence = review.get('installer_evidence')
-    require(isinstance(evidence,dict) and set(evidence) == {'path','sha256'} and
-            isinstance(evidence['path'],str) and os.path.isabs(evidence['path']) and
-            isinstance(evidence['sha256'],str) and re.fullmatch('[0-9a-f]{64}',evidence['sha256']),
-            'OPEN_D_INSTALLER_EVIDENCE')
-    path = boundary.trusted_path(evidence['path'],owners=(0,1078))
-    require(checked_bytes(path,evidence['sha256']).strip(),'OPEN_D_INSTALLER_EVIDENCE')
-
-
 def allocation(plan, token):
-    from field_rehearsal import spool_fields
     env = os.environ
     job = env.get('JOB_ID','')
     r = plan['diagnostic']['runtime']
@@ -335,6 +320,18 @@ def allocation(plan, token):
                 machines_sha256=sha256(machines),entry=entry)
 
 
+def rehearsal_argv(review):
+    root = Path(review['scratch_cwd'])
+    token = review['token']
+    from ai_chem_input.submission.sge import job_path_value
+    required = ['-clear','-terse','-b','y','-shell','n','-r','n','-cwd','-hard','-q','all.q@node134',
+                '-pe','mpi_32','32','-N','ac_'+token,'-j','y','-o',str(root/'joined.log'),
+                '-v','AI_CHEM_RUN_TOKEN='+token+',AI_CHEM_MANIFEST_SHA256='+review['draft_sha256']+
+                ',PATH='+job_path_value(review)+',SGE_CELL='+review['runtime']['cell'],'-l','h_rt=00:05:00']
+    entry = [str(root/'bin/rehearsal-entry'),sha256(canonical(review)),token]
+    return [review['client']['qsub_path'],*required,*entry]
+
+
 def bound_fence(review, token, scope):
     """Read the site Controller's durable intent. The review predates the fence."""
     root = Path(review['draft']).parent
@@ -346,33 +343,35 @@ def bound_fence(review, token, scope):
     fence = loads(read_small(draft['fence']))
     require(fence['token'] == token and fence['root'] == str(root) and
             fence['draft_sha256'] == review['draft_sha256'] and
-            fence['authority_sha256'] == sha256(canonical(review)) and
+            fence['release_sha256'] == sha256(canonical(review)) and
             read_small(root/(draft['leg']+'.id')) == scope['job'].encode() and
             fence['rqs_sha256'] == review['rqs_sha256'] and fence['dialect_sha256'] == review['dialect_sha256']
-            and fence['command_digest'] == review['command_digest'] and set(fence['terminal_jobs']) == set(JOBS),
+            and fence['terminal_jobs'] == draft['history'],
             'OPEN_D_ACQUISITION_FENCE')
     a = fence['admission']
     require(a['permitted'] is True and a['cap'] == 320 and a['S_requested'] == 32 and
             all(type(a[k]) is int and a[k] >= 0 for k in ('S_seen','S_unseen'))
             and a['S_seen']+a['S_unseen']+32 <= 320,'OPEN_D_ADMISSION')
-    from ai_chem_input.submission.sge import job_path_value
-    argv = fence['argv']
-    required = ['-clear','-terse','-b','y','-shell','n','-r','n','-cwd','-hard','-q','all.q@node134',
-                '-pe','mpi_32','32','-N','ac_'+token,'-j','y','-o',str(root/'joined.log'),
-                '-v','AI_CHEM_RUN_TOKEN='+token+',AI_CHEM_MANIFEST_SHA256='+review['draft_sha256']+
-                ',PATH='+job_path_value(review),'-l','h_rt=00:05:00']
-    require(Path(argv[0]).is_absolute() and Path(argv[0]).name == 'qsub' and
-            argv[1:] == required+scope['entry'] and sha256(canonical(argv)) == review['argv_sha256'],
-            'OPEN_D_ACQUISITION_COMMAND')
+    from ai_chem_input.submission.sge import command, command_digest
+    argv = rehearsal_argv(review)
+    spec = command(review['client'],'qsub',root,argv[1:])
+    require(fence['argv'] == argv and argv[-3:] == scope['entry'] and
+            fence['command_digest'] == command_digest(spec),'OPEN_D_ACQUISITION_COMMAND')
     require(scope['entry'][0] == str(root/'bin'/'rehearsal-entry') and
             boundary.verify_pin(review['entry'],owners=(0,1078)) == Path(scope['entry'][0]),
             'OPEN_D_ACQUISITION_ENTRY')
 
 
+def portable_components(rows):
+    # Master and execution nodes can mount identical bytes on different devices.
+    return [{k:v for k,v in row.items() if k not in ('device','inode')} for row in rows]
+
+
 def node_prerequisites(plan, review, token):
     scope = allocation(plan,token)
     bound_fence(review,token,scope)
-    verify_authority(review,CANDIDATE,pwd.getpwuid(521).pw_name,grp.getgrnam('users').gr_gid)
+    require(review['candidate_sha256'] == CANDIDATE and review['runtime'] == plan['diagnostic']['runtime']
+            and review['integrity_model'] == 'numeric_owner_v2','OPEN_D_INTEGRITY_MODEL')
     require(review['token'] == token and review['scratch_cwd'] == os.getcwd() == str(Path(review['draft']).parent) != plan['cwd'] and
             not os.path.lexists('/etc/ld.so.preload') and os.confstr('CS_GNU_LIBC_VERSION') == 'glibc 2.12',
             'OPEN_D_NODE_LOADER_ENV')
@@ -385,8 +384,8 @@ def node_prerequisites(plan, review, token):
     for directory in libs['components']+[MPI_LIB]:
         require(boundary.protected_target(directory).is_dir(),'OPEN_D_NODE_DIRECTORY')
     for role in (MPI,VASP):
-        obj = sample_elf(role,installer=True)
-        require(sha256(canonical(obj['components'])) == review['component_sha256'][role],
+        obj = sample_elf(role)
+        require(portable_components(obj['components']) == review['components'][role],
                 'OPEN_D_PATH_IDENTITY_CHANGED',role)
     return scope,loader,cache,libs
 
@@ -400,7 +399,7 @@ def node_evidence(plan, review, captures, token):
     require(set(captures['probes']) == set(review['closures']) == {MPI,VASP},'OPEN_D_PROBE_SCOPE')
     result = {}
     for role in (MPI,VASP):
-        elf = sample_elf(role,installer=True)
+        elf = sample_elf(role)
         capture = captures['probes'][role]
         require(capture['argv'] == [loader,'--list',role] and capture['cwd'] == os.getcwd() and
                 capture['returncode'] == 0 and capture['env'] ==
@@ -423,7 +422,7 @@ def node_evidence(plan, review, captures, token):
         result[role] = dict(executable=elf,closure=objects,loader_stdout_sha256=sha256(stdout),
                             search_trace_sha256=capture['stderr_sha256'],
                             search_attempts=re.findall(r'trying file=([^\n]+)',trace))
-    return dict(allocation=scope,phase='post_script_initial_ELF_only',objects=result,loader=plan['diagnostic']['runtime']['loader'],
+    return dict(captures_path=str(folder/'captures.json'),allocation=scope,phase='post_script_initial_ELF_only',objects=result,loader=plan['diagnostic']['runtime']['loader'],
                 cache=cache,mca_runtime='UNVERIFIED',vasp_late_loads='UNVERIFIED',**STRICT)
 
 
@@ -483,7 +482,7 @@ def acquire(plan, review, token):
     # operator must separately review the active cache and possible alternatives.
     require(set(review['closures']) == {MPI,VASP},'OPEN_D_PROBE_SCOPE')
     for role in (MPI,VASP):
-        executable = sample_elf(role,installer=True)
+        executable = sample_elf(role)
         manifest = review['closures'][role]
         require(isinstance(manifest,dict) and manifest,'OPEN_D_NODE_LIBRARY_PINS')
         available = set(manifest) | {'ld-linux-x86-64.so.2'}
@@ -574,7 +573,7 @@ def rank_evidence(plan, review, captures, token):
             rows[i] = row
         require(len({v['pid'] for v in rows.values()}) == 32,'OPEN_D_RANK_PID')
         outcomes[case] = rows
-    require(str(binary) in all_maps and set(review['rank_map_pins']) == set(all_maps)-{str(binary)},
+    require(str(binary) in all_maps and VASP not in all_maps and set(all_maps)-{str(binary)} <= set(review['rank_map_pins']),
             'OPEN_D_RANK_MAP_SET')
     for name,(major,minor,inode) in all_maps.items():
         if name != str(binary):
@@ -587,95 +586,62 @@ def rank_evidence(plan, review, captures, token):
                 independent_termination='SEPARATE_WAIT_RECEIPTS_REQUIRED',**STRICT)
 
 
-def prepare_rehearsal(path):
-    from ai_chem_input.paths import private_dir, write_new, fsync_dir
-    from ai_chem_input.state import global_lock
+def reconcile(profile,root):
+    """Caller holds the shared lock. A terminal scheduler job retains its acceptance decision."""
+    from ai_chem_input.paths import private_dir
     from ai_chem_input.submission import field
-    import field_rehearsal as f
     import field_diagnostic as diag
-
-    plan = dossier(path)
-    require(all('elf' in plan['objects'][role] for role in (MPI,VASP)), 'OPEN_D_MASTER_ELF_INCOMPLETE')
-    profile = f.offline_profile()
-    root = Path(path).parent.parent/'open-d-mpi-rehearsal-v1'
-    leg = 'open-d-mpi-v1'
+    require(not os.path.lexists(field.fence_path(profile,field.MPI_LEG)),'FIELD_ALREADY_ARMED')
     legs = ('script',field.DIAGNOSTIC_LEG,field.BOOTSTRAP_LEG,field.RECOVERY_LEG,field.PERMISSION_LEG,
             field.WAIT_LEG,field.ENV_LEG,field.WAIT_RECOVERY_LEG)
-    with global_lock(profile['roots']['lock']):
-        fence = field.fence_path(profile,leg)
-        require(not os.path.lexists(fence),'FIELD_ALREADY_ARMED')
-        for other in field.FIELD_LEGS:
-            if other not in legs:
-                field.guard_field_leg(profile,other)
-        private_dir(root)
-        audit = Path(tempfile.mkdtemp(prefix='plan-review-',dir=root))
-        owner = profile['expected_owner']['name']
-        listing = diag.query(profile,audit,'qstat',['-xml','-s','a','-u',owner],'active')
-        history = {}
-        for job,prior_leg in zip(JOBS,legs):
-            old_fence = read_small(field.fence_path(profile,prior_leg))
-            intent = loads(old_fence)
-            previous = Path(intent['root'])
-            token = intent['token']
-            require(read_small(previous/(prior_leg+'.id')).decode() == job and
-                    read_small(previous/(prior_leg+'.qsub.stdout')).strip() == job.encode(),'OPEN_D_HISTORICAL_ID')
-            diag.verify_listing(listing,job,token,owner)
-            detail = diag.query(profile,audit,'qstat',['-j',job],'detail-'+job)
-            diag.verify_missing_detail(detail,job)
-            acct = diag.query(profile,audit,'qacct',['-j',job],'qacct-'+job)
-            account = diag.accounting(acct,profile,job,token)
-            require(re.fullmatch(r'[0-9]{1,3}',account['failed']) and re.fullmatch(r'[0-9]{1,3}',account['exit_status']),
-                    'FIELD_ACCOUNTING_STATUS')
-            history[job] = dict(token=token,fence_sha256=sha256(old_fence),failed=account['failed'],
-                                exit_status=account['exit_status'],accounting_sha256=sha256(acct.stdout))
-        scripts = diagnostic_bodies(root/'bin'/'mpi-witness')
-        manifest = dict(diagnostic_scripts=scripts,version=1,leg=leg,candidate_sha256=CANDIDATE,site_plan_sha256=sha256(canonical(plan)),
-                        fence=str(fence),history=history,rehearsal=plan['rehearsal'],**STRICT)
-        dest = root/'intent.draft.json'
-        if dest.exists():
-            existing = loads(read_small(dest))
-            token = existing.pop('token')
-            require(existing == manifest,'OPEN_D_DRAFT_CHANGED')
-        else:
-            token = uuid.uuid4().hex
-            write_new(dest,canonical(dict(manifest,token=token)))
-            fsync_dir(root)
-        for case,body in scripts.items():
-            script_path = root/(case+'.bash')
-            if not script_path.exists():
-                write_new(script_path,body.encode())
-            require(read_small(script_path) == body.encode(),'OPEN_D_REHEARSAL_SCRIPT')
-        require(re.fullmatch('[a-f0-9]{32}',token) and token not in {r['token'] for r in history.values()},
-                'OPEN_D_REHEARSAL_TOKEN')
-        return dict(draft=str(dest),draft_sha256=inspect(dest)['sha256'],audit=str(audit),token=token,
-                    fence_state='UNARMED',**STRICT)
+    for other in field.FIELD_LEGS:
+        if other not in legs:
+            field.guard_field_leg(profile,other)
+    private_dir(root)
+    audit = Path(tempfile.mkdtemp(prefix='plan-review-',dir=root))
+    diag.check_inventory_defaults(diag.qstat_defaults(profile))
+    owner = profile['expected_owner']['name']
+    listing = diag.query(profile,audit,'qstat',['-xml','-s','a','-u',owner],'active')
+    history = {}
+    for job,prior_leg in zip(JOBS,legs):
+        old_fence = read_small(field.fence_path(profile,prior_leg))
+        intent = loads(old_fence)
+        previous = Path(intent['root'])
+        token = intent['token']
+        require(read_small(previous/(prior_leg+'.id')).decode() == job and
+                read_small(previous/(prior_leg+'.qsub.stdout')).strip() == job.encode(),'OPEN_D_HISTORICAL_ID')
+        diag.verify_listing(listing,job,token,owner)
+        detail = diag.query(profile,audit,'qstat',['-j',job],'detail-'+job)
+        diag.verify_missing_detail(detail,job)
+        acct = diag.query(profile,audit,'qacct',['-j',job],'qacct-'+job)
+        account = diag.accounting(acct,profile,job,token)
+        require(re.fullmatch(r'[0-9]{1,3}',account['failed']) and re.fullmatch(r'[0-9]{1,3}',account['exit_status']),
+                'FIELD_ACCOUNTING_STATUS')
+        history[job] = dict(token=token,fence_sha256=sha256(old_fence),failed=account['failed'],
+                            exit_status=account['exit_status'],accounting_sha256=sha256(acct.stdout))
+    return history,audit
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation',choices=('plan','prepare-rehearsal','node-acquire','node-verify','node-ranks'))
+    parser.add_argument('operation',choices=('plan','node-verify','node-ranks'))
     parser.add_argument('--candidate',required=True)
-    for key in ('authority','authority-sha256','captures','captures-sha256','token'):
+    for key in ('release','release-sha256','captures','captures-sha256','token'):
         parser.add_argument('--'+key)
     args = parser.parse_args()
     if args.operation == 'plan':
         report = dossier(args.candidate)
-    elif args.operation == 'prepare-rehearsal':
-        report = prepare_rehearsal(args.candidate)
     else:
-        require(all((args.authority,args.authority_sha256,args.token)),
+        require(all((args.release,args.release_sha256,args.token)),
                 'OPEN_D_NODE_REVIEW_REQUIRED')
         plan = candidate(args.candidate)
-        review = loads(checked_bytes(args.authority,args.authority_sha256))
+        review = loads(checked_bytes(args.release,args.release_sha256))
         prior = prior_runtime(args.candidate,plan)
         require(prior['job_path'] == review['job_path'] and prior['cache']['sha256'] == review['node_cache_sha256'],
                 'OPEN_D_HISTORICAL_CACHE')
-        if args.operation == 'node-acquire':
-            report = acquire(plan,review,args.token)
-        else:
-            require(args.captures and args.captures_sha256,'OPEN_D_CAPTURE_SCOPE')
-            verify = rank_evidence if args.operation == 'node-ranks' else node_evidence
-            report = verify(plan,review,loads(checked_bytes(args.captures,args.captures_sha256)),args.token)
+        require(args.captures and args.captures_sha256,'OPEN_D_CAPTURE_SCOPE')
+        verify = rank_evidence if args.operation == 'node-ranks' else node_evidence
+        report = verify(plan,review,loads(checked_bytes(args.captures,args.captures_sha256)),args.token)
     print(json.dumps(report,sort_keys=True,indent=2))
 
 

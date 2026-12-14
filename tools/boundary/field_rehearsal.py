@@ -48,16 +48,7 @@ def setup(root):
     save(root/'tokens.json', canonical({leg:uuid.uuid4().hex for leg in ('script','direct')}))
 
 
-def spool_fields(raw):
-    result = {}
-    relevant = {'job_id','ja_task_id','job_name','job_owner','cwd','host','queue','pe',
-                'host_slots','pe_slots','pe_hostfile','njob_args','script_file'}
-    for line in raw.decode('ascii').splitlines():
-        key, sep, value = line.partition('=')
-        if key in relevant or key.startswith('job_arg'):
-            require(sep and key not in result, 'FIELD_SPOOL')
-            result[key] = value
-    return result
+spool_fields = field.spool_fields
 
 
 def pinned_record(pin):

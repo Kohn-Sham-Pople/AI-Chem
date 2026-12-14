@@ -1,0 +1,157 @@
+"""Linux x86-64 child-only process observation for the bounded local rehearsal."""
+import ctypes
+import os
+from pathlib import Path
+import signal
+import time
+
+from ai_chem_input.errors import require
+
+# Linux 2.6.32 supports these events. No attachment to an existing process.
+TRACEME, CONT, SETOPTIONS, GETEVENTMSG = 0, 7, 0x4200, 0x4201
+FORK, VFORK, CLONE, EXEC, EXIT = 1, 2, 3, 4, 6
+OPTIONS = sum(1 << event for event in (FORK,VFORK,CLONE,EXEC,EXIT))
+WALL = 0x40000000
+_libc = ctypes.CDLL(None,use_errno=True)
+_libc.ptrace.restype = ctypes.c_long
+
+
+def trace(request,pid,data=0):
+    if _libc.ptrace(request,pid,0,data) == -1:
+        number = ctypes.get_errno()
+        raise OSError(number,os.strerror(number))
+
+
+def identity(pid):
+    path = Path('/proc')/str(pid)
+    fields = (path/'stat').read_text().rsplit(') ',1)[1].split()
+    return dict(pid=pid,start_ticks=int(fields[19]))
+
+
+def process(pid,full=False):
+    proc = Path('/proc')/str(pid)
+    record = dict(identity(pid),exe=os.readlink(proc/'exe'),cwd=os.readlink(proc/'cwd'),
+                  argv=os.fsdecode((proc/'cmdline').read_bytes()).rstrip('\0').split('\0'))
+    initial = (proc/'environ').read_bytes().split(b'\0')
+    record['library_path'] = [os.fsdecode(v.split(b'=',1)[1]) for v in initial if v.startswith(b'LD_LIBRARY_PATH=')]
+    if full:
+        record['maps'] = (proc/'maps').read_text()
+        record['signals'] = [line for line in (proc/'status').read_text().splitlines() if line.startswith('Sig')]
+        record['fds'] = {str(i):os.readlink(proc/'fd'/str(i)) for i in range(3) if (proc/'fd'/str(i)).is_symlink()}
+    return record
+
+
+def child(argv,env):
+    pid = os.fork()
+    if pid == 0:
+        try:
+            trace(TRACEME,0)
+            os.kill(os.getpid(),signal.SIGSTOP)
+            os.execve(argv[0],argv,env)
+        finally:
+            os._exit(126)
+    return pid
+
+
+def terminate_owned(active,limit):
+    # A tracee stays waitable until reaped. Never signal a pid after its final wait.
+    while active and time.monotonic() < limit:
+        for pid in list(active):
+            try:
+                if identity(pid) == active[pid]:
+                    os.kill(pid,signal.SIGKILL)
+            except (ProcessLookupError,FileNotFoundError):
+                pass
+        for task in list(active):
+            try:
+                pid,status = os.waitpid(task,WALL|os.WNOHANG)
+            except ChildProcessError:
+                continue
+            if not pid:
+                continue
+            if os.WIFSTOPPED(status):
+                if status >> 16 in (FORK,VFORK,CLONE):
+                    register_child(active,pid)
+                try:
+                    trace(CONT,pid,signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            else:
+                active.pop(pid,None)
+        if active:
+            time.sleep(0.01)
+    require(not active,'MPI_CLEANUP_UNVERIFIED')
+
+
+def register_child(active,parent):
+    created = ctypes.c_ulong()
+    trace(GETEVENTMSG,parent,ctypes.byref(created))
+    pid = created.value
+    active[pid] = identity(pid)
+    return pid
+
+
+def observe(argv,env,deadline,record,validate_exec,ready=None):
+    """Run in a single-threaded observer with no unrelated children."""
+    root = child(argv,env)
+    active = {root:identity(root)}
+    newborn = {root}
+    sent = set()
+    record.update(root=active[root],execs=[],forks=[],waits=[],maps=[],signals=[],cleanup='PENDING')
+    try:
+        while active:
+            require(time.monotonic() < deadline,'MPI_TIMEOUT')
+            # Query only traced tasks. A newborn can stop before its parent's fork event.
+            progress = False
+            for task in list(active):
+                pid,status = os.waitpid(task,WALL|os.WNOHANG)
+                if not pid:
+                    continue
+                progress = True
+                if os.WIFEXITED(status) or os.WIFSIGNALED(status):
+                    record['waits'].append(dict(active.pop(pid),raw=status))
+                    continue
+                require(os.WIFSTOPPED(status) and active[pid] == identity(pid),'MPI_TRACE_IDENTITY')
+                event,signo = status >> 16,os.WSTOPSIG(status)
+                deliver = 0
+                if pid in newborn:
+                    require(signo == signal.SIGSTOP,'MPI_TRACE_START')
+                    newborn.remove(pid)
+                    trace(SETOPTIONS,pid,OPTIONS)
+                elif event in (FORK,VFORK,CLONE):
+                    new = register_child(active,pid)
+                    newborn.add(new)
+                    record['forks'].append(dict(parent=active[pid],child=active[new]))
+                    require(len(record['forks']) <= 256,'MPI_PROCESS_LIMIT')
+                elif event == EXEC:
+                    actual = process(pid)
+                    record['execs'].append(actual)
+                    validate_exec(actual)
+                    if len(record['execs']) == 3:
+                        # Sample the live launcher while ranks start, before MCA teardown.
+                        launcher = record['execs'][1]['pid']
+                        if launcher in active:
+                            record['maps'].append(process(launcher,full=True))
+                elif event == EXIT:
+                    # Stop before mm teardown. Thread exits may share the same image.
+                    record['maps'].append(process(pid,full=True))
+                else:
+                    require(event == 0 and signo != signal.SIGSTOP,'MPI_TRACE_EVENT')
+                    deliver = signo
+                    record['signals'].append(dict(active[pid],signal=signo))
+                trace(CONT,pid,deliver)
+            if ready and not sent:
+                targets = ready(record,active)
+                if targets:
+                    for pid in targets:
+                        require(active[pid] == identity(pid),'MPI_SIGNAL_IDENTITY')
+                        os.kill(pid,signal.SIGTERM)
+                        sent.add(pid)
+            if not progress:
+                time.sleep(0.005)
+        require(not newborn and (ready is None or len(sent) == 32),'MPI_SIGNAL_MISSING')
+        record['cleanup'] = 'REAPED'
+    finally:
+        if active:
+            terminate_owned(active,time.monotonic()+10)
+            record['cleanup'] = 'FORCED'

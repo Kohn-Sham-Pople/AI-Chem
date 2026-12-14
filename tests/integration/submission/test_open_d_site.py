@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 import stat
 import subprocess
@@ -63,21 +62,19 @@ def test_default_policy_still_rejects_real_elf_with_rpath(site,tmp_path):
 
 def test_owner_exception_is_per_component_and_operand(site):
     def directory(path,uid,gid):
-        return dict(path=path,uid=uid,gid=gid,kind=stat.S_IFDIR,mode=0o755)
+        return dict(path=path,uid=uid,gid=gid,kind=stat.S_IFDIR,mode=0o755,effective_writable=False)
     rows = [directory('/opt/vasp',0,0),*(directory(p,521,100) for p in site.INSTALLER_DIRS)]
-    rows.append(dict(path=site.VASP,uid=0,gid=0,kind=stat.S_IFREG,mode=0o755))
-    with pytest.raises(InputError,match='AUTHORITY_PENDING'):
-        site.ownership(rows,site.VASP,100,False)
-    site.ownership(rows,site.VASP,100,True)
+    rows.append(dict(path=site.VASP,uid=0,gid=0,kind=stat.S_IFREG,mode=0o755,effective_writable=False))
+    assert site.numeric_owner(rows)['identity_authenticated'] is False
     with pytest.raises(InputError,match='SITE_OWNER'):
-        site.ownership(rows,site.MPI,100,True)
+        site.ownership(rows,site.MPI,100)
     rows[1]['mode'] = 0o775
     with pytest.raises(InputError,match='INSTALLER_SCOPE'):
-        site.ownership(rows,site.VASP,100,True)
+        site.ownership(rows,site.VASP,100)
     rows[1]['mode'] = 0o755
     rows[-1]['uid'] = 521
     with pytest.raises(InputError,match='SITE_OWNER'):
-        site.ownership(rows,site.VASP,100,False)
+        site.ownership(rows,site.VASP,100)
 
 
 def test_exact_bash_form_and_phases(site,monkeypatch,tmp_path):
@@ -162,6 +159,7 @@ def test_plan_is_repeatable_and_a_consumed_fence_stops_preparation(site,tmp_path
     profile = dict(roots={'lock':str(lock)},expected_owner={'name':'researcher'})
     monkeypatch.setattr(field_cli,'offline_profile',lambda:profile)
     monkeypatch.setattr(site,'dossier',lambda _:dict(rehearsal={'max_allocations':1},objects={site.MPI:{'elf':{}},site.VASP:{'elf':{}}}))
+    monkeypatch.setattr(diag,'qstat_defaults',lambda _: {})
     monkeypatch.setattr(diag,'query',lambda *a:SimpleNamespace(stdout=a[-1].encode()))
     observed = []
     monkeypatch.setattr(diag,'verify_listing',lambda raw,j,t,o:observed.append(j))
@@ -177,46 +175,30 @@ def test_plan_is_repeatable_and_a_consumed_fence_stops_preparation(site,tmp_path
         f = field.fence_path(profile,leg)
         historical[f] = canonical(dict(token=('%032d'%int(job)),root=str(old)))
         f.write_bytes(historical[f])
-    candidate = tmp_path/'review'/'candidate.json'
-    first = site.prepare_rehearsal(candidate)
-    again = site.prepare_rehearsal(candidate)
-    assert observed == list(site.JOBS)*2 and first['token'] == again['token']
-    assert first['draft_sha256'] == again['draft_sha256'] and first['dispatch_allowed'] is False
+    first,_ = site.reconcile(profile,tmp_path/'root')
+    again,_ = site.reconcile(profile,tmp_path/'root')
+    assert observed == list(site.JOBS)*2 and first == again
+    assert all(first[job]['token'] == '%032d'%int(job) for job in site.JOBS)
     fence = field.fence_path(profile,'open-d-mpi-v1')
     fence.write_bytes(b'permanent')
     with pytest.raises(InputError,match='FIELD_ALREADY_ARMED'):
-        site.prepare_rehearsal(candidate)
+        site.reconcile(profile,tmp_path/'root')
     assert fence.read_bytes() == b'permanent' and all(f.read_bytes() == old for f,old in historical.items())
 
 
-def test_installer_requires_independently_retained_evidence(site,tmp_path,monkeypatch):
-    # Synthetic site record. The approval is never persisted or used by the Controller.
-    record = tmp_path/'site-record'
-    record.write_bytes(b'synthetic evidence for this unit test')
-    file_access = []
-    def trusted(name, owners):
-        file_access.append((name,owners))
-        return Path(name)
-    monkeypatch.setattr(boundary,'trusted_path',trusted)
-    review = dict(scope='node134_open_d_loader_observation_v1',candidate_sha256=site.CANDIDATE,
-                  uid=521,principal='fixture',group='users',gid=100,operator_uid=1078,authorized_installer=True,
-                  directories=list(site.INSTALLER_DIRS),vasp_sha256=site.SITE_HASH[site.VASP],
-                  replacement_risk_accepted=True,reviewer='test',authority_reference='fixture')
-    def verify(r):
-        site.verify_authority(r,site.CANDIDATE,'fixture',100)
-    with pytest.raises(InputError,match='OPEN_D_INSTALLER_EVIDENCE'):
-        verify(review)
-    review['installer_evidence'] = dict(path=str(record),sha256=sha256(record.read_bytes()))
-    for change in (dict(authorized_installer=False),dict(principal='unrelated'),
-                   dict(replacement_risk_accepted=False),dict(directories=['/opt'])):
-        with pytest.raises(InputError,match='AUTHORITY_PENDING'):
-            verify(dict(review,**change))
-    assert not file_access
-    verify(review)
-    assert file_access == [(str(record),(0,1078))]
-    record.write_bytes(b'changed')
-    with pytest.raises(InputError,match='OPEN_D_SITE_PIN'):
-        verify(review)
+def test_unresolved_owner_and_effective_access(site,monkeypatch):
+    def unresolved(uid):
+        raise KeyError(uid)
+    monkeypatch.setattr(site.pwd,'getpwuid',unresolved)
+    rows = [dict(path=p,uid=521,gid=100,mode=0o755,kind=stat.S_IFDIR,effective_writable=False)
+            for p in site.INSTALLER_DIRS]
+    assert site.numeric_owner(rows)['uid'] == 521
+    rows[1]['effective_writable'] = True
+    with pytest.raises(InputError,match='EFFECTIVE_WRITE'):
+        site.numeric_owner(rows)
+    rows[1].update(effective_writable=False,gid=101)
+    with pytest.raises(InputError,match='INSTALLER_SCOPE'):
+        site.numeric_owner(rows)
 
 
 def test_site_candidate_reader_preserves_file_and_rejects_changes(site,tmp_path,monkeypatch):

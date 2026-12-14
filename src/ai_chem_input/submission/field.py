@@ -40,7 +40,8 @@ PERMISSION_LEG = 'bootstrap-node134-v3'
 BOOTSTRAP_LEGS = (BOOTSTRAP_LEG, RECOVERY_LEG, PERMISSION_LEG)
 ENV_LEG = 'direct-env-v1'
 WAIT_RECOVERY_LEG = 'direct-wait-after-39677'
-FIELD_LEGS = (WAIT_RECOVERY_LEG, ENV_LEG, 'script', 'direct', 'held-range', DIAGNOSTIC_LEG, WAIT_LEG, *BOOTSTRAP_LEGS)
+MPI_LEG = 'open-d-mpi-v1'
+FIELD_LEGS = (MPI_LEG, WAIT_RECOVERY_LEG, ENV_LEG, 'script', 'direct', 'held-range', DIAGNOSTIC_LEG, WAIT_LEG, *BOOTSTRAP_LEGS)
 
 
 def guard_live_admission(profile):
@@ -131,3 +132,15 @@ def shell_closure(loader, shell, loader_env, pins, report, *, record_loader=None
 
 def _encoded(raw):
     return base64.b64encode(raw).decode('ascii') if raw is not None else None
+
+
+def spool_fields(raw):
+    result = {}
+    relevant = {'job_id','ja_task_id','job_name','job_owner','cwd','host','queue','pe',
+                'host_slots','pe_slots','pe_hostfile','njob_args','script_file'}
+    for line in raw.decode('ascii').splitlines():
+        key, sep, value = line.partition('=')
+        if key in relevant or key.startswith('job_arg'):
+            require(sep and key not in result, 'FIELD_SPOOL')
+            result[key] = value
+    return result
