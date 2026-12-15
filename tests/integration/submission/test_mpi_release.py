@@ -819,14 +819,16 @@ def test_successor_binds_both_rejections_and_keeps_both_fences(rejected_mpi_job,
         r.site.reconcile(prior.profile,next_root,recovery=True,cwd_recovery=True)
 
 
-def test_runtime_rejection_reconciles_bound_40016_and_preserves_fence(mpi,tmp_path,monkeypatch):
+@pytest.mark.parametrize('search_failure',[False,True],ids=['40016','40017'])
+def test_rejected_preflight_reconciles_and_preserves_original(mpi,tmp_path,monkeypatch,search_failure):
     r = mpi.release
-    root = tmp_path/r.site.MPI_CWD_RECOVERY_ROOT
+    root = tmp_path/(r.site.MPI_RUNTIME_RECOVERY_ROOT if search_failure else r.site.MPI_CWD_RECOVERY_ROOT)
     (root/'bin/src').mkdir(parents=True)
-    monkeypatch.setattr(r,'CWD_RECOVERY_ROOT',root)
-    old_source = b'# pinned Job 40016 control flow\n'
-    sources = {name:sha256(old_source) for name in r.RUNTIME_PRIOR_SOURCE}
-    monkeypatch.setattr(r,'RUNTIME_PRIOR_SOURCE',sources)
+    monkeypatch.setattr(r,'RUNTIME_RECOVERY_ROOT' if search_failure else 'CWD_RECOVERY_ROOT',root)
+    old_source = b'# pinned historical preflight control flow\n'
+    variable = 'SEARCH_PRIOR_SOURCE' if search_failure else 'RUNTIME_PRIOR_SOURCE'
+    sources = {name:sha256(old_source) for name in getattr(r,variable)}
+    monkeypatch.setattr(r,variable,sources)
     for name in sources:
         (root/'bin/src'/name).write_bytes(old_source)
 
@@ -834,33 +836,48 @@ def test_runtime_rejection_reconciles_bound_40016_and_preserves_fence(mpi,tmp_pa
                    expected_owner={'name':'operator'})
     history = {r.JOB:dict(token=r.TOKEN,acceptance='REJECTED'),r.CWD_JOB:dict(token='b'*32,acceptance='REJECTED')}
     token = 'c'*32
-    leg = r.CWD_RECOVERY_LEG
+    if search_failure:
+        history[r.RUNTIME_JOB] = dict(token='e'*32,acceptance='REJECTED')
+    earlier = r.RUNTIME_JOB if search_failure else r.CWD_JOB
+    job = r.SEARCH_JOB if search_failure else r.RUNTIME_JOB
+    leg = r.RUNTIME_RECOVERY_LEG if search_failure else r.CWD_RECOVERY_LEG
     fence_path = field.fence_path(profile,leg)
     draft = dict(leg=leg,token=token,fence=str(fence_path),history=history,candidate_sha256=r.site.CANDIDATE,
                  **r.site.STRICT)
     (root/'intent.draft.json').write_bytes(canonical(draft))
     draft_sha = sha256(canonical(draft))
     cwd = dict(path=str(root),uid=1078,gid=100,mode=0o700)
-    release = dict(version=3,token=token,draft_sha256=draft_sha,client=profile,scratch_cwd=str(root),
+    release = dict(version=4 if search_failure else 3,token=token,draft_sha256=draft_sha,client=profile,scratch_cwd=str(root),
                    job_path=['/bin'],runtime={'cell':'default'},candidate_sha256=r.site.CANDIDATE,
                    entry={'path':str(root/'bin/rehearsal-entry')},rqs_sha256='1'*64,dialect_sha256='2'*64,
                    python_pins={str(root/'bin/src'/name):digest for name,digest in sources.items()},
                    draft=str(root/'intent.draft.json'),leg=leg,execution_scope='mpi-only',
-                   prior_failure=history[r.CWD_JOB],cwd_metadata=cwd,**r.site.STRICT)
+                   prior_failure=history[earlier],cwd_metadata=cwd,**r.site.STRICT)
+    if search_failure:
+        release['runtime_files'] = {f'operand{i}':{} for i in range(73)}
     release_sha = sha256(canonical(release))
     spec = r.spec_for(profile,release,recovery=dict(token=token,draft_sha256=draft_sha,root=root))
     fence = dict(token=token,draft_sha256=draft_sha,root=str(root),terminal_jobs=history,argv=list(spec.argv),
                  command_digest=r.command_digest(spec),release_sha256=release_sha,rqs_sha256='1'*64,
                  dialect_sha256='2'*64,admission=dict(cap=320,S_requested=32,S_seen=256,S_unseen=32,permitted=True))
     fence_path.write_bytes(canonical(fence))
-    issue = 'MPI_RUNTIME_CHANGED:operand=/bin/bash canonical=/bin/bash changed=sha256'
+    issue = ('MPI_NODE_PREFLIGHT:5' if search_failure else
+             'MPI_RUNTIME_CHANGED:operand=/bin/bash canonical=/bin/bash changed=sha256')
+    function = 'preflight' if search_failure else 'measure'
     paths = {'mpi-release.json':canonical(release),
-             'mpi-start.json':canonical(dict(job=r.RUNTIME_JOB,token=token,release_sha256=release_sha,
+             'mpi-start.json':canonical(dict(job=job,token=token,release_sha256=release_sha,
                                             supervisor=dict(pid=42,start_ticks=3))),
              'mpi-failure.json':canonical(dict(issue=issue,kind='InputError',**r.site.STRICT)),
              'cwd.before.json':canonical(dict(metadata=cwd,identity=[71,82])),
-             'joined.log':f'in supervise\nin measure\nai_chem_input.errors.InputError: {issue}\n'.encode(),
-             leg+'.id':r.RUNTIME_JOB.encode(),leg+'.qsub.stdout':r.RUNTIME_JOB.encode()+b'\n',leg+'.qsub.stderr':b''}
+             'joined.log':f'in supervise\nin {function}\nai_chem_input.errors.InputError: {issue}\n'.encode(),
+             leg+'.id':job.encode(),leg+'.qsub.stdout':job.encode()+b'\n',leg+'.qsub.stderr':b''}
+    if search_failure:
+        retained = dict(release_sha256=release_sha,host='node134',
+                        allocation=dict(job=job,token=token,entry=list(spec.argv[-3:])),
+                        loader_probes='BLOCKED_BY_PREFLIGHT_DISCREPANCIES',startup={},
+                        issues=[dict(check=path,code=code) for path,code in r.SEARCH_ISSUES.items()],
+                        runtime_files=release['runtime_files'])
+        paths['node-runtime.json'] = canonical(retained)
     for name,data in paths.items():
         (root/name).write_bytes(data)
     calls = []
@@ -869,20 +886,23 @@ def test_runtime_rejection_reconciles_bound_40016_and_preserves_fence(mpi,tmp_pa
     monkeypatch.setattr(r.diag,'accounting',lambda *a:dict(failed='0',exit_status='0'))
     audit = tmp_path/'audit'
     audit.mkdir()
-    result,retained = r.reconcile_rejected(profile,audit,sha256(canonical(fence)),history,runtime_failure=True)
-    assert retained == release and calls == [(r.RUNTIME_JOB,token)]
+    result,retained = r.reconcile_rejected(profile,audit,sha256(canonical(fence)),history,runtime_failure=not search_failure,search_failure=search_failure)
+    assert retained == release and calls == [(job,token)]
     assert result['mpi_witness'] == 'NOT_REACHED' and result['acceptance'] == 'REJECTED'
     assert result['cwd_before_sha256'] == sha256(paths['cwd.before.json'])
+    if search_failure:
+        assert result['node_runtime_sha256'] == sha256(paths['node-runtime.json'])
     assert all((root/name).read_bytes() == data for name,data in paths.items())
     assert fence_path.read_bytes() == canonical(fence) and not fence_path.with_suffix('.terminal').exists()
     (root/'rank-evidence').mkdir()
     with pytest.raises(InputError,match='MPI_PRIOR_LAUNCH_EVIDENCE'):
-        r.reconcile_rejected(profile,audit,sha256(canonical(fence)),history,runtime_failure=True)
-    new_fence = field.fence_path(profile,r.RUNTIME_RECOVERY_LEG)
-    assert r.RUNTIME_RECOVERY_LEG in field.FIELD_LEGS and not new_fence.exists()
+        r.reconcile_rejected(profile,audit,sha256(canonical(fence)),history,runtime_failure=not search_failure,search_failure=search_failure)
+    new_leg = r.SEARCH_RECOVERY_LEG if search_failure else r.RUNTIME_RECOVERY_LEG
+    new_fence = field.fence_path(profile,new_leg)
+    assert new_leg in field.FIELD_LEGS and not new_fence.exists()
     new_fence.write_text('armed')
     with pytest.raises(InputError,match='FIELD_ALREADY_ARMED'):
-        r.site.reconcile(profile,tmp_path/'successor',recovery=True,cwd_recovery=True,runtime_recovery=True)
+        r.site.reconcile(profile,tmp_path/'successor',recovery=True,cwd_recovery=True,runtime_recovery=True,search_recovery=search_failure)
 
 
 def test_tracer_keeps_and_rejects_an_unapproved_map_at_the_sample(mpi):

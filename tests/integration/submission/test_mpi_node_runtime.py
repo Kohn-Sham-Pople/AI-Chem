@@ -69,15 +69,32 @@ def node(monkeypatch,tmp_path):
     monkeypatch.setattr(runtime,'sample_system_elf',lambda path,pin,names:
                         dict(needed=needed[path],identity={'type':3,'soname':None}))
     monkeypatch.setattr(runtime,'sample_fixed_elf',lambda operand,pin:needed[pin['path']])
-    monkeypatch.setattr(site,'search_inventory',lambda manifests,**kwargs:dict(approved=manifests['approved']))
+    def scan(manifests,*,scope,on_error=None):
+        approved = manifests['approved']
+        listing = ''.join(f'{name} (libc6,x86-64) => {pin["path"]}\n' for name,pin in approved.items())
+        cache = site.relevant_cache_entries(listing,approved)
+        candidates = []
+        for entry in cache:
+            name = entry['name']
+            path = entry['spelling']
+            row = dict(path=path,uid=0,gid=0,mode=0o755,kind=stat.S_IFREG,effective_writable=False)
+            candidates.append(dict(name=name,spelling=path,canonical=path,sources=['cache'],components=[row],
+                                   status='PINNED',pin=approved[name]))
+        directories = site.search_directories(scope)
+        return dict(scope=scope,directories=directories,present=[],candidates=candidates,cache=cache,
+                    cache_listing=listing,cache_listing_sha256=sha256(listing.encode()),
+                    rtkaio=site.rtkaio_observation(directories,cache,candidates))
+    monkeypatch.setattr(site,'search_inventory',scan)
     probes = []
-    def probe(target,library_path,expected,deadline,report):
+    def probe(target,library_path,expected,deadline,report,search):
         probes.append(target)
         listing = ''.join(f'{name} => {pin["path"]} (0x1)\n' for name,pin in expected.items())
         listing += f'{runtime.LOADER_PATH} (0x2)\n'
+        trace = ''.join(f'123: trying file={pin["path"]}\n' for pin in expected.values())
         report.update(argv=[runtime.LOADER_PATH,'--list',target],library_path=library_path,returncode=0,
-                      stdout=listing,stderr='',selected={k:dict(operand=v['path'],**v) for k,v in expected.items()})
-        runtime.verify_probe(report,expected,target,library_path)
+                      stdout=listing,stderr=trace,selected={k:dict(operand=v['path'],**v) for k,v in expected.items()})
+        runtime.verify_probe(report,expected,target,library_path,search)
+        report['verified'] = True
     monkeypatch.setattr(runtime,'probe_loader',probe)
     scope = dict(job='40021',host='node134')
     return SimpleNamespace(runtime=runtime,release=release,scope=scope,probes=probes,
@@ -138,4 +155,17 @@ def test_loader_probe_rejects_unapproved_dependency(node):
     node.runtime.preflight(node.release,node.scope,time.monotonic()+20,report,lambda:None)
     report['startup']['bash']['stdout'] = report['startup']['bash']['stdout'].replace('libc.so.6','libxxx.so.6')
     with pytest.raises(InputError,match='MPI_NODE_LOADER_SET'):
+        node.runtime.replay(node.release,report,node.scope)
+
+
+def test_loader_rejects_same_soname_from_outside_recorded_search(node):
+    report = dict(issues=[])
+    node.runtime.preflight(node.release,node.scope,time.monotonic()+20,report,lambda:None)
+    probe = report['startup']['bash']
+    probe['stderr'] = probe['stderr'].replace(node.libc,'/usr/lib64/Amanda/libc.so.6')
+    with pytest.raises(InputError,match='MPI_NODE_LOADER_SEARCH'):
+        node.runtime.replay(node.release,report,node.scope)
+    probe['stderr'] = probe['stderr'].replace('/usr/lib64/Amanda/libc.so.6',node.libc)
+    probe['stdout'] = probe['stdout'].replace(node.libc,'/lib64/rtkaio/libc.so.6')
+    with pytest.raises(InputError,match='MPI_NODE_LOADER_RESOLUTION'):
         node.runtime.replay(node.release,report,node.scope)

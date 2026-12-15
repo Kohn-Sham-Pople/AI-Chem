@@ -21,7 +21,7 @@ from ai_chem_input.submission.sge import job_path_value
 
 
 ARTIFACTS = ('mpi-start.json','node-runtime.json','runtime.before','runtime.after','mca.before.json','mca.after.json',
-             'cwd.before.json','cwd.after.json','rank-manifest.json','rank-failure.wait.json','signal.wait.json')
+             'cwd.before.json','cwd.after.json','search.after.json','rank-manifest.json','rank-failure.wait.json','signal.wait.json')
 
 
 def save(path,record):
@@ -231,8 +231,10 @@ def supervise(root,release,deadline,node_cwd):
         save(root/'runtime.after',after)
         check_user_component_paths()
         save(root/'mca.after.json',integrity.verify_components(effective))
-        require(before == after and inventory == site.search_inventory(
-                {'approved':node_runtime.approved_dependencies(effective)}),'MPI_RUNTIME_CHANGED')
+        search_after = site.search_inventory({'approved':node_runtime.approved_dependencies(effective)},
+                                             scope=node_runtime.review_search_scope(release))
+        save(root/'search.after.json',search_after)
+        require(before == after and inventory == search_after,'MPI_RUNTIME_CHANGED')
         node_runtime.verify_loader_cache(release)
         integrity.verify_witness(effective)
         boundary.verify_pin(release['entry'],owners=(0,1078))
@@ -247,7 +249,7 @@ def main():
     root = Path.cwd()
     digest,token = sys.argv[1:]
     release = loads(site.checked_bytes(root/'mpi-release.json',digest))
-    require(release['version'] == 4 and release['token'] == token and release['scratch_cwd'] == str(root),'MPI_ENTRY')
+    require(release['version'] == 5 and release['token'] == token and release['scratch_cwd'] == str(root),'MPI_ENTRY')
     observed = {k[4:]:v for k,v in os.environ.items() if k.startswith('OBS_')}
     os.environ.clear()
     os.environ.update(observed)

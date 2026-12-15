@@ -35,7 +35,7 @@ def check_compiler(record,witness):
         site.check_witness_target(argv[6],record['binary_sha256'])
         original_root = witness.parent.parent.with_name(site.MPI_ROOT)
         origin = Path(argv[6]).parent.parent
-        reused = witness.parent.parent.name in (site.MPI_RECOVERY_ROOT,site.MPI_CWD_RECOVERY_ROOT,site.MPI_RUNTIME_RECOVERY_ROOT) and origin == original_root
+        reused = witness.parent.parent.name in (site.MPI_RECOVERY_ROOT,site.MPI_CWD_RECOVERY_ROOT,site.MPI_RUNTIME_RECOVERY_ROOT,site.MPI_SEARCH_RECOVERY_ROOT) and origin == original_root
         require(Path(argv[6]).parent.name.startswith('build-') and
                 (reused or (origin == witness.parent.parent and
                             (witness.parent.name == 'bin' or str(witness) == argv[6]))),

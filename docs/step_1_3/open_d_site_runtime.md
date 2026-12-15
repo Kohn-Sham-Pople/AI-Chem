@@ -1,12 +1,54 @@
-# node134 user-space runtime integrity and MPI rehearsal release v4
+# node134 user-space runtime integrity and MPI rehearsal release v5
 
 **Stop at the unarmed plan.** This operation stages one non-scientific rehearsal for the existing open_d_v1 review of CaCu(SeO3)2, calculation `ac13_d_fm01`, stage `s01_e6`. Scientific dispatch remains PENDING.
 
-## Recovering from Job 40016
+## Recovering from Job 40017
+
+Job 40017 reached the consolidated preflight. It saved 73 runtime operand records, then rejected five paths during the old recursive search. The archived report shows no loader probes and the pinned control flow places the failure before the witness. Recovery binds that report and the fresh non-AR accounting to the original Job 40017 fence. Scheduler completion leaves the rehearsal `REJECTED` and witness execution `NOT_REACHED`. Preserve all four predecessor fences and releases.
+
+From the updated HPC master checkout, use the offline Controller configuration from Job 40017.
+
+```bash
+(
+  set -eu
+  umask 077
+  test "$(git symbolic-ref HEAD)" = refs/heads/codex/step1-3-submission
+  export AI_CHEM_PY="$HOME/apps/python39/bin/python3.9"
+  read -r -p 'Absolute path of offline Controller config from Job 40017: ' SUBMIT_CONFIG
+  export SUBMIT_CONFIG
+  mpi_lock=$(
+    PYTHONPATH="$PWD/tools/boundary:$PWD/src:$HOME/apps/phase1_pyext" "$AI_CHEM_PY" -B -c '
+import field_rehearsal
+print(field_rehearsal.offline_profile()["roots"]["lock"])
+'
+  )
+  sha256sum "$mpi_lock/node134-field-v1-open-d-mpi-v1.fence" \
+            "$mpi_lock/node134-field-v1-open-d-mpi-after-39913.fence" \
+            "$mpi_lock/node134-field-v1-open-d-mpi-after-39918.fence" \
+            "$mpi_lock/node134-field-v1-open-d-mpi-after-40016.fence"
+  read -r -p 'Job 39913 fence SHA-256: ' mpi_first_sha
+  read -r -p 'Job 39918 fence SHA-256: ' mpi_cwd_sha
+  read -r -p 'Job 40016 fence SHA-256: ' mpi_runtime_sha
+  read -r -p 'Job 40017 fence SHA-256 to authorize successor preparation: ' mpi_search_sha
+  bash tools/boundary/prepare_open_d_site.sh prepare-search-recovery \
+      --confirm-prior-fence "$mpi_first_sha" --confirm-cwd-fence "$mpi_cwd_sha" \
+      --confirm-runtime-fence "$mpi_runtime_sha" --confirm-search-fence "$mpi_search_sha"
+)
+```
+
+Stop at `fence_state=UNARMED`. The plan records all four rejected predecessors, including the hash of Job 40017's untouched `node-runtime.json`, and reuses the fixed witness and MPI/MCA candidate inventory. The successor root is `open-d-mpi-rehearsal-after-40017`.
+
+### Library search evidence
+
+The inventory checks approved dependency names directly in the reviewed library paths, embedded search roots and default system directories. The glibc 2.12 x86-64 search model adds the finite `tls/x86_64`, `tls` and `x86_64` suffixes. Cache entries for approved names are inspected separately. A permission or ownership failure on a directory or file in scope blocks acceptance. Unrelated descendant trees are outside this inventory. The pinned loader's `--list` probes retain `LD_DEBUG=libs` traces, so an additional directory, out-of-scope attempt or unexpected selection blocks before witness launch. The post-execution inventory uses the same rule. Collection replays the node observations without scanning the master's library trees.
+
+Review `candidate_search.rtkaio` and `rtkaio_selection` in the successor's node report. The nested rtkaio installation has no direct search route under the reviewed paths. An entry for that alternative under a relevant cache name or an in-scope alias makes it a candidate. The report retains its canonical target, protection and content hash when those measurements can be made safely. Cache-listed variants are treated conservatively as candidates when their eligibility is uncertain. An unapproved candidate blocks before the loader probes and its selection stays unmeasured. Otherwise the recorded startup probes show whether the alternative was selected. The previously pinned librt identity remains required, and sampled runtime maps still reject an unexpected executable image.
+
+## Archived procedure for Job 40016
 
 Job 40016 passed the historical node Bash pin, then failed the master-derived runtime inventory before MPI launch. The procedure verifies the archived release, fence, source, cwd receipt and rejection traceback. It requires fresh scheduler absence and exact non-AR accounting for Jobs 39913, 39918 and 40016. Scheduler exit 0 does not change their recorded acceptance. The three prior fences and releases stay in place.
 
-From the updated checkout on the HPC master, use the offline Controller configuration from Job 40016.
+The following records the earlier Job 40016 procedure. Use the Job 40017 recovery procedure above now.
 
 ```bash
 (

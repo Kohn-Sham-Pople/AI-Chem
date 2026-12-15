@@ -167,24 +167,71 @@ def identity_names(release,path):
     return names
 
 
-def verify_probe(probe, expected, target, library_path):
+def review_search_scope(release):
+    # The site ELF policy verifies MPI_LIB on orterun, the witness and the
+    # five reviewed MPI DSOs. Other permitted ELF files have no embedded path.
+    return site.search_scope({name:library_path for name,(_,library_path) in targets(release).items()},
+                             [site.MPI_LIB])
+
+
+def verify_probe(probe, expected, target, library_path, search):
     require(probe['argv'] == [LOADER_PATH,'--list',target] and probe['library_path'] == library_path and
-            probe['returncode'] == 0 and probe['stderr'] == '','MPI_NODE_LOADER_PROBE',target)
+            probe['returncode'] == 0,'MPI_NODE_LOADER_PROBE',target)
     names,loader = boundary.loader_listing(probe['stdout'].encode('ascii'))
     require(loader in (LOADER_PATH,'/lib64/'+LOADER_ALIAS) and
             names.keys() == expected.keys() == probe['selected'].keys(),'MPI_NODE_LOADER_SET',target)
+    embedded = [] if target == '/bin/bash' else search['scope']['embedded']
+    directories = set(site.search_directories(site.search_scope({'probe':library_path},embedded)))
+    cache = {entry['spelling'] for entry in search['cache']}
+    candidates = {(row['name'],row['spelling']):row for row in search['candidates']}
+    candidate_names = {Path(value).name for value in cache} | expected.keys()
+    attempted = set()
+    for line in probe['stderr'].splitlines():
+        match = re.fullmatch(r'\s*[0-9]+:\s*(.*?)\s*',line)
+        require(match,'MPI_NODE_LOADER_TRACE',line)
+        message = match[1]
+        if message.startswith('trying file='):
+            path = Path(message.removeprefix('trying file='))
+            require(path.is_absolute() and '..' not in path.parts and
+                    (str(path.parent) in directories or str(path) in cache) and
+                    path.name in candidate_names,
+                    'MPI_NODE_LOADER_SEARCH',str(path))
+            attempted.add(str(path))
+        elif message.startswith('search path='):
+            paths,separator,origin = message.removeprefix('search path=').partition('(')
+            require(separator and origin.endswith(')') and
+                    all(str(Path(path)) in directories for path in paths.strip().split(':') if path),
+                    'MPI_NODE_LOADER_SEARCH',message)
+        else:
+            require(not message or message == 'search cache=/etc/ld.so.cache' or
+                    re.fullmatch(r'find library=\S+ \[0\]; searching',message),
+                    'MPI_NODE_LOADER_TRACE',message)
     for name,operand in names.items():
-        require(probe['selected'][name] == dict(operand=operand,**expected[name]),
-                'MPI_NODE_LOADER_RESOLUTION',name)
+        candidate = candidates.get((name,str(Path(operand))))
+        require(probe['selected'][name] == dict(operand=operand,**expected[name]) and
+                candidate and candidate['status'] == 'PINNED' and candidate['pin'] == expected[name]
+                and str(Path(operand)) in attempted,'MPI_NODE_LOADER_RESOLUTION',name)
 
 
-def probe_loader(target, library_path, expected, deadline, probe):
+def rtkaio_selection(search,startup):
+    selected = []
+    for name,probe in sorted(startup.items()):
+        row = probe.get('selected',{}).get('librt.so.1')
+        if row and (site.is_rtkaio(row['operand']) or site.is_rtkaio(row['path'])):
+            selected.append(name)
+    status = 'SELECTED' if selected else 'NOT_SELECTED_IN_STARTUP'
+    if not startup or any(not probe.get('verified') for probe in startup.values()):
+        status = 'NOT_FULLY_PROBED' if not selected else 'SELECTED'
+    return dict(scope=search['rtkaio']['scope'],status=status,selected_by=selected)
+
+
+def probe_loader(target, library_path, expected, deadline, probe, search):
     argv = [LOADER_PATH,'--list',target]
     probe.update(argv=argv,library_path=library_path,selected={})
     remaining = deadline-time.monotonic()
     require(remaining > 0,'MPI_PREFLIGHT_TIME')
     try:
-        process = subprocess.run(argv,env=dict(LC_ALL='C',LD_LIBRARY_PATH=library_path),
+        process = subprocess.run(argv,env=dict(LC_ALL='C',LD_LIBRARY_PATH=library_path,LD_DEBUG='libs'),
                                  stdin=subprocess.DEVNULL,cwd='/',capture_output=True,timeout=min(10,remaining))
     except subprocess.TimeoutExpired as exc:
         probe.update(timed_out=True,stdout=exc.stdout.decode('ascii','replace') if exc.stdout else '',
@@ -192,7 +239,7 @@ def probe_loader(target, library_path, expected, deadline, probe):
         raise
     stdout = process.stdout.decode('ascii','replace')
     probe.update(returncode=process.returncode,stdout=stdout,stderr=process.stderr.decode('ascii','replace'))
-    require(process.returncode == 0 and not process.stderr,'MPI_NODE_LOADER_PROBE',target)
+    require(process.returncode == 0,'MPI_NODE_LOADER_PROBE',target)
     names,interp = boundary.loader_listing(process.stdout)
     require(interp and boundary.protected_target(interp) == Path(LOADER_PATH) and
             names.keys() == expected.keys(),'MPI_NODE_LOADER_SET',
@@ -204,7 +251,8 @@ def probe_loader(target, library_path, expected, deadline, probe):
         require(canonical_path == pin['path'],'MPI_NODE_LOADER_RESOLUTION',f'{name} {operand} -> {canonical_path}')
         boundary.verify_pin(pin)
         probe['selected'][name] = dict(operand=operand,**pin)
-    verify_probe(probe,expected,target,library_path)
+    verify_probe(probe,expected,target,library_path,search)
+    probe['verified'] = True
 
 
 def targets(release):
@@ -282,7 +330,9 @@ def preflight(release,scope,deadline,report,check_paths):
             actual = measured.get(pin['path'])
             if actual is not None:
                 search_pins[name] = dict(path=pin['path'],sha256=actual['sha256'])
-        report['candidate_search'] = check('loader search',site.search_inventory,{'approved':search_pins},on_error=problem)
+        scope_policy = review_search_scope(release)
+        report['candidate_search'] = check('loader search',site.search_inventory,{'approved':search_pins},
+                                           scope=scope_policy,on_error=problem)
     if view is not None and admitted is not None:
         report['potential_dependencies'] = admitted
         if specs['bash'] is not None and specs['bash'] != view['bash_closure']:
@@ -290,7 +340,9 @@ def preflight(release,scope,deadline,report,check_paths):
         if not issues:
             for name,(target,library_path) in targets(release).items():
                 probe = report['startup'][name] = {}
-                check(name,probe_loader,target,library_path,specs[name],deadline,probe)
+                check(name,probe_loader,target,library_path,specs[name],deadline,probe,report['candidate_search'])
+    if report['candidate_search'] is not None:
+        report['rtkaio_selection'] = rtkaio_selection(report['candidate_search'],report['startup'])
     if not report['startup'] and issues:
         report['loader_probes'] = 'BLOCKED_BY_PREFLIGHT_DISCREPANCIES'
     require(not issues and view is not None,'MPI_NODE_PREFLIGHT',str(len(issues)))
@@ -314,8 +366,13 @@ def replay(release,report,scope):
     roots = dict(bash=edges['/bin/bash'],launcher=edges[site.ORTERUN],witness=release['witness_elf']['needed'])
     specs = loader_specs(view,edges,roots)
     require(specs['bash'] == view['bash_closure'] and roots == report['roots'],'MPI_NODE_PREFLIGHT_REPLAY')
+    search = report['candidate_search']
+    site.verify_search_inventory(search,approved_dependencies(view),review_search_scope(release))
     for name,(target,library_path) in targets(release).items():
-        verify_probe(report['startup'][name],specs[name],target,library_path)
+        probe = report['startup'][name]
+        require(probe.get('verified') is True,'MPI_NODE_LOADER_PROBE',name)
+        verify_probe(probe,specs[name],target,library_path,search)
+    require(report['rtkaio_selection'] == rtkaio_selection(search,report['startup']),'OPEN_D_SEARCH_REPLAY')
     view['closures'][site.MPI] = specs['launcher']
     view['witness_closure'] = specs['witness']
     return view
