@@ -35,7 +35,7 @@ def check_compiler(record,witness):
         site.check_witness_target(argv[6],record['binary_sha256'])
         original_root = witness.parent.parent.with_name(site.MPI_ROOT)
         origin = Path(argv[6]).parent.parent
-        reused = witness.parent.parent.name == site.MPI_RECOVERY_ROOT and origin == original_root
+        reused = witness.parent.parent.name in (site.MPI_RECOVERY_ROOT,site.MPI_CWD_RECOVERY_ROOT) and origin == original_root
         require(Path(argv[6]).parent.name.startswith('build-') and
                 (reused or (origin == witness.parent.parent and
                             (witness.parent.name == 'bin' or str(witness) == argv[6]))),
@@ -306,15 +306,28 @@ def mpi_only(review):
             'MPI_EXECUTION_SCOPE')
 
 
-def verify_loaded(result,review,production=False):
+def verify_loaded(result,review,production=False,*,node_verified=None):
     """Check the observed executable and its selected startup DSOs, plus every late executable map."""
     expected = dict(review['rank_map_pins'])
     if not production:
         expected.pop(site.VASP,None)
         expected[review['witness']['path']] = review['witness']['sha256']
     verified = {}
+    by_path = {}
     for event in result:
-        actual = verify_maps(event['maps'].encode('ascii'),expected,verified)
+        raw = event['maps'].encode('ascii')
+        if node_verified is None:
+            actual = verify_maps(raw,expected,verified)
+        else:
+            # Offline replay compares only retained observations from the
+            # execution node. The master's device/inode numbers are unrelated.
+            actual = {}
+            for name,identity in mapped_files(raw).items():
+                require(name in expected,'MPI_UNKNOWN_MAPPING',name)
+                actual[name] = dict(identity=list(identity),sha256=expected[name])
+        if not production:
+            for name,pin in actual.items():
+                require(by_path.setdefault(name,pin) == pin,'MPI_MAPPING_CHANGED',name)
         executable = event['exe']
         require(executable in actual,'MPI_MISSING_EXECUTABLE')
         if executable == site.ORTERUN:
@@ -329,6 +342,9 @@ def verify_loaded(result,review,production=False):
             require(False,'MPI_UNEXPECTED_EXEC')
         missing = sorted(pin['path'] for pin in closure.values() if pin['path'] not in actual)
         require(not missing,'MPI_RUNTIME_CLOSURE',f'operand={executable} missing={missing}')
+    if node_verified is not None:
+        require(by_path == node_verified,'MPI_MAPPING_REPLAY')
+    return by_path
 
 
 def production_integrity(review,before,rank_images,launcher):

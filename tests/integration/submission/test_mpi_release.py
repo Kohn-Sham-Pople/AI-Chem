@@ -718,3 +718,102 @@ def test_recovery_build_copies_the_verified_witness_without_recompiling(mpi,tmp_
     assert (recovery/'bin/compiler.json').read_bytes() == canonical(prior['compiler'])
     assert b'"' + b'f'*32 + b'"' in (recovery/'bin/mpi_release.h').read_bytes()
     assert built['closures'].keys() == {r.site.MPI}
+
+
+def test_offline_map_replay_uses_node_measurements_without_stat(mpi,monkeypatch):
+    witness = '/node-only/bin/mpi-witness'
+    libc = '/node-only/lib/libc.so.6'
+    raw = (f'100-200 r-xp 00000000 1f:aa 655 {witness}\n'
+           f'200-300 r-xp 00000000 08:14 812 {libc}\n')
+    review = dict(rank_map_pins={libc:'b'*64},witness={'path':witness,'sha256':'a'*64},
+                  witness_closure={'libc.so.6':{'path':libc,'sha256':'b'*64}})
+    evidence = {witness:dict(identity=[31,170,655],sha256='a'*64),
+                libc:dict(identity=[8,20,812],sha256='b'*64)}
+    monkeypatch.setattr(mpi.integrity,'verify_maps',lambda *a:pytest.fail('used master stat'))
+    events = [dict(maps=raw,exe=witness)]
+    assert mpi.integrity.verify_loaded(events,review,node_verified=evidence) == evidence
+    with pytest.raises(InputError,match='MPI_MAPPING_REPLAY'):
+        mpi.integrity.verify_loaded(events,review,node_verified={**evidence,libc:dict(identity=[8,20,1],sha256='b'*64)})
+
+
+def test_traced_cwd_rejects_a_replaced_directory_at_same_path(mpi):
+    baseline = dict(metadata={'path':'/job'},identity=[10,11])
+    mpi.supervisor.verify_trace_cwd([dict(cwd='/job',cwd_identity=[10,11])],baseline)
+    with pytest.raises(InputError,match='OPEN_D_CWD_CHANGED:.*tracee_identity'):
+        mpi.supervisor.verify_trace_cwd([dict(cwd='/job',cwd_identity=[11,11])],baseline)
+
+
+def test_successor_binds_both_rejections_and_keeps_both_fences(rejected_mpi_job,monkeypatch,tmp_path):
+    prior = rejected_mpi_job
+    r = prior.r
+    review = tmp_path/'prior-review'
+    review.mkdir()
+    first,_ = r.reconcile_rejected(prior.profile,r.private_dir(review/'job-39913'),prior.digest,prior.history)
+    root = prior.recovery
+    next_root = tmp_path/r.site.MPI_CWD_RECOVERY_ROOT
+    next_root.mkdir()
+    monkeypatch.setattr(r,'CWD_RECOVERY_ROOT',next_root)
+    (root/'bin/src').mkdir(parents=True)
+    old_source = b'# fixture for deployed OPEN_D_CWD_CHANGED path\n'
+    old_sources = {name:sha256(old_source) for name in r.CWD_PRIOR_SOURCE}
+    monkeypatch.setattr(r,'CWD_PRIOR_SOURCE',old_sources)
+    for name in old_sources:
+        (root/'bin/src'/name).write_bytes(old_source)
+    history = {**prior.history,r.JOB:first}
+    old_token = 'a'*32
+    fence_path = field.fence_path(prior.profile,r.RECOVERY_LEG)
+    draft = dict(leg=r.RECOVERY_LEG,token=old_token,fence=str(fence_path),history=history,
+                 candidate_sha256=r.site.CANDIDATE,**r.site.STRICT)
+    (root/'intent.draft.json').write_bytes(canonical(draft))
+    draft_sha = sha256(canonical(draft))
+    release = dict(token=old_token,draft_sha256=draft_sha,client=prior.profile,scratch_cwd=str(root),
+                   job_path=['/bin'],runtime={'cell':'default'},candidate_sha256=r.site.CANDIDATE,
+                   entry={'path':str(root/'bin/rehearsal-entry')},rqs_sha256='1'*64,dialect_sha256='2'*64,
+                   python_pins={str(root/'bin/src'/name):digest for name,digest in old_sources.items()},
+                   draft=str(root/'intent.draft.json'),leg=r.RECOVERY_LEG,execution_scope='mpi-only',
+                   prior_failure=first,cwd_identity=[17,18],**r.site.STRICT)
+    release_sha = sha256(canonical(release))
+    spec = r.spec_for(prior.profile,release,recovery=dict(token=old_token,draft_sha256=draft_sha))
+    fence = dict(token=old_token,draft_sha256=draft_sha,root=str(root),terminal_jobs=history,
+                 argv=list(spec.argv),command_digest=r.command_digest(spec),release_sha256=release_sha,
+                 rqs_sha256='1'*64,dialect_sha256='2'*64,
+                 admission=dict(cap=320,S_requested=32,S_seen=256,S_unseen=32,permitted=True))
+    fence_path.write_bytes(canonical(fence))
+    issue = 'OPEN_D_CWD_CHANGED'
+    files = {'mpi-release.json':canonical(release),'mpi-start.json':canonical(dict(job=r.CWD_JOB,token=old_token,
+                 release_sha256=release_sha,supervisor=dict(pid=42,start_ticks=3))),
+             'mpi-failure.json':canonical(dict(issue=issue,kind='InputError',**r.site.STRICT)),
+             'joined.log':b'in fixed_environment\nin check_bash_entry\nai_chem_input.errors.InputError: OPEN_D_CWD_CHANGED\n',
+             r.RECOVERY_LEG+'.id':r.CWD_JOB.encode(),r.RECOVERY_LEG+'.qsub.stdout':r.CWD_JOB.encode()+b'\n',
+             r.RECOVERY_LEG+'.qsub.stderr':b''}
+    for name,data in files.items():
+        (root/name).write_bytes(data)
+    earlier_query = r.diag.query
+    def query(p,a,kind,args,name):
+        if args[-1] == r.JOB:
+            return earlier_query(p,a,kind,args,name)
+        assert args == ['-j',r.CWD_JOB]
+        acct = dict(prior.accounting,jobnumber=r.CWD_JOB,jobname='ac_'+old_token)
+        return SimpleNamespace(stdout=''.join(f'{k} {v}\n' for k,v in acct.items()).encode(),
+                               stderr=b'',spawn_status='PROCESS_STARTED',returncode=0,
+                               timed_out=False,output_overflow=False)
+    monkeypatch.setattr(r.diag,'query',query)
+    monkeypatch.setattr(r.diag,'verify_absent',lambda p,a,j,t:prior.calls.append((j,t)))
+    digest = sha256(canonical(fence))
+    args = SimpleNamespace(operation='prepare-cwd-recovery',confirm_prior_fence=prior.digest,confirm_cwd_fence=digest)
+    audit = next_root/'review'
+    audit.mkdir()
+    terminal,context = r.recovery_context(prior.profile,args,prior.history,audit)
+    assert context['token'] not in (r.TOKEN,old_token)
+    assert context['release'] == release and terminal[r.JOB] == first
+    assert terminal[r.CWD_JOB]['acceptance'] == 'REJECTED'
+    assert terminal[r.CWD_JOB]['mpi_witness'] == 'NOT_REACHED'
+    assert prior.calls[-2:] == [(r.JOB,r.TOKEN),(r.CWD_JOB,old_token)]
+    assert sha256(prior.fence.read_bytes()) == prior.digest and sha256(fence_path.read_bytes()) == digest
+    assert all((root/name).read_bytes() == data for name,data in files.items())
+    assert not any(f.with_suffix('.terminal').exists() for f in (prior.fence,fence_path))
+    new_fence = field.fence_path(prior.profile,r.CWD_RECOVERY_LEG)
+    assert not new_fence.exists()
+    new_fence.write_text('armed')
+    with pytest.raises(InputError,match='FIELD_ALREADY_ARMED'):
+        r.site.reconcile(prior.profile,next_root,recovery=True,cwd_recovery=True)

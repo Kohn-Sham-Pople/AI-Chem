@@ -1,12 +1,47 @@
-# node134 user-space runtime integrity and MPI rehearsal release v2
+# node134 user-space runtime integrity and MPI rehearsal release v3
 
 **Stop at the unarmed plan.** This operation stages one non-scientific rehearsal for the existing open_d_v1 review of CaCu(SeO3)2, calculation `ac13_d_fm01`, stage `s01_e6`. Scientific dispatch remains PENDING.
 
-## Recovering from Job 39913
+## Recovering from Job 39918
+
+Job 39918 reached the MPI-only supervisor on node134 and failed in `check_bash_entry`. The archived `OPEN_D_CWD_CHANGED` combines several predicates. The available report does not identify which predicate failed. Recovery verifies both prior fences and releases, the pinned Job 39918 supervisor and validator, the traceback and absence of launch artifacts. It also requires fresh owner-wide absence, missing job detail and matching non-AR accounting. A terminal scheduler record with exit 0 leaves both rehearsals `REJECTED` and both witnesses `NOT_REACHED`. Both old fences stay armed.
+
+In the updated development checkout on the HPC master, use the offline Controller config from Job 39918.
+
+```bash
+(
+  set -eu
+  umask 077
+  test "$(git symbolic-ref HEAD)" = refs/heads/codex/step1-3-submission
+  export AI_CHEM_PY="$HOME/apps/python39/bin/python3.9"
+  read -r -p 'Absolute path of offline Controller config from Job 39918: ' SUBMIT_CONFIG
+  export SUBMIT_CONFIG
+  mpi_lock=$(
+    PYTHONPATH="$PWD/tools/boundary:$PWD/src:$HOME/apps/phase1_pyext" "$AI_CHEM_PY" -B -c '
+import field_rehearsal
+print(field_rehearsal.offline_profile()["roots"]["lock"])
+'
+  )
+  sha256sum "$mpi_lock/node134-field-v1-open-d-mpi-v1.fence" \
+            "$mpi_lock/node134-field-v1-open-d-mpi-after-39913.fence"
+  read -r -p 'Job 39913 fence SHA-256: ' mpi_first_sha
+  read -r -p 'Job 39918 fence SHA-256 to authorize successor preparation: ' mpi_cwd_sha
+  bash tools/boundary/prepare_open_d_site.sh prepare-cwd-recovery \
+      --confirm-prior-fence "$mpi_first_sha" --confirm-cwd-fence "$mpi_cwd_sha"
+)
+```
+
+Stop at `fence_state=UNARMED`. The plan returns a new token in `open-d-mpi-rehearsal-after-39918` and reconciliation evidence below its audit directory. Review both `terminal_jobs` records and the fresh 320-slot admission. Preserve the predecessor roots and fences. The preparation copies the exact GCC witness from Job 39918 and checks the retained MPI-only library and MCA pins. It builds the successor static entry.
+
+The release pins the canonical cwd path, UID, GID and mode. The existing manifest, fence, content and ownership checks continue to bind the deployment. The supervisor records device and inode on node134 at entry, verifies the named directory against the process cwd, checks tracee cwd at observation points and records the final identity. Rejection reports include actual and expected values for each failed predicate. The collector replays the recorded node identities and maps with the job-bound receipts and portable file pins. Device and inode values from the master's mounts are outside that comparison.
+
+The CentOS 6.9 loader and SGE allocation checks still use the pinned node loader, cache and spool evidence. Job 39918 stopped before the loader probes and traced launch, so those later checks still require field verification. The reviewed Open MPI 1.10.7 source uses local cwd and exec checks in its ODLS launch path and defaults to aborting the job after a nonzero rank exit. The existing witness calls `MPI_Finalize` before returning. Its actual rank exit receipts and launcher failure propagation still need observation under the installed configuration.
+
+## Archived procedure for Job 39913
 
 Job 39913 completed in SGE with `failed=0` and `exit_status=0`. The supervisor reported `OPEN_D_INSTALLER_SCOPE` during the VASP path check. Recovery requires the original fence, release, pinned source, qsub receipts, start report, failure report and joined traceback. The master also checks fresh all-state absence, missing job detail and exact non-AR accounting for node134 and 32 slots. The pinned supervisor code performs the failed check before it starts the witness or creates rank evidence. A conflicting execution artifact stops reconciliation. The outcome is `REJECTED` with witness execution `NOT_REACHED` and supervisor OS exit `NOT_INDEPENDENTLY_OBSERVED`.
 
-Use the same offline Controller configuration from Job 39913. In the updated development checkout, run the following from Bash. The confirmation authorizes preparation against the displayed predecessor fence digest. The command stops at an unarmed plan.
+The following records the earlier procedure used before Job 39918. Use the successor procedure above now. The confirmation authorizes preparation against the displayed predecessor fence digest. The command stops at an unarmed plan.
 
 ```bash
 (

@@ -61,6 +61,7 @@ BODY = ('export COMPILE_LIB='+INTEL, 'export MKL_LIB='+MKL,
 JOBS = ('39612','39639','39657','39663','39669','39676','39677','39682')
 MPI_ROOT = 'open-d-mpi-rehearsal-v1'
 MPI_RECOVERY_ROOT = 'open-d-mpi-rehearsal-after-39913'
+MPI_CWD_RECOVERY_ROOT = 'open-d-mpi-rehearsal-after-39918'
 STRICT = dict(dispatch_allowed=False,scientific_gate='PENDING')
 
 
@@ -89,16 +90,60 @@ def library_environment(initial):
                 post_script=effective,components=effective.split(':'),approved=False)
 
 
+def check_cwd_predicates(code, predicates):
+    failed = {name:dict(actual=actual,expected=expected)
+              for name,(actual,expected) in predicates.items() if actual != expected}
+    require(not failed,code,canonical(failed).decode('ascii'))
+
+
+def cwd_metadata(cwd):
+    """Portable directory properties. Device and inode belong to each host."""
+    resolved = str(Path(cwd).resolve(strict=True))
+    st = Path(cwd).lstat()
+    mode = stat.S_IMODE(st.st_mode)
+    check_cwd_predicates('OPEN_D_CWD_CHANGED',dict(
+        canonical_path=(resolved,cwd),directory=(stat.S_ISDIR(st.st_mode),True),
+        owner=(st.st_uid,os.geteuid()),group_other_write=(mode & 0o022,0),
+        searchable=(os.access(cwd,os.X_OK),True)))
+    return dict(path=cwd,uid=st.st_uid,gid=st.st_gid,mode=mode)
+
+
+def node_cwd(cwd, metadata, baseline=None):
+    try:
+        actual = cwd_metadata(cwd)
+        current = os.getcwd()
+        path_stat = Path(cwd).lstat()
+        current_stat = os.stat('.')
+    except (OSError,RuntimeError) as exc:
+        check_cwd_predicates('OPEN_D_CWD_CHANGED',{'cwd_lookup':(str(exc),cwd)})
+    identity = [current_stat.st_dev,current_stat.st_ino]
+    expected = baseline['identity'] if baseline is not None else identity
+    check_cwd_predicates('OPEN_D_CWD_CHANGED',dict(
+        process_cwd=(current,cwd),
+        path_device=(path_stat.st_dev,current_stat.st_dev),
+        path_inode=(path_stat.st_ino,current_stat.st_ino),
+        local_device=(identity[0],expected[0]),local_inode=(identity[1],expected[1]),
+        path_owner=(actual['uid'],metadata['uid']),path_group=(actual['gid'],metadata['gid']),
+        path_mode=(actual['mode'],metadata['mode']),release_path=(actual['path'],metadata['path']),
+        directory_mode=(stat.S_IMODE(current_stat.st_mode),actual['mode']),
+        directory_uid=(current_stat.st_uid,actual['uid']),
+        directory_gid=(current_stat.st_gid,actual['gid'])))
+    return dict(metadata=actual,identity=identity)
+
+
 def check_bash_entry(env, cwd, job, before_identity):
-    """Check at the future Bash handoff, never import these settings into the validator."""
-    require(re.fullmatch('[1-9][0-9]*',job) and re.fullmatch(r'/[A-Za-z0-9_./-]+',cwd) and
-            str(Path(cwd).resolve(strict=True)) == cwd == os.getcwd() == env.get('SGE_O_WORKDIR')
-            and env.get('NSLOTS') == '32' and env.get('TMPDIR') == '/tmp/'+job+'.1.all.q',
-            'OPEN_D_BASH_WORDS')
-    st = Path(cwd).stat()
-    require([st.st_dev,st.st_ino] == before_identity and st.st_uid == os.geteuid()
-            and not st.st_mode & 0o022 and os.access(cwd,os.X_OK)
-            and env.get('SGE_CWD_PATH',cwd) == cwd,'OPEN_D_CWD_CHANGED')
+    """Check at the Bash handoff without importing settings into the validator."""
+    check_cwd_predicates('OPEN_D_BASH_WORDS',dict(
+        numeric_job=(bool(re.fullmatch('[1-9][0-9]*',job)),True),
+        literal_cwd=(bool(re.fullmatch(r'/[A-Za-z0-9_./-]+',cwd)),True),
+        sge_workdir=(env.get('SGE_O_WORKDIR'),cwd),slots=(env.get('NSLOTS'),'32'),
+        tmpdir=(env.get('TMPDIR'),'/tmp/'+job+'.1.all.q')))
+    check_cwd_predicates('OPEN_D_CWD_CHANGED',{'sge_cwd_path':(env.get('SGE_CWD_PATH',cwd),cwd)})
+    if isinstance(before_identity,dict):
+        node_cwd(cwd,before_identity['metadata'],before_identity)
+    else:
+        # Historical node review commands accept a local identity pair.
+        node_cwd(cwd,cwd_metadata(cwd),dict(identity=before_identity))
     require(not any(k in env for k in ('IFS','CDPATH','BASH_ENV','ENV','SHELLOPTS','BASHOPTS',
             'POSIXLY_CORRECT','BASH_COMPAT','GLOBIGNORE')) and
             not any(k.startswith('BASH_FUNC_') or v.startswith('() {') or
@@ -187,7 +232,7 @@ def operand_context(operand):
 def check_witness_target(target,digest):
     path = Path(target)
     root = Path.home()/'AI-Chem-runtime/evidence/step1-3-d'
-    require(digest == WITNESS_BINARY and path.parent.parent in (root/MPI_ROOT,root/MPI_RECOVERY_ROOT)
+    require(digest == WITNESS_BINARY and path.parent.parent in (root/MPI_ROOT,root/MPI_RECOVERY_ROOT,root/MPI_CWD_RECOVERY_ROOT)
             and path.name == 'mpi-witness'
             and (path.parent.name == 'bin' or re.fullmatch(r'build-[a-z0-9_]{8}',path.parent.name)),
             'OPEN_D_WITNESS_SCOPE',str(path))
@@ -414,19 +459,22 @@ def bound_fence(review, token, scope):
     draft = loads(checked_bytes(root/'intent.draft.json',review['draft_sha256']))
     from ai_chem_input.submission import field
     leg = review.get('leg',field.MPI_LEG)
-    recovery = leg == field.MPI_RECOVERY_LEG
-    require(leg in (field.MPI_LEG,field.MPI_RECOVERY_LEG) and
-            Path(review['draft']) == root/'intent.draft.json' and
-            root.name == (MPI_RECOVERY_ROOT if recovery else MPI_ROOT) and
+    roots = {field.MPI_LEG:MPI_ROOT,field.MPI_RECOVERY_LEG:MPI_RECOVERY_ROOT,
+             field.MPI_CWD_RECOVERY_LEG:MPI_CWD_RECOVERY_ROOT}
+    predecessors = {field.MPI_LEG:{},field.MPI_RECOVERY_LEG:{'39913':field.MPI_LEG},
+                    field.MPI_CWD_RECOVERY_LEG:{'39913':field.MPI_LEG,'39918':field.MPI_RECOVERY_LEG}}
+    require(leg in roots and Path(review['draft']) == root/'intent.draft.json' and root.name == roots[leg] and
             draft['leg'] == leg and Path(draft['fence']).name == f'node134-field-v1-{leg}.fence' and
             draft['dispatch_allowed'] is False and draft['scientific_gate'] == 'PENDING' and
             draft['token'] == token and draft['candidate_sha256'] == CANDIDATE and
-            set(draft['history']) == (set(JOBS) | ({'39913'} if recovery else set())), 'OPEN_D_DRAFT_ID')
-    if recovery:
-        require(review['execution_scope'] == 'mpi-only' and review['prior_failure'] == draft['history']['39913']
-                and scope['job'] != '39913','OPEN_D_RECOVERY_BINDING')
-        previous = Path(draft['fence']).with_name(f'node134-field-v1-{field.MPI_LEG}.fence')
-        checked_bytes(previous,review['prior_failure']['fence_sha256'])
+            set(draft['history']) == (set(JOBS) | predecessors[leg].keys()), 'OPEN_D_DRAFT_ID')
+    if predecessors[leg]:
+        prior_job = '39918' if leg == field.MPI_CWD_RECOVERY_LEG else '39913'
+        require(review['execution_scope'] == 'mpi-only' and review['prior_failure'] == draft['history'][prior_job]
+                and scope['job'] not in predecessors[leg],'OPEN_D_RECOVERY_BINDING')
+        for job,prior_leg in predecessors[leg].items():
+            previous = Path(draft['fence']).with_name(f'node134-field-v1-{prior_leg}.fence')
+            checked_bytes(previous,draft['history'][job]['fence_sha256'])
     fence = loads(read_small(draft['fence']))
     require(fence['token'] == token and fence['root'] == str(root) and
             fence['draft_sha256'] == review['draft_sha256'] and
@@ -675,7 +723,10 @@ def rank_evidence(plan, review, captures, token):
         require(raw_script and context['argv'] == ['/bin/bash','./'+case+'.bash'] and
                 context['initial_environment'].get('JOB_ID') == scope['job'] and
                 context['initial_environment'].get('AI_CHEM_RUN_TOKEN') == token,'OPEN_D_BASH_CONTEXT')
-        check_bash_entry(context['initial_environment'],str(cwd),scope['job'],review['cwd_identity'])
+        local_cwd = captures['node_cwd'] if 'cwd_metadata' in review else review['cwd_identity']
+        if 'cwd_metadata' in review:
+            require(local_cwd['metadata'] == review['cwd_metadata'],'OPEN_D_CWD_CHANGED')
+        check_bash_entry(context['initial_environment'],str(cwd),scope['job'],local_cwd)
         rows = {}
         require(set(context['rank_sha256']) == {str(i) for i in range(32)},'OPEN_D_RANK_COUNT')
         for i in range(32):
@@ -703,18 +754,20 @@ def rank_evidence(plan, review, captures, token):
                 independent_termination='SEPARATE_WAIT_RECEIPTS_REQUIRED',**STRICT)
 
 
-def reconcile(profile,root,*,recovery=False,collect=False):
+def reconcile(profile,root,*,recovery=False,collect=False,cwd_recovery=False):
     """Caller holds the shared lock. A terminal scheduler job retains its acceptance decision."""
     from ai_chem_input.paths import private_dir
     from ai_chem_input.submission import field
     import field_diagnostic as diag
-    active_leg = field.MPI_RECOVERY_LEG if recovery else field.MPI_LEG
+    active_leg = field.MPI_CWD_RECOVERY_LEG if cwd_recovery else (field.MPI_RECOVERY_LEG if recovery else field.MPI_LEG)
+    prior_mpi_legs = ({field.MPI_LEG,field.MPI_RECOVERY_LEG} if cwd_recovery else
+                      {field.MPI_LEG} if recovery else set())
     armed = os.path.lexists(field.fence_path(profile,active_leg))
     require(armed if collect else not armed,'FIELD_COLLECTION_FENCE' if collect else 'FIELD_ALREADY_ARMED')
     legs = ('script',field.DIAGNOSTIC_LEG,field.BOOTSTRAP_LEG,field.RECOVERY_LEG,field.PERMISSION_LEG,
             field.WAIT_LEG,field.ENV_LEG,field.WAIT_RECOVERY_LEG)
     for other in field.FIELD_LEGS:
-        if other not in legs and not (recovery and other == field.MPI_LEG) and not (collect and other == active_leg):
+        if other not in legs and other not in prior_mpi_legs and not (collect and other == active_leg):
             field.guard_field_leg(profile,other)
     private_dir(root)
     audit = Path(tempfile.mkdtemp(prefix='plan-review-',dir=root))

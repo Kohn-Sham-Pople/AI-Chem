@@ -32,6 +32,8 @@ def process(pid,full=False):
     proc = Path('/proc')/str(pid)
     record = dict(identity(pid),exe=os.readlink(proc/'exe'),cwd=os.readlink(proc/'cwd'),
                   argv=os.fsdecode((proc/'cmdline').read_bytes()).rstrip('\0').split('\0'))
+    cwd = (proc/'cwd').stat()
+    record['cwd_identity'] = [cwd.st_dev,cwd.st_ino]
     initial = (proc/'environ').read_bytes().split(b'\0')
     record['library_path'] = [os.fsdecode(v.split(b'=',1)[1]) for v in initial if v.startswith(b'LD_LIBRARY_PATH=')]
     if full:

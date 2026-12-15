@@ -20,7 +20,7 @@ from ai_chem_input.submission import boundary, field
 from ai_chem_input.submission.sge import job_path_value
 
 
-ARTIFACTS = ('mpi-start.json','runtime.before','runtime.after','mca.before.json','mca.after.json','search.before','bash-loader.json',
+ARTIFACTS = ('mpi-start.json','runtime.before','runtime.after','mca.before.json','mca.after.json','cwd.before.json','cwd.after.json','search.before','bash-loader.json',
                  'witness-loader.json','initial-elf.json','rank-manifest.json','rank-failure.wait.json','signal.wait.json')
 
 
@@ -29,7 +29,7 @@ def save(path,record):
     fsync_dir(path.parent)
 
 
-def fixed_environment(env,release):
+def fixed_environment(env,release,node_cwd):
     root = release['scratch_cwd']
     tmp = env['TMPDIR']
     expected = dict(release['fixed_environment'])
@@ -59,18 +59,20 @@ def fixed_environment(env,release):
     require(expected == env and env['SHELL'] == '/bin/csh','MPI_FIXED_ENVIRONMENT')
     require(not any(k.startswith(('OMPI_MCA_','OPAL_','ORTE_','PMIX_')) for k in env),'MPI_OVERRIDE')
     bash = dict(env,LD_LIBRARY_PATH=site.INTEL)
-    site.check_bash_entry(bash,root,job,release['cwd_identity'])
+    site.check_bash_entry(bash,root,job,node_cwd)
     return bash
 
 
-def validate_exec(event,release,case):
+def validate_exec(event,release,case,node_cwd):
     root = release['scratch_cwd']
     witness = release['witness']['path']
     expected = {release['runtime']['shell']['path']:['/bin/bash','./'+case+'.bash'],
                 site.ORTERUN:[site.MPI,'-np','32','-machinefile',os.environ['TMPDIR']+'/machines',witness,case],
                 witness:[witness,case]}
     exe = event['exe']
-    require(exe in expected and event['argv'] == expected[exe] and event['cwd'] == root,'MPI_UNEXPECTED_EXEC')
+    require(exe in expected and event['argv'] == expected[exe],'MPI_UNEXPECTED_EXEC')
+    verify_trace_cwd([event],node_cwd)
+    site.node_cwd(root,release['cwd_metadata'],node_cwd)
     ld = site.INTEL if exe == release['runtime']['shell']['path'] else site.library_environment(site.INTEL)['post_script']
     require(event['library_path'] == [ld],'MPI_LIBRARY_ENVIRONMENT')
     pin = release['witness']['sha256'] if exe == witness else release['rank_map_pins'][exe]
@@ -93,6 +95,13 @@ def ranks_ready(trace,active,witness):
         if not caught & (1 << (signal.SIGTERM-1)):
             return None
     return tasks
+
+
+def verify_trace_cwd(events,node_cwd):
+    for event in events:
+        site.check_cwd_predicates('OPEN_D_CWD_CHANGED',dict(
+            tracee_path=(event['cwd'],node_cwd['metadata']['path']),
+            tracee_identity=(event['cwd_identity'],node_cwd['identity'])))
 
 
 def verify_map_coverage(record):
@@ -151,13 +160,13 @@ def check_user_component_paths():
     require(not os.path.lexists(Path(os.environ['HOME'])/'.openmpi/components'),'MPI_USER_MCA_COMPONENTS')
 
 
-def supervise(root,release,deadline):
+def supervise(root,release,deadline,node_cwd):
     integrity.mpi_only(release)
     token = release['token']
     plan = site.candidate(release['candidate'])
     scope,loader,_,libs = site.node_prerequisites(plan,release,token)
     check_user_component_paths()
-    bash = fixed_environment(dict(os.environ),release)
+    bash = fixed_environment(dict(os.environ),release,node_cwd)
     runtime = release['runtime']
     tmp = Path(bash['TMPDIR'])
     require({p.name for p in tmp.iterdir()} == {'machines','rsh'} and
@@ -183,13 +192,14 @@ def supervise(root,release,deadline):
         site.loader_objects(stdout,witness,release['witness_closure'],dict(elf=release['witness_elf']),loader)
         save(root/'initial-elf.json',site.acquire(plan,release,token))
         (root/'rank-evidence').mkdir(mode=0o700)
-        captures = dict(allocation=scope,cases={})
+        captures = dict(allocation=scope,cases={},node_cwd=node_cwd)
         traces = {}
         for case,body in site.diagnostic_bodies(Path(witness)).items():
             require(time.monotonic() < deadline and site.allocation(plan,token) == scope,'MPI_ALLOCATION_CHANGED')
             require(integrity.measure(release['runtime_files']) == before,'MPI_RUNTIME_CHANGED')
             check_user_component_paths()
             integrity.verify_components(release)
+            site.check_bash_entry(bash,str(root),scope['job'],node_cwd)
             site.checked_bytes(root/(case+'.bash'),sha256(body.encode()))
             boundary.verify_pin(release['witness'],owners=(0,1078))
             argv = ['/bin/bash','./'+case+'.bash']
@@ -199,12 +209,13 @@ def supervise(root,release,deadline):
             if case == 'signal':
                 ready = lambda trace,active:ranks_ready(trace,active,witness)
             try:
-                mpi_trace.observe(argv,bash,deadline,record,lambda event:validate_exec(event,release,case),ready)
+                mpi_trace.observe(argv,bash,deadline,record,lambda event:validate_exec(event,release,case,node_cwd),ready)
+                verify_map_coverage(record)
+                verify_trace_cwd(record['maps'],node_cwd)
+                record['verified_maps'] = integrity.verify_loaded(record['maps'],release)
             finally:
                 save(root/(case+'.wait.json'),record)
-            verify_map_coverage(record)
             traces[case] = record
-            integrity.verify_loaded(record['maps'],release)
             hashes = {str(i):inspect(root/'rank-evidence'/('%s-%s-%02d'%(token,case,i)))['sha256'] for i in range(32)}
             captures['cases'][case] = dict(argv=argv,initial_environment=bash,rank_sha256=hashes)
         save(root/'rank-manifest.json',captures)
@@ -227,17 +238,24 @@ def supervise(root,release,deadline):
             boundary.verify_pin(dict(path=path,sha256=digest),owners=(0,1078))
         for case,body in site.diagnostic_bodies(Path(release['witness']['path'])).items():
             site.checked_bytes(root/(case+'.bash'),sha256(body.encode()))
+        save(root/'cwd.after.json',site.node_cwd(str(root),release['cwd_metadata'],node_cwd))
 
 
 def main():
     root = Path.cwd()
     digest,token = sys.argv[1:]
     release = loads(site.checked_bytes(root/'mpi-release.json',digest))
-    require(release['token'] == token and release['scratch_cwd'] == str(root),'MPI_ENTRY')
+    require(release['version'] == 3 and release['token'] == token and release['scratch_cwd'] == str(root),'MPI_ENTRY')
     observed = {k[4:]:v for k,v in os.environ.items() if k.startswith('OBS_')}
     os.environ.clear()
     os.environ.update(observed)
     deadline = time.monotonic()+225
+    try:
+        node_cwd = site.node_cwd(str(root),release['cwd_metadata'])
+    except BaseException as exc:
+        save(root/'mpi-failure.json',dict(issue=str(exc),kind=type(exc).__name__,**site.STRICT))
+        raise
+    save(root/'cwd.before.json',node_cwd)
     # The master fsyncs the one-use ID immediately after parsing qsub's reply.
     for _ in range(100):
         if (root/(release.get('leg',field.MPI_LEG)+'.id')).is_file():
@@ -252,7 +270,7 @@ def main():
     save(root/'mpi-start.json',dict(release_sha256=digest,job=observed['JOB_ID'],token=token,
                                     supervisor=mpi_trace.identity(os.getpid())))
     try:
-        result = supervise(root,release,deadline)
+        result = supervise(root,release,deadline,node_cwd)
     except BaseException as exc:
         save(root/'mpi-failure.json',dict(issue=str(exc),kind=type(exc).__name__,**site.STRICT))
         raise

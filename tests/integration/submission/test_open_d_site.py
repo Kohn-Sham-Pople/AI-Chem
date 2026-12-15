@@ -379,3 +379,46 @@ def test_prelinked_bash_requires_loader_dependency_closure(site, monkeypatch):
         'libc.so.6': '/lib64/libc.so.6'}
     with pytest.raises(InputError, match='OPEN_D_SITE_NEEDED:libc.so.6'):
         site.check_closure(b'/lib64/ld-2.12.so (0x2)\n', {}, bash, loader)
+
+
+def test_cwd_metadata_crosses_hosts_but_local_identity_must_stay_stable(site,tmp_path,monkeypatch):
+    import json
+    cwd = tmp_path/'job'
+    cwd.mkdir(mode=0o700)
+    monkeypatch.chdir(cwd)
+    portable = site.cwd_metadata(str(cwd))
+    assert set(portable) == {'path','uid','gid','mode'}
+    entry = site.node_cwd(str(cwd),portable)
+    # Renaming and replacing the path retains portable metadata, but the
+    # process remains in the original directory until it explicitly moves.
+    cwd.rename(tmp_path/'moved')
+    cwd.mkdir(mode=0o700)
+    with pytest.raises(InputError,match='OPEN_D_CWD_CHANGED') as failure:
+        site.node_cwd(str(cwd),portable,entry)
+    detail = json.loads(failure.value.field)
+    assert detail['process_cwd'] == {'actual':str(tmp_path/'moved'),'expected':str(cwd)}
+    assert detail['path_inode']['actual'] != detail['path_inode']['expected']
+    monkeypatch.chdir(cwd)
+    assert site.node_cwd(str(cwd),portable)['identity'] != entry['identity']
+    with pytest.raises(InputError,match='OPEN_D_CWD_CHANGED') as failure:
+        site.node_cwd(str(cwd),portable,entry)
+    detail = json.loads(failure.value.field)
+    assert detail['local_inode']['expected'] == entry['identity'][1]
+    assert 'local_device' not in detail
+
+
+def test_cwd_rejects_symlink_and_reports_metadata_drift(site,tmp_path,monkeypatch):
+    import json
+    cwd = tmp_path/'job'
+    cwd.mkdir(mode=0o700)
+    monkeypatch.chdir(cwd)
+    original = site.cwd_metadata(str(cwd))
+    cwd.chmod(0o750)
+    with pytest.raises(InputError,match='OPEN_D_CWD_CHANGED') as failure:
+        site.node_cwd(str(cwd),original)
+    assert json.loads(failure.value.field)['path_mode'] == {'expected':0o700,'actual':0o750}
+    alias = tmp_path/'alias'
+    alias.symlink_to(cwd,target_is_directory=True)
+    with pytest.raises(InputError,match='OPEN_D_CWD_CHANGED') as failure:
+        site.cwd_metadata(str(alias))
+    assert 'canonical_path' in json.loads(failure.value.field)
