@@ -62,6 +62,7 @@ JOBS = ('39612','39639','39657','39663','39669','39676','39677','39682')
 MPI_ROOT = 'open-d-mpi-rehearsal-v1'
 MPI_RECOVERY_ROOT = 'open-d-mpi-rehearsal-after-39913'
 MPI_CWD_RECOVERY_ROOT = 'open-d-mpi-rehearsal-after-39918'
+MPI_RUNTIME_RECOVERY_ROOT = 'open-d-mpi-rehearsal-after-40016'
 STRICT = dict(dispatch_allowed=False,scientific_gate='PENDING')
 
 
@@ -232,7 +233,7 @@ def operand_context(operand):
 def check_witness_target(target,digest):
     path = Path(target)
     root = Path.home()/'AI-Chem-runtime/evidence/step1-3-d'
-    require(digest == WITNESS_BINARY and path.parent.parent in (root/MPI_ROOT,root/MPI_RECOVERY_ROOT,root/MPI_CWD_RECOVERY_ROOT)
+    require(digest == WITNESS_BINARY and path.parent.parent in (root/MPI_ROOT,root/MPI_RECOVERY_ROOT,root/MPI_CWD_RECOVERY_ROOT,root/MPI_RUNTIME_RECOVERY_ROOT)
             and path.name == 'mpi-witness'
             and (path.parent.name == 'bin' or re.fullmatch(r'build-[a-z0-9_]{8}',path.parent.name)),
             'OPEN_D_WITNESS_SCOPE',str(path))
@@ -283,14 +284,14 @@ def dynamic_tags(output, target, *, witness_digest=None):
     return dict(needed=needed,search=search,scope=scope)
 
 
-def sample_elf(operand, *, witness_digest=None, node_ownership=False):
+def sample_elf(operand, *, witness_digest=None, node_ownership=False, identity=False):
     operand = str(operand)
     with operand_context(operand):
         target,rows = chain(operand)
-        return _sample_elf(operand,target,rows,witness_digest,node_ownership)
+        return _sample_elf(operand,target,rows,witness_digest,node_ownership,identity)
 
 
-def _sample_elf(operand,target,rows,witness_digest,node_ownership):
+def _sample_elf(operand,target,rows,witness_digest,node_ownership,identity):
     require(rows[-1]['kind'] == stat.S_IFREG and not rows[-1]['mode'] & 0o6022,'OPEN_D_SITE_MODE')
     try:
         os.getxattr(target,'security.capability')
@@ -329,8 +330,15 @@ def _sample_elf(operand,target,rows,witness_digest,node_ownership):
         risk = numeric_owner(rows,node=node_ownership)
     elif witness_digest is None:
         ownership(rows,operand,None)
-    return dict(operand=operand,canonical=target,components=rows,sha256=before['sha256'],
-                elf=elf,third_party=risk)
+    record = dict(operand=operand,canonical=target,components=rows,sha256=before['sha256'],
+                  elf=elf,third_party=risk)
+    if identity:
+        names = re.findall(r'^\s*0x0*e\s+\(SONAME\)\s+Library soname: \[([^\[\]]+)\]\s*$',
+                           output,re.M)
+        raw_count = len(re.findall(r'^\s*0x0*e\s+\(',output,re.M))
+        require(raw_count == len(names) <= 1,'OPEN_D_ELF_SONAME',operand)
+        record['elf_identity'] = dict(type=int.from_bytes(ident[16:18],'little'),soname=names[0] if names else None)
+    return record
 
 
 def candidate(path):
@@ -460,16 +468,19 @@ def bound_fence(review, token, scope):
     from ai_chem_input.submission import field
     leg = review.get('leg',field.MPI_LEG)
     roots = {field.MPI_LEG:MPI_ROOT,field.MPI_RECOVERY_LEG:MPI_RECOVERY_ROOT,
-             field.MPI_CWD_RECOVERY_LEG:MPI_CWD_RECOVERY_ROOT}
+             field.MPI_CWD_RECOVERY_LEG:MPI_CWD_RECOVERY_ROOT,
+             field.MPI_RUNTIME_RECOVERY_LEG:MPI_RUNTIME_RECOVERY_ROOT}
     predecessors = {field.MPI_LEG:{},field.MPI_RECOVERY_LEG:{'39913':field.MPI_LEG},
-                    field.MPI_CWD_RECOVERY_LEG:{'39913':field.MPI_LEG,'39918':field.MPI_RECOVERY_LEG}}
+                    field.MPI_CWD_RECOVERY_LEG:{'39913':field.MPI_LEG,'39918':field.MPI_RECOVERY_LEG},
+                    field.MPI_RUNTIME_RECOVERY_LEG:{'39913':field.MPI_LEG,'39918':field.MPI_RECOVERY_LEG,
+                                                    '40016':field.MPI_CWD_RECOVERY_LEG}}
     require(leg in roots and Path(review['draft']) == root/'intent.draft.json' and root.name == roots[leg] and
             draft['leg'] == leg and Path(draft['fence']).name == f'node134-field-v1-{leg}.fence' and
             draft['dispatch_allowed'] is False and draft['scientific_gate'] == 'PENDING' and
             draft['token'] == token and draft['candidate_sha256'] == CANDIDATE and
             set(draft['history']) == (set(JOBS) | predecessors[leg].keys()), 'OPEN_D_DRAFT_ID')
     if predecessors[leg]:
-        prior_job = '39918' if leg == field.MPI_CWD_RECOVERY_LEG else '39913'
+        prior_job = next(reversed(predecessors[leg]))
         require(review['execution_scope'] == 'mpi-only' and review['prior_failure'] == draft['history'][prior_job]
                 and scope['job'] not in predecessors[leg],'OPEN_D_RECOVERY_BINDING')
         for job,prior_leg in predecessors[leg].items():
@@ -518,7 +529,7 @@ def node_executable(operand, review):
     return sample_elf(operand)
 
 
-def node_prerequisites(plan, review, token):
+def node_prerequisites(plan, review, token, *, defer_runtime=False):
     scope = allocation(plan,token)
     bound_fence(review,token,scope)
     require(review['candidate_sha256'] == CANDIDATE and review['runtime'] == plan['diagnostic']['runtime']
@@ -527,11 +538,14 @@ def node_prerequisites(plan, review, token):
             not os.path.lexists('/etc/ld.so.preload') and os.confstr('CS_GNU_LIBC_VERSION') == 'glibc 2.12',
             'OPEN_D_NODE_LOADER_ENV')
     historical = plan['diagnostic']['runtime']
-    loader = str(boundary.verify_pin(historical['loader']))
     cache = dict(path='/etc/ld.so.cache',sha256=review['node_cache_sha256'])
+    libs = library_environment(INTEL)
+    if defer_runtime:
+        require(review.get('version') == 4 and review['execution_scope'] == 'mpi-only','OPEN_D_PROBE_SCOPE')
+        return scope,historical['loader']['path'],cache,libs
+    loader = str(boundary.verify_pin(historical['loader']))
     boundary.verify_pin(cache)
     require(str(boundary.protected_target('/lib64/ld-linux-x86-64.so.2')) == loader and Path(loader).name == 'ld-2.12.so','OPEN_D_NODE_LOADER')
-    libs = library_environment(INTEL)
     for directory in libs['components']+[MPI_LIB]:
         require(boundary.protected_target(directory).is_dir(),'OPEN_D_NODE_DIRECTORY')
     for role in execution_roles(review):
@@ -589,7 +603,7 @@ def node_evidence(plan, review, captures, token):
                 cache=cache,mca_runtime='UNVERIFIED',vasp_late_loads='UNVERIFIED',**STRICT)
 
 
-def search_inventory(closures):
+def search_inventory(closures, *, on_error=None):
     """Overapproximate hwcap trees for shadow checks. Only the real loader determines order."""
     expected = {}
     for manifest in closures.values():
@@ -609,20 +623,34 @@ def search_inventory(closures):
         pin = dict(path=str(target),sha256=inspect(target)['sha256'])
         require(pin in expected[name],'OPEN_D_SEARCH_ALTERNATIVE',str(spelling))
         rows.append(dict(name=name,spelling=str(spelling),pin=pin))
+    def candidate(name,spelling):
+        try:
+            verify_candidate(name,spelling)
+        except (InputError,OSError,ValueError) as exc:
+            if on_error is None:
+                raise
+            on_error(str(spelling),exc)
+
     roots = (MPI_LIB,INTEL,MKL,'/lib64','/usr/lib64')
     seen = set()
     todo = [Path(r) for r in roots]
     while todo:
-        directory = boundary.protected_target(todo.pop())
-        if directory in seen:
-            continue
-        seen.add(directory)
-        require(len(seen) <= 16384,'OPEN_D_HWCAP_LAYOUT')
-        for entry in directory.iterdir():
-            if entry.name in expected:
-                verify_candidate(entry.name,entry)
-            if entry.is_dir():
-                todo.append(entry)
+        operand = todo.pop()
+        try:
+            directory = boundary.protected_target(operand)
+            if directory in seen:
+                continue
+            seen.add(directory)
+            require(len(seen) <= 16384,'OPEN_D_HWCAP_LAYOUT')
+            for entry in directory.iterdir():
+                if entry.name in expected:
+                    candidate(entry.name,entry)
+                if entry.is_dir():
+                    todo.append(entry)
+        except (InputError,OSError,ValueError) as exc:
+            if on_error is None:
+                raise
+            on_error(str(operand),exc)
     cmd = [str(boundary.protected_target('/sbin/ldconfig')),'-p','-C','/etc/ld.so.cache']
     result = subprocess.run(cmd,env={'LC_ALL':'C'},cwd='/',capture_output=True,timeout=10)
     require(result.returncode == 0 and not result.stderr,'OPEN_D_CACHE_INVENTORY')
@@ -631,7 +659,7 @@ def search_inventory(closures):
         if words and words[0] in expected:
             match = re.fullmatch(r'\s*(\S+)\s+\([^)]+\)\s+=>\s+(/\S+)',line)
             require(match,'OPEN_D_CACHE_INVENTORY')
-            verify_candidate(match[1],match[2])
+            candidate(match[1],match[2])
     return dict(roots=list(roots),candidates=sorted(rows,key=lambda r:(r['name'],r['spelling'])),cache_listing_sha256=sha256(result.stdout))
 
 
@@ -706,8 +734,11 @@ def rank_snapshot(raw, case, rank, scope, effective):
     return dict(pid=int(match[4]),start_ticks=int(fields[19]),maps=maps)
 
 
-def rank_evidence(plan, review, captures, token):
-    scope,_,_,libs = node_prerequisites(plan,review,token)
+def rank_evidence(plan, review, captures, token, *, node_map_pins=None):
+    if node_map_pins is None:
+        scope,_,_,libs = node_prerequisites(plan,review,token)
+    else:
+        scope,_,_,libs = node_prerequisites(plan,review,token,defer_runtime=True)
     require(captures['allocation'] == scope and set(captures['cases']) == {'rank-failure','signal'},
             'OPEN_D_CAPTURE_SCOPE')
     cwd = Path(review['scratch_cwd'])
@@ -741,11 +772,13 @@ def rank_evidence(plan, review, captures, token):
             rows[i] = row
         require(len({v['pid'] for v in rows.values()}) == 32,'OPEN_D_RANK_PID')
         outcomes[case] = rows
-    require(str(binary) in all_maps and VASP not in all_maps and set(all_maps)-{str(binary)} <= set(review['rank_map_pins']),
+    if node_map_pins is None:
+        node_map_pins = review['rank_map_pins']
+    require(str(binary) in all_maps and VASP not in all_maps and set(all_maps)-{str(binary)} <= set(node_map_pins),
             'OPEN_D_RANK_MAP_SET')
     for name,(major,minor,inode) in all_maps.items():
         if name != str(binary):
-            target = boundary.verify_pin(dict(path=name,sha256=review['rank_map_pins'][name]))
+            target = boundary.verify_pin(dict(path=name,sha256=node_map_pins[name]))
             require(str(target) == name,'OPEN_D_RANK_MAP_CHANGED')
         st = Path(name).stat()
         require((os.major(st.st_dev),os.minor(st.st_dev),st.st_ino) == (major,minor,inode),
@@ -754,14 +787,18 @@ def rank_evidence(plan, review, captures, token):
                 independent_termination='SEPARATE_WAIT_RECEIPTS_REQUIRED',**STRICT)
 
 
-def reconcile(profile,root,*,recovery=False,collect=False,cwd_recovery=False):
+def reconcile(profile,root,*,recovery=False,collect=False,cwd_recovery=False,runtime_recovery=False):
     """Caller holds the shared lock. A terminal scheduler job retains its acceptance decision."""
     from ai_chem_input.paths import private_dir
     from ai_chem_input.submission import field
     import field_diagnostic as diag
-    active_leg = field.MPI_CWD_RECOVERY_LEG if cwd_recovery else (field.MPI_RECOVERY_LEG if recovery else field.MPI_LEG)
-    prior_mpi_legs = ({field.MPI_LEG,field.MPI_RECOVERY_LEG} if cwd_recovery else
-                      {field.MPI_LEG} if recovery else set())
+    active_leg = field.MPI_LEG
+    prior_mpi_legs = set()
+    for enabled,leg in ((recovery,field.MPI_RECOVERY_LEG),(cwd_recovery,field.MPI_CWD_RECOVERY_LEG),
+                        (runtime_recovery,field.MPI_RUNTIME_RECOVERY_LEG)):
+        if enabled:
+            prior_mpi_legs.add(active_leg)
+            active_leg = leg
     armed = os.path.lexists(field.fence_path(profile,active_leg))
     require(armed if collect else not armed,'FIELD_COLLECTION_FENCE' if collect else 'FIELD_ALREADY_ARMED')
     legs = ('script',field.DIAGNOSTIC_LEG,field.BOOTSTRAP_LEG,field.RECOVERY_LEG,field.PERMISSION_LEG,

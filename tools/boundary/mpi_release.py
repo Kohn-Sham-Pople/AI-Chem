@@ -14,6 +14,7 @@ import field_rehearsal as f
 import field_diagnostic as diag
 import open_d_site as site
 import mpi_integrity as integrity
+import mpi_node_runtime as node_runtime
 from ai_chem_input.config import loads
 from ai_chem_input.errors import InputError, require
 from ai_chem_input.paths import inspect, read_small, private_dir, fsync_dir
@@ -34,6 +35,13 @@ RECOVERY_LEG = field.MPI_RECOVERY_LEG
 CWD_RECOVERY_ROOT = BASE/site.MPI_CWD_RECOVERY_ROOT
 CWD_RECOVERY_LEG = field.MPI_CWD_RECOVERY_LEG
 CWD_JOB = '39918'
+RUNTIME_JOB = '40016'
+RUNTIME_RECOVERY_ROOT = BASE/site.MPI_RUNTIME_RECOVERY_ROOT
+RUNTIME_RECOVERY_LEG = field.MPI_RUNTIME_RECOVERY_LEG
+RUNTIME_PRIOR_SOURCE = {
+    'mpi_supervisor.py':'ef13343ea67f02749fd87fbf0b36c3419e5ac42b997bc09f27f8e46d46291367',
+    'mpi_integrity.py':'b14c670e7f66277d0c3aace057ca31a57ca6690a2c9d58ced28dcbef61f329ed',
+}
 CWD_PRIOR_SOURCE = {
     'mpi_supervisor.py':'83b08c157ee4b7fcf88bde7268288e2bd5ed3e72d61c17ea205aa4f03fc61f87',
     'open_d_site.py':'477d2e20a6854cea86f14df42bd92688945837f71f8726cc706303c3cac8a7ea',
@@ -45,7 +53,7 @@ PRIOR_SOURCE = {
 }
 CANDIDATE = BASE/'open-d-review.B5Ge0zw1/candidate.json'
 LEG = field.MPI_LEG
-SOURCES = ('open_d_site.py','mpi_supervisor.py','mpi_trace.py','mpi_integrity.py')
+SOURCES = ('open_d_site.py','mpi_supervisor.py','mpi_trace.py','mpi_integrity.py','mpi_node_runtime.py')
 MODULES = ('__init__','config','errors','paths','provenance','submission/__init__','submission/boundary',
            'submission/field','submission/handoff','submission/models','submission/sge')
 
@@ -200,7 +208,8 @@ def build(policy,runtime,root,token,prior=None):
     else:
         provenance = prior['compiler']
         source = boundary.verify_pin(prior['witness'],owners=(0,1078))
-        require(source == (RECOVERY_ROOT if root == CWD_RECOVERY_ROOT else ROOT)/'bin/mpi-witness',
+        previous_root = {CWD_RECOVERY_ROOT:RECOVERY_ROOT,RUNTIME_RECOVERY_ROOT:CWD_RECOVERY_ROOT}.get(root,ROOT)
+        require(source == previous_root/'bin/mpi-witness',
                 'MPI_RECOVERY_WITNESS')
         fingerprint = inspect(source)
         require(fingerprint['sha256'] == prior['witness']['sha256'],'MPI_RECOVERY_WITNESS')
@@ -221,7 +230,7 @@ def build(policy,runtime,root,token,prior=None):
     return result
 
 
-def deployment(profile,policy,runtime,prepare,*,recovery=None):
+def deployment(profile,policy,runtime,prepare,*,recovery=None,collecting=False):
     root = recovery.get('root',RECOVERY_ROOT) if recovery else ROOT
     leg = recovery.get('leg',RECOVERY_LEG) if recovery else LEG
     token = recovery['token'] if recovery else TOKEN
@@ -244,15 +253,16 @@ def deployment(profile,policy,runtime,prepare,*,recovery=None):
     if recovery:
         verify_reused_runtime(built,prior)
     integrity.verify_witness(built)
-    provenance = built['compiler']
-    require((recovery or provenance['argv'][4] == str(TOOLS/'open_d_mpi_probe.c')) and
-            provenance['wrapper'] == compiler_identity(integrity.MPICC) and
-            provenance['gcc'] == compiler_identity('/usr/bin/gcc'),'MPI_COMPILER_CHANGED')
-    integrity.measure(built['runtime_files'])
-    integrity.verify_components(built)
+    if not collecting:
+        provenance = built['compiler']
+        require((recovery or provenance['argv'][4] == str(TOOLS/'open_d_mpi_probe.c')) and
+                provenance['wrapper'] == compiler_identity(integrity.MPICC) and
+                provenance['gcc'] == compiler_identity('/usr/bin/gcc'),'MPI_COMPILER_CHANGED')
+        integrity.measure(built['runtime_files'])
+        integrity.verify_components(built)
     cwd = site.cwd_metadata(str(root))
     client = {key:profile[key] for key in ('qsub_path','qsub_timeout_seconds','sge_client_env')}
-    release = dict(built,client=client,version=3,integrity_model='numeric_owner_v2',candidate=str(CANDIDATE),candidate_sha256=site.CANDIDATE,
+    release = dict(built,client=client,version=4,node_history=node_runtime.history_source(CANDIDATE),integrity_model='numeric_owner_v2',candidate=str(CANDIDATE),candidate_sha256=site.CANDIDATE,
                    site_sha256=SITE,draft=str(root/'intent.draft.json'),draft_sha256=draft_sha,token=token,
                    leg=leg,execution_scope='mpi-only',
                    job_path=policy['job_path'],runtime=runtime,bash_closure=policy['dependencies']['shell'],
@@ -260,6 +270,7 @@ def deployment(profile,policy,runtime,prepare,*,recovery=None):
                    cwd_metadata=cwd,scratch_cwd=str(root),
                    rqs_sha256=profile['scheduler_rqs_evidence']['sha256'],dialect_sha256=profile['dialect_evidence']['sha256'],
                    historical_39682='ACCOUNTING_DISAGREEMENT',**site.STRICT)
+    node_runtime.historical_pins(release)
     if recovery:
         release['prior_failure'] = recovery['failure']
     if prepare and not os.path.lexists(dest):
@@ -289,11 +300,11 @@ def collect(profile,release,spec):
     digest = sha256(canonical(release))
     require(fence['token'] == token and fence['release_sha256'] == digest and
             fence['command_digest'] == command_digest(spec) and fence['argv'] == list(spec.argv),'MPI_COLLECTION_FENCE')
-    if leg in (RECOVERY_LEG,CWD_RECOVERY_LEG):
-        prior_job = CWD_JOB if leg == CWD_RECOVERY_LEG else JOB
+    prior_job = {RECOVERY_LEG:JOB,CWD_RECOVERY_LEG:CWD_JOB,RUNTIME_RECOVERY_LEG:RUNTIME_JOB}.get(leg)
+    if prior_job:
         require(fence['terminal_jobs'][prior_job] == release['prior_failure'],'MPI_COLLECTION_FENCE')
     job = read_small(root/(leg+'.id')).decode()
-    require(job.isdecimal() and job not in (*site.JOBS,JOB,CWD_JOB)
+    require(job.isdecimal() and job not in (*site.JOBS,JOB,CWD_JOB,RUNTIME_JOB)
             and read_small(root/(leg+'.qsub.stdout')).strip() == job.encode()
             and not read_small(root/(leg+'.qsub.stderr')).strip(),'MPI_COLLECTION_ID')
     audit = Path(tempfile.mkdtemp(dir=root,prefix='collection-'))
@@ -312,6 +323,10 @@ def collect(profile,release,spec):
     start = loads(read_small(root/'mpi-start.json'))
     require(start['token'] == token and start['job'] == job and start['release_sha256'] == digest
             and result['allocation']['entry'] == list(spec.argv[-3:]),'MPI_COLLECTION_SCOPE')
+    node_report = loads(read_small(root/'node-runtime.json',32*1024*1024))
+    effective = node_runtime.replay(release,node_report,result['allocation'])
+    require(sha256(canonical(node_report['runtime_files'])) == result['evidence']['runtime.before'],
+            'MPI_NODE_PREFLIGHT_REPLAY')
     rows = loads(read_small(root/'rank-manifest.json'))
     node_cwd = loads(read_small(root/'cwd.before.json'))
     identity = node_cwd['identity']
@@ -327,7 +342,7 @@ def collect(profile,release,spec):
         require(receipt['supervisor'] == start['supervisor'],'MPI_SUPERVISOR_CHANGED')
         verify_map_coverage(receipt)
         verify_trace_cwd([*receipt['execs'],*receipt['maps']],node_cwd)
-        integrity.verify_loaded(receipt['maps'],release,node_verified=receipt['verified_maps'])
+        integrity.verify_loaded(receipt['maps'],effective,node_verified=receipt['verified_maps'])
         ranks = {}
         for i in range(32):
             path = root/'rank-evidence'/('%s-%s-%02d'%(token,case,i))
@@ -338,7 +353,7 @@ def collect(profile,release,spec):
         require(verify_termination(receipt,case,ranks,release['witness']['path'],release['runtime']['shell']['path'])
                 == result['results'][case],'MPI_RECEIPT_REPLAY')
     require(rank_maps == result['rank_maps'] and
-            rank_maps.keys() <= {release['witness']['path'],*release['rank_map_pins']},'MPI_RANK_MAP_REPLAY')
+            rank_maps.keys() <= {release['witness']['path'],*effective['rank_map_pins']},'MPI_RANK_MAP_REPLAY')
     report = dict(job=job,token=token,accounting=acct,results=result['results'],historical_39682='ACCOUNTING_DISAGREEMENT',
                   supervisor_exit='NOT_INDEPENDENTLY_OBSERVED',**site.STRICT)
     f.save(audit/'summary.json',canonical(report))
@@ -346,15 +361,23 @@ def collect(profile,release,spec):
     return report
 
 
-def reconcile_rejected(profile,audit,expected_fence,history,*,cwd_failure=False):
+def reconcile_rejected(profile,audit,expected_fence,history,*,cwd_failure=False,runtime_failure=False):
     """Read a retained release and prove the recorded rejection preceded launch."""
-    root,leg,job = (RECOVERY_ROOT,RECOVERY_LEG,CWD_JOB) if cwd_failure else (ROOT,LEG,JOB)
+    if runtime_failure:
+        root,leg,job = CWD_RECOVERY_ROOT,CWD_RECOVERY_LEG,RUNTIME_JOB
+        earlier_job,sources = CWD_JOB,RUNTIME_PRIOR_SOURCE
+    elif cwd_failure:
+        root,leg,job = RECOVERY_ROOT,RECOVERY_LEG,CWD_JOB
+        earlier_job,sources = JOB,CWD_PRIOR_SOURCE
+    else:
+        root,leg,job = ROOT,LEG,JOB
+        earlier_job,sources = None,PRIOR_SOURCE
     fence_path = field.fence_path(profile,leg)
     fence = loads(site.checked_bytes(fence_path,expected_fence))
     release_path = root/'mpi-release.json'
     release = loads(site.checked_bytes(release_path,fence['release_sha256']))
     token,draft_sha = TOKEN,DRAFT
-    if cwd_failure:
+    if earlier_job:
         draft_sha = fence['draft_sha256']
         draft = loads(site.checked_bytes(root/'intent.draft.json',draft_sha))
         token = draft['token']
@@ -362,9 +385,9 @@ def reconcile_rejected(profile,audit,expected_fence,history,*,cwd_failure=False)
                 draft == dict(leg=leg,token=token,fence=str(fence_path),history=history,
                               candidate_sha256=site.CANDIDATE,**site.STRICT) and
                 release['leg'] == leg and release['execution_scope'] == 'mpi-only' and
-                release['draft'] == str(root/'intent.draft.json') and release['prior_failure'] == history[JOB],
+                release['draft'] == str(root/'intent.draft.json') and release['prior_failure'] == history[earlier_job],
                 'MPI_PRIOR_DRAFT')
-        spec = spec_for(profile,release,recovery=dict(token=token,draft_sha256=draft_sha))
+        spec = spec_for(profile,release,recovery=dict(token=token,draft_sha256=draft_sha,root=root))
     else:
         spec = spec_for(profile,release)
     require(sha256(canonical(release)) == fence['release_sha256'] and fence['root'] == str(root) and
@@ -381,7 +404,7 @@ def reconcile_rejected(profile,audit,expected_fence,history,*,cwd_failure=False)
     # Pin the source that puts node_prerequisites before rank directory creation
     # and every mpi_trace.observe call. The archived release binds its deployment.
     pins = release['python_pins']
-    for name,digest in (CWD_PRIOR_SOURCE if cwd_failure else PRIOR_SOURCE).items():
+    for name,digest in sources.items():
         path = root/'bin/src'/name
         require(pins[str(path)] == digest,'MPI_PRIOR_CONTROL_FLOW',name)
         site.checked_bytes(path,digest)
@@ -394,7 +417,10 @@ def reconcile_rejected(profile,audit,expected_fence,history,*,cwd_failure=False)
             and all(type(start['supervisor'].get(k)) is int and start['supervisor'][k] > 0
                     for k in ('pid','start_ticks')), 'MPI_PRIOR_START')
     issue = failure['issue']
-    if cwd_failure:
+    if runtime_failure:
+        expected_issue = (issue == 'MPI_RUNTIME_CHANGED:operand=/bin/bash canonical=/bin/bash changed=sha256'
+                          and b'in measure' in joined and b'in supervise' in joined)
+    elif cwd_failure:
         expected_issue = issue == 'OPEN_D_CWD_CHANGED' and b'in check_bash_entry' in joined and b'in fixed_environment' in joined
     else:
         expected_issue = isinstance(issue,str) and re.fullmatch(
@@ -416,27 +442,43 @@ def reconcile_rejected(profile,audit,expected_fence,history,*,cwd_failure=False)
                   fence_sha256=expected_fence,release_sha256=fence['release_sha256'],
                   joined_sha256=sha256(joined),start_sha256=sha256(start_raw),
                   failure_sha256=sha256(failure_raw),accounting_sha256=sha256(outcome.stdout))
+    if runtime_failure:
+        raw_cwd = read_small(root/'cwd.before.json')
+        cwd = loads(raw_cwd)
+        require(release['version'] == 3 and cwd['metadata'] == release['cwd_metadata']
+                and len(cwd['identity']) == 2 and all(type(n) is int and n >= 0 for n in cwd['identity'])
+                and cwd['identity'][1] > 0,'MPI_PRIOR_CWD')
+        report['cwd_before_sha256'] = sha256(raw_cwd)
     f.save(audit/f'rejected-{job}.json',canonical(report))
     return report,release
 
 
 def recovery_context(profile,args,history,audit):
-    after_cwd_failure = args.operation.endswith('-cwd-recovery')
-    root,leg = (CWD_RECOVERY_ROOT,CWD_RECOVERY_LEG) if after_cwd_failure else (RECOVERY_ROOT,RECOVERY_LEG)
-    fence_sha = getattr(args,'confirm_prior_fence',None)
-    cwd_fence_sha = getattr(args,'confirm_cwd_fence',None)
-    require(fence_sha and re.fullmatch('[0-9a-f]{64}',fence_sha) and
-            (not after_cwd_failure or cwd_fence_sha and re.fullmatch('[0-9a-f]{64}',cwd_fence_sha)),
-            'MPI_RECOVERY_AUTHORIZATION')
-    failure,prior = reconcile_rejected(profile,private_dir(audit/'job-39913'),fence_sha,history)
-    terminal = {**history, JOB:failure}
-    previous_token = TOKEN
+    after_runtime_failure = args.operation.endswith('-runtime-recovery')
+    after_cwd_failure = after_runtime_failure or args.operation.endswith('-cwd-recovery')
+    if after_runtime_failure:
+        root,leg = RUNTIME_RECOVERY_ROOT,RUNTIME_RECOVERY_LEG
+    elif after_cwd_failure:
+        root,leg = CWD_RECOVERY_ROOT,CWD_RECOVERY_LEG
+    else:
+        root,leg = RECOVERY_ROOT,RECOVERY_LEG
+    confirmations = ['confirm_prior_fence']
     if after_cwd_failure:
-        failure,prior = reconcile_rejected(profile,private_dir(audit/'job-39918'),cwd_fence_sha,terminal,cwd_failure=True)
-        previous_token = failure['token']
+        confirmations.append('confirm_cwd_fence')
+    if after_runtime_failure:
+        confirmations.append('confirm_runtime_fence')
+    digests = [getattr(args,name,None) for name in confirmations]
+    require(all(digest and re.fullmatch('[0-9a-f]{64}',digest) for digest in digests),'MPI_RECOVERY_AUTHORIZATION')
+    failure,prior = reconcile_rejected(profile,private_dir(audit/'job-39913'),digests[0],history)
+    terminal = {**history, JOB:failure}
+    if after_cwd_failure:
+        failure,prior = reconcile_rejected(profile,private_dir(audit/'job-39918'),digests[1],terminal,cwd_failure=True)
         terminal[CWD_JOB] = failure
+    if after_runtime_failure:
+        failure,prior = reconcile_rejected(profile,private_dir(audit/'job-40016'),digests[2],terminal,runtime_failure=True)
+        terminal[RUNTIME_JOB] = failure
     path = root/'intent.draft.json'
-    create = args.operation in ('prepare-recovery','prepare-cwd-recovery')
+    create = args.operation.startswith('prepare-')
     if create and not os.path.lexists(path):
         f.save(path,canonical(dict(leg=leg,token=uuid.uuid4().hex,
                                    fence=str(field.fence_path(profile,leg)),history=terminal,
@@ -444,7 +486,7 @@ def recovery_context(profile,args,history,audit):
     data = read_small(path)
     draft = loads(data)
     token = draft['token']
-    require(re.fullmatch('[0-9a-f]{32}',token) and token not in (TOKEN,previous_token) and
+    require(re.fullmatch('[0-9a-f]{32}',token) and token not in {record['token'] for record in terminal.values()} and
             draft == dict(leg=leg,token=token,fence=str(field.fence_path(profile,leg)),
                           history=terminal,candidate_sha256=site.CANDIDATE,**site.STRICT),
             'MPI_RECOVERY_DRAFT_CHANGED')
@@ -461,7 +503,7 @@ def prepare_or_dispatch(args,profile,root,leg,token,draft_sha,history,audit,rele
     plan = dict(token=token,draft_sha256=draft_sha,release_sha256=digest,command_digest=command_digest(spec),
                 terminal_jobs=history,**site.STRICT)
     confirmation = sha256(canonical(plan))
-    if args.operation in ('submit','submit-recovery','submit-cwd-recovery'):
+    if args.operation.startswith('submit'):
         require(args.confirm_token == token and args.confirm_plan == confirmation,'FIELD_OPERATOR_CONFIRMATION')
         scope = dict(release_sha256=digest,draft_sha256=draft_sha,terminal_jobs=history,plan_sha256=confirmation)
         f._admit_and_dispatch_locked(root,profile,leg,token,spec,scope)
@@ -480,16 +522,26 @@ def run(args):
     profile = f.offline_profile()
     recovery = args.operation.endswith('-recovery')
     cwd_recovery = args.operation.endswith('-cwd-recovery')
-    root = CWD_RECOVERY_ROOT if cwd_recovery else RECOVERY_ROOT if recovery else ROOT
-    leg = CWD_RECOVERY_LEG if cwd_recovery else RECOVERY_LEG if recovery else LEG
+    runtime_recovery = args.operation.endswith('-runtime-recovery')
+    if runtime_recovery:
+        root,leg = RUNTIME_RECOVERY_ROOT,RUNTIME_RECOVERY_LEG
+    elif cwd_recovery:
+        root,leg = CWD_RECOVERY_ROOT,CWD_RECOVERY_LEG
+    elif recovery:
+        root,leg = RECOVERY_ROOT,RECOVERY_LEG
+    else:
+        root,leg = ROOT,LEG
     with global_lock(profile['roots']['lock']):
         private_dir(root)
         draft,policy,runtime = original(profile)
         if args.operation == 'collect':
-            release = deployment(profile,policy,runtime,False)
+            release = deployment(profile,policy,runtime,False,collecting=True)
             return collect(profile,release,spec_for(profile,release))
-        collecting = args.operation in ('collect-recovery','collect-cwd-recovery')
-        if cwd_recovery:
+        collecting = args.operation.startswith('collect')
+        if runtime_recovery:
+            history,audit = site.reconcile(profile,root,recovery=True,collect=collecting,cwd_recovery=True,
+                                           runtime_recovery=True)
+        elif cwd_recovery:
             history,audit = site.reconcile(profile,root,recovery=True,collect=collecting,cwd_recovery=True)
         elif recovery:
             history,audit = site.reconcile(profile,root,recovery=True,collect=collecting)
@@ -503,7 +555,10 @@ def run(args):
         ar = f.proof(profile,'dialect_evidence','dialect')['ar_detail_policy']
         if recovery:
             history,context = recovery_context(profile,args,history,audit)
-            release = deployment(profile,policy,runtime,args.operation in ('prepare-recovery','prepare-cwd-recovery'),recovery=context)
+            if collecting:
+                release = deployment(profile,policy,runtime,False,recovery=context,collecting=True)
+            else:
+                release = deployment(profile,policy,runtime,args.operation.startswith('prepare-'),recovery=context)
             spec = spec_for(profile,release,recovery=context)
             if collecting:
                 return collect(profile,release,spec)
@@ -518,9 +573,12 @@ def run(args):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation',choices=['prepare','plan','submit','collect','prepare-recovery','plan-recovery','submit-recovery','collect-recovery',
-                                             'prepare-cwd-recovery','plan-cwd-recovery','submit-cwd-recovery','collect-cwd-recovery'])
+                                             'prepare-cwd-recovery','plan-cwd-recovery','submit-cwd-recovery','collect-cwd-recovery',
+                                             'prepare-runtime-recovery','plan-runtime-recovery',
+                                             'submit-runtime-recovery','collect-runtime-recovery'])
     parser.add_argument('--confirm-prior-fence')
     parser.add_argument('--confirm-cwd-fence')
+    parser.add_argument('--confirm-runtime-fence')
     parser.add_argument('--confirm-token')
     parser.add_argument('--confirm-plan')
     try:

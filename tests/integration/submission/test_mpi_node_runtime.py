@@ -1,0 +1,141 @@
+"""Simulated node134 filesystem and loader responses. No MPI or scheduler calls."""
+import json
+from pathlib import Path
+import stat
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from ai_chem_input.errors import InputError
+from ai_chem_input.provenance import canonical, sha256
+
+
+@pytest.fixture
+def node(monkeypatch,tmp_path):
+    monkeypatch.syspath_prepend(str(Path('tools/boundary').resolve()))
+    import mpi_node_runtime as runtime
+
+    site = runtime.site
+    monkeypatch.setattr(site,'MPI_RPATH_OBJECTS',frozenset())
+    libc = '/lib64/libc-2.12.so'
+    libnsl = '/lib64/libnsl-2.12.so'
+    mpi = site.MPI_LIB+'/libmpi.so.12.0.7'
+    bash = '/bin/bash'
+    witness = '/private/bin/mpi-witness'
+    master_hash = '1'*64
+    node_hashes = {bash:'2'*64,libc:'3'*64,libnsl:'4'*64,runtime.LOADER_PATH:'5'*64,
+                   mpi:'6'*64,site.ORTERUN:site.SITE_HASH[site.ORTERUN]}
+    aliases = {bash:bash,libc:libc,libnsl:libnsl,runtime.LOADER_PATH:runtime.LOADER_PATH,
+               mpi:mpi,site.MPI:site.ORTERUN}
+    def snapshot(operand):
+        path = aliases[operand]
+        component = dict(path=path,uid=0,gid=0,kind=stat.S_IFREG,mode=0o755,effective_writable=False,
+                         device=9,inode=list(aliases).index(operand)+1)
+        return dict(path=path,components=[component],sha256=node_hashes[path])
+    master = {name:runtime.integrity.portable(snapshot(name)) for name in aliases}
+    for record in master.values():
+        if runtime.system_path(record['path']):
+            record['sha256'] = master_hash
+    pins = {row['path']:row['sha256'] for row in master.values()}
+    dependencies = {'libc.so.6':libc,'libnsl.so.1':libnsl,'libmpi.so.12':mpi}
+    admitted = {name:dict(path=path,sha256=pins[path]) for name,path in dependencies.items()}
+    bash_pin = dict(path=bash,sha256=node_hashes[bash])
+    loader_pin = dict(path=runtime.LOADER_PATH,sha256=node_hashes[runtime.LOADER_PATH])
+    bash_closure = {'libc.so.6':dict(path=libc,sha256=node_hashes[libc])}
+    cache_sha = '7'*64
+    archive = tmp_path/runtime.ARCHIVE_RELATIVE
+    archive.parent.mkdir(parents=True)
+    policy = dict(shell=bash_pin,loader=loader_pin,dependencies={'shell':bash_closure},
+                  bootstrap_files=[dict(path=runtime.CACHE,sha256=cache_sha)])
+    archive.write_bytes(canonical(policy))
+    monkeypatch.setattr(runtime,'HISTORY_SHA256',sha256(canonical(policy)))
+    candidate = tmp_path/'review/candidate.json'
+    release = dict(runtime_files=master,rank_map_pins=pins,component_closure=admitted,bash_closure=bash_closure,
+                   closures={site.MPI:admitted},witness_closure=admitted,witness_elf={'needed':['libmpi.so.12']},
+                   witness=dict(path=witness,sha256='8'*64),candidate=str(candidate),
+                   runtime=dict(shell=bash_pin,loader=loader_pin),node_cache_sha256=cache_sha,
+                   mca_inventory={'builtin':{'libmpi':admitted['libmpi.so.12']}})
+    release['node_history'] = runtime.history_source(candidate)
+    needed = {bash:['libc.so.6'],libc:[runtime.LOADER_ALIAS],libnsl:['libc.so.6'],
+              runtime.LOADER_PATH:[],mpi:['libnsl.so.1'],site.ORTERUN:['libmpi.so.12']}
+    monkeypatch.setattr(runtime.integrity,'snapshot',snapshot)
+    monkeypatch.setattr(runtime.integrity,'verify_witness',lambda _:None)
+    monkeypatch.setattr(runtime.integrity,'verify_components',lambda _:release['mca_inventory'])
+    monkeypatch.setattr(runtime,'verify_loader_cache',lambda _:None)
+    monkeypatch.setattr(runtime.boundary,'verify_pin',lambda pin:Path(pin['path']))
+    monkeypatch.setattr(runtime.boundary,'protected_target',lambda path:
+                        Path(runtime.LOADER_PATH) if str(path).endswith(runtime.LOADER_ALIAS) else tmp_path)
+    monkeypatch.setattr(runtime,'sample_system_elf',lambda path,pin,names:
+                        dict(needed=needed[path],identity={'type':3,'soname':None}))
+    monkeypatch.setattr(runtime,'sample_fixed_elf',lambda operand,pin:needed[pin['path']])
+    monkeypatch.setattr(site,'search_inventory',lambda manifests,**kwargs:dict(approved=manifests['approved']))
+    probes = []
+    def probe(target,library_path,expected,deadline,report):
+        probes.append(target)
+        listing = ''.join(f'{name} => {pin["path"]} (0x1)\n' for name,pin in expected.items())
+        listing += f'{runtime.LOADER_PATH} (0x2)\n'
+        report.update(argv=[runtime.LOADER_PATH,'--list',target],library_path=library_path,returncode=0,
+                      stdout=listing,stderr='',selected={k:dict(operand=v['path'],**v) for k,v in expected.items()})
+        runtime.verify_probe(report,expected,target,library_path)
+    monkeypatch.setattr(runtime,'probe_loader',probe)
+    scope = dict(job='40021',host='node134')
+    return SimpleNamespace(runtime=runtime,release=release,scope=scope,probes=probes,
+                           node_hashes=node_hashes,libc=libc,libnsl=libnsl,bash=bash,needed=needed)
+
+
+def test_node_preflight_preserves_history_and_uses_first_observations(node,monkeypatch):
+    report = dict(issues=[])
+    runtime = node.runtime
+    view = runtime.preflight(node.release,node.scope,time.monotonic()+20,report,lambda:None)
+    assert node.release['runtime_files'][node.libc]['sha256'] != node.node_hashes[node.libc]
+    assert report['classes'][node.bash] == report['classes'][node.libc] == 'historical_node'
+    assert report['classes'][node.libnsl] == 'first_node_observation'
+    assert report['classes'][runtime.site.MPI] == 'fixed_artifact'
+    assert view['rank_map_pins'][node.libnsl] == node.node_hashes[node.libnsl]
+    assert view['witness_closure']['libc.so.6']['sha256'] == node.node_hashes[node.libc]
+    assert set(report['startup']['bash']['selected']) == {'libc.so.6'}
+    assert set(report['potential_dependencies']) == {'libc.so.6','libmpi.so.12','libnsl.so.1'}
+    assert len(node.probes) == 3
+    offline = json.loads(canonical(report))
+    monkeypatch.setattr(runtime.boundary,'protected_target',lambda path:pytest.fail('node path checked on master'))
+    assert runtime.replay(node.release,offline,node.scope) == view
+    raw = (f'100-200 r-xp 00000000 01:02 655 {view["witness"]["path"]}\n'
+           f'200-300 r-xp 00000000 08:14 812 {node.libc}\n'
+           f'300-400 r-xp 00000000 01:09 813 {node.libnsl}\n'
+           f'400-500 r-xp 00000000 01:09 814 {view["witness_closure"]["libmpi.so.12"]["path"]}\n')
+    observed = {line.split()[-1]:dict(identity=[int(line.split()[3].split(':')[0],16),
+                                              int(line.split()[3].split(':')[1],16),int(line.split()[4])],
+                                      sha256=view['rank_map_pins'].get(line.split()[-1],view['witness']['sha256']))
+                for line in raw.splitlines()}
+    runtime.integrity.verify_loaded([dict(exe=view['witness']['path'],maps=raw)],view,node_verified=observed)
+    observed[node.libnsl]['sha256'] = node.release['rank_map_pins'][node.libnsl]
+    with pytest.raises(InputError,match='MPI_MAPPING_REPLAY'):
+        runtime.integrity.verify_loaded([dict(exe=view['witness']['path'],maps=raw)],view,node_verified=observed)
+
+
+def test_node_preflight_reports_independent_failures_and_skips_loader(node,monkeypatch):
+    node.node_hashes[node.bash] = node.node_hashes[node.libc] = '1'*64
+    node.needed[node.libnsl] = ['libunexpected.so.44']
+    snapshot = node.runtime.integrity.snapshot
+    def unsafe_snapshot(operand):
+        rec = snapshot(operand)
+        if operand == node.libnsl:
+            rec['components'][-1]['mode'] = 0o777
+        return rec
+    monkeypatch.setattr(node.runtime.integrity,'snapshot',unsafe_snapshot)
+    report = dict(issues=[])
+    with pytest.raises(InputError,match='MPI_NODE_PREFLIGHT'):
+        node.runtime.preflight(node.release,node.scope,time.monotonic()+20,report,lambda:None)
+    assert {i['check'] for i in report['issues'] if i['code'] == 'MPI_NODE_HISTORICAL_CHANGED'} == {node.bash,node.libc}
+    assert any(i['check'] == node.libnsl and i['code'] == 'OPEN_D_SITE_MODE' for i in report['issues'])
+    assert any(i['code'] == 'MPI_NODE_NEEDED' and 'libunexpected.so.44' in i['issue'] for i in report['issues'])
+    assert not node.probes and report['loader_probes'] == 'BLOCKED_BY_PREFLIGHT_DISCREPANCIES'
+
+
+def test_loader_probe_rejects_unapproved_dependency(node):
+    report = dict(issues=[])
+    node.runtime.preflight(node.release,node.scope,time.monotonic()+20,report,lambda:None)
+    report['startup']['bash']['stdout'] = report['startup']['bash']['stdout'].replace('libc.so.6','libxxx.so.6')
+    with pytest.raises(InputError,match='MPI_NODE_LOADER_SET'):
+        node.runtime.replay(node.release,report,node.scope)

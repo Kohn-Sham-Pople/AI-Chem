@@ -14,7 +14,7 @@ case "${1:-prepare}" in
     inspect)
         "$py" -B "$repo/tools/boundary/open_d_site.py" plan --candidate "$candidate"
         ;;
-    prepare|plan|prepare-recovery|plan-recovery|prepare-cwd-recovery|plan-cwd-recovery)
+    prepare|plan|prepare-recovery|plan-recovery|prepare-cwd-recovery|plan-cwd-recovery|prepare-runtime-recovery|plan-runtime-recovery)
         SUBMIT_CONFIG=${SUBMIT_CONFIG:-${FIELD_CONFIG:-}}
         if test -z "$SUBMIT_CONFIG"; then
             read -r -p 'Absolute path of the offline Controller config used for Job 39682: ' SUBMIT_CONFIG
@@ -25,6 +25,6 @@ case "${1:-prepare}" in
         if test "$#" -gt 0; then shift; fi
         "$py" -B "$repo/tools/boundary/mpi_release.py" "$operation" "$@"
         ;;
-    *) echo 'usage: bash tools/boundary/prepare_open_d_site.sh [inspect|prepare|plan|prepare-recovery|plan-recovery|prepare-cwd-recovery|plan-cwd-recovery]' >&2; exit 2 ;;
+    *) echo 'usage: bash tools/boundary/prepare_open_d_site.sh [inspect|prepare|plan|prepare-recovery|plan-recovery|prepare-cwd-recovery|plan-cwd-recovery|prepare-runtime-recovery|plan-runtime-recovery]' >&2; exit 2 ;;
 esac
 check_candidate

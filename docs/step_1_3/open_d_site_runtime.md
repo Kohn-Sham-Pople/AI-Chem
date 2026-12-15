@@ -1,12 +1,54 @@
-# node134 user-space runtime integrity and MPI rehearsal release v3
+# node134 user-space runtime integrity and MPI rehearsal release v4
 
 **Stop at the unarmed plan.** This operation stages one non-scientific rehearsal for the existing open_d_v1 review of CaCu(SeO3)2, calculation `ac13_d_fm01`, stage `s01_e6`. Scientific dispatch remains PENDING.
 
-## Recovering from Job 39918
+## Recovering from Job 40016
+
+Job 40016 passed the historical node Bash pin, then failed the master-derived runtime inventory before MPI launch. The procedure verifies the archived release, fence, source, cwd receipt and rejection traceback. It requires fresh scheduler absence and exact non-AR accounting for Jobs 39913, 39918 and 40016. Scheduler exit 0 does not change their recorded acceptance. The three prior fences and releases stay in place.
+
+From the updated checkout on the HPC master, use the offline Controller configuration from Job 40016.
+
+```bash
+(
+  set -eu
+  umask 077
+  test "$(git symbolic-ref HEAD)" = refs/heads/codex/step1-3-submission
+  export AI_CHEM_PY="$HOME/apps/python39/bin/python3.9"
+  read -r -p 'Absolute path of offline Controller config from Job 40016: ' SUBMIT_CONFIG
+  export SUBMIT_CONFIG
+  mpi_lock=$(
+    PYTHONPATH="$PWD/tools/boundary:$PWD/src:$HOME/apps/phase1_pyext" "$AI_CHEM_PY" -B -c '
+import field_rehearsal
+print(field_rehearsal.offline_profile()["roots"]["lock"])
+'
+  )
+  sha256sum "$mpi_lock/node134-field-v1-open-d-mpi-v1.fence" \
+            "$mpi_lock/node134-field-v1-open-d-mpi-after-39913.fence" \
+            "$mpi_lock/node134-field-v1-open-d-mpi-after-39918.fence"
+  read -r -p 'Job 39913 fence SHA-256: ' mpi_first_sha
+  read -r -p 'Job 39918 fence SHA-256: ' mpi_cwd_sha
+  read -r -p 'Job 40016 fence SHA-256 to authorize successor preparation: ' mpi_runtime_sha
+  bash tools/boundary/prepare_open_d_site.sh prepare-runtime-recovery \
+      --confirm-prior-fence "$mpi_first_sha" --confirm-cwd-fence "$mpi_cwd_sha" \
+      --confirm-runtime-fence "$mpi_runtime_sha"
+)
+```
+
+Stop at the unarmed plan under `open-d-mpi-rehearsal-after-40016`. It binds all three rejected predecessors and uses a new token and permanent fence. Preparation reuses the GCC witness, compiler evidence and MPI/MCA candidate inventory. It builds the successor static entry and checks fresh admission with the original Controller locks.
+
+### Runtime evidence in the successor allocation
+
+The release carries the master inventory as candidate evidence. MPI, Intel, witness and private source pins remain exact. Historical protected system pins come directly from the digest-bound recovery policy. Previously unmeasured protected system files can receive a pin on node134 only at approved canonical identities. The supervisor checks numeric ownership, permissions, writability, ELF type and declared dependencies. These first observations record integrity for the allocation. They provide no independent authentication of installed packages.
+
+The supervisor saves `node-runtime.json` before either rehearsal case. It records the job and host, fixed and historical matches, first observations, the potential dependency inventory and actual selections from the pinned node loader. Safe loader probing requires the candidate inventory and search-path checks to pass. Object, dependency and MCA discrepancies collected before that boundary appear together in the report. The preflight deadline reserves at least 90 seconds before the observation deadline. A failed or incomplete preflight ends the attempt before witness execution.
+
+The same node pins govern exec validation, sampled executable maps, rank evidence and the before/after checks. Collection replays the recorded loader selections and node map evidence with the job-bound manifest. The old bootstrap validator and the existing scientific hold remain in force.
+
+## Archived procedure for Job 39918
 
 Job 39918 reached the MPI-only supervisor on node134 and failed in `check_bash_entry`. The archived `OPEN_D_CWD_CHANGED` combines several predicates. The available report does not identify which predicate failed. Recovery verifies both prior fences and releases, the pinned Job 39918 supervisor and validator, the traceback and absence of launch artifacts. It also requires fresh owner-wide absence, missing job detail and matching non-AR accounting. A terminal scheduler record with exit 0 leaves both rehearsals `REJECTED` and both witnesses `NOT_REACHED`. Both old fences stay armed.
 
-In the updated development checkout on the HPC master, use the offline Controller config from Job 39918.
+The following records the earlier Job 39918 procedure. Use the Job 40016 recovery procedure above now.
 
 ```bash
 (
