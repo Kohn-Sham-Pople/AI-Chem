@@ -1,5 +1,7 @@
 # CaCu(SeO3)2 production boundary candidate v1
 
+**Historical procedure.** Job 40051 completed the MPI witness rehearsal. Use the [production pilot preparation](open_d_pilot.md) for the next step. Do not repeat these diagnostics.
+
 **Disposition: PENDING.** Job 39682 demonstrated independent measurement of the immediate Bash child's normal exit on node134. The wait word was 18688, the child exit was 73, and SGE reported failed=0 and exit_status=0. The supervisor's final OS exit and the reason for the disagreement remain unknown. The original collection remains rejected. Recording this limited finding requires no accounting exception or additional approval artifact.
 
 ## Close the diagnostic review and inspect the actual launcher

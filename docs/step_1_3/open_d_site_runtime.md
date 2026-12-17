@@ -1,10 +1,177 @@
-# node134 user-space runtime integrity and MPI rehearsal release v2
+# node134 user-space runtime integrity and MPI rehearsal release v6
+
+**Historical procedure.** Job 40051 completed the MPI witness rehearsal. Use the [production pilot preparation](open_d_pilot.md) for the next step. Do not repeat these diagnostics.
 
 **Stop at the unarmed plan.** This operation stages one non-scientific rehearsal for the existing open_d_v1 review of CaCu(SeO3)2, calculation `ac13_d_fm01`, stage `s01_e6`. Scientific dispatch remains PENDING.
 
-## Master commands
+## Recovering from Job 40050
 
-Use the ordinary development checkout on the master. Run in Bash with the working Python 3.9.19. Start from a normal login environment. The tool supplies the witness compiler environment internally. Do not source Intel compiler setup or export GCC overrides for this procedure. At the prompt give the **existing offline Controller config from Job 39682**. Its reviewed RQS and Dialect evidence and original lock/state roots are required. Leave the deployed historical releases in place.
+Job 40050 passed the 73-operand node preflight. The three v5 probes recorded 3, 14 and 15 dependencies for Bash, launcher and witness respectively. The witness **probe** used the launcher path. The first witness **exec** showed two additional Open MPI prefixes. The v5 validator rejected that exec before continuing the stopped child. There were three execs, four forks, zero wait receipts, no rank files and forced cleanup. The scheduler reported 0/0. Acceptance stays REJECTED. MPI initialization, rank termination, complete rank cleanup, the signal case and the supervisor's OS exit remain unverified.
+
+The v6 release checks the following literal LD_LIBRARY_PATH values. I is `/opt/intel/composer_xe_2013_sp1.3.174/compiler/lib/intel64`, M is `/opt/intel/composer_xe_2013_sp1.3.174/mkl/lib/intel64/` and O is `/opt/mpi/intel-14.0.3/openmpi-1.10.7/lib`.
+
+| Role | Exact components |
+| --- | --- |
+| Bash | I |
+| Launcher | I:M:I |
+| Witness | O:O:I:M:I |
+
+The duplicate prefixes are checked as observed. The supervisor never injects them. The v5 probe policy is confined to archived replay of Job 40050. The successor must reproduce the node's canonical runtime pins and pass its own rank-specific loader probe. Search candidates, actual selections, runtime maps, rank evidence and termination receipts remain independently required.
+
+Run from the updated repository root on the master. Use the existing offline configuration. Review the five printed permanent fence hashes against the retained job records before confirming them in order. Stop on missing or inconsistent evidence. This procedure prepares a plan only.
+
+```bash
+(
+  set -eu
+  umask 077
+  test "$(git symbolic-ref HEAD)" = refs/heads/codex/step1-3-submission
+  export AI_CHEM_PY="$HOME/apps/python39/bin/python3.9"
+  read -r -p 'Absolute path of offline Controller config from Job 40050: ' SUBMIT_CONFIG
+  export SUBMIT_CONFIG
+  mpi_lock=$(
+    PYTHONPATH="$PWD/tools/boundary:$PWD/src:$HOME/apps/phase1_pyext" "$AI_CHEM_PY" -B -c '
+import field_rehearsal
+print(field_rehearsal.offline_profile()["roots"]["lock"])
+'
+  )
+  sha256sum "$mpi_lock/node134-field-v1-open-d-mpi-v1.fence" \
+            "$mpi_lock/node134-field-v1-open-d-mpi-after-39913.fence" \
+            "$mpi_lock/node134-field-v1-open-d-mpi-after-39918.fence" \
+            "$mpi_lock/node134-field-v1-open-d-mpi-after-40016.fence" \
+            "$mpi_lock/node134-field-v1-open-d-mpi-after-40017.fence"
+  read -r -p 'Job 39913 fence SHA-256: ' mpi_first_sha
+  read -r -p 'Job 39918 fence SHA-256: ' mpi_cwd_sha
+  read -r -p 'Job 40016 fence SHA-256: ' mpi_runtime_sha
+  read -r -p 'Job 40017 fence SHA-256: ' mpi_search_sha
+  read -r -p 'Job 40050 fence SHA-256 to authorize successor preparation: ' mpi_rank_sha
+  bash tools/boundary/prepare_open_d_site.sh prepare-rank-recovery \
+      --confirm-prior-fence "$mpi_first_sha" --confirm-cwd-fence "$mpi_cwd_sha" \
+      --confirm-runtime-fence "$mpi_runtime_sha" --confirm-search-fence "$mpi_search_sha" \
+      --confirm-rank-fence "$mpi_rank_sha"
+)
+```
+
+Expect `fence_state=UNARMED`, a fresh token under `open-d-mpi-rehearsal-after-40050`, and all five previous rejections. Review `terminal_jobs["40050"]` for FIRST_EXEC_OBSERVED, FORCED and the hashes of node-runtime.json, rank-failure.wait.json, failure, accounting and fence. Check the v6 role_paths in mpi-release.json. The report uses the recorded trace and fresh terminal checks. Accounting and the empty rank directory do not prove complete cleanup. Resolve any outstanding process uncertainty before considering a separate submission decision. Never run the printed argv manually or clear a fence. Use `plan-rank-recovery` with the same arguments for read-only deployment revalidation and a new private audit. Stop here.
+
+Job 40017 remains a pre-launch rejection with five recursive search issues. Its 73-record inventory, original release and fence remain bound to the history.
+
+### Library search evidence
+
+The inventory checks approved dependency names directly in the reviewed library paths, embedded search roots and default system directories. The glibc 2.12 x86-64 search model adds the finite `tls/x86_64`, `tls` and `x86_64` suffixes. Cache entries for approved names are inspected separately. A permission or ownership failure on a directory or file in scope blocks acceptance. Unrelated descendant trees are outside this inventory. The pinned loader's `--list` probes retain `LD_DEBUG=libs` traces, so an additional directory, out-of-scope attempt or unexpected selection blocks before witness launch. The post-execution inventory uses the same rule. Collection replays the node observations without scanning the master's library trees.
+
+Review `candidate_search.rtkaio` and `rtkaio_selection` in the successor's node report. The nested rtkaio installation has no direct search route under the reviewed paths. An entry for that alternative under a relevant cache name or an in-scope alias makes it a candidate. The report retains its canonical target, protection and content hash when those measurements can be made safely. Cache-listed variants are treated conservatively as candidates when their eligibility is uncertain. An unapproved candidate blocks before the loader probes and its selection stays unmeasured. Otherwise the recorded startup probes show whether the alternative was selected. The previously pinned librt identity remains required, and sampled runtime maps still reject an unexpected executable image.
+
+## Archived procedure for Job 40016
+
+Job 40016 passed the historical node Bash pin, then failed the master-derived runtime inventory before MPI launch. The procedure verifies the archived release, fence, source, cwd receipt and rejection traceback. It requires fresh scheduler absence and exact non-AR accounting for Jobs 39913, 39918 and 40016. Scheduler exit 0 does not change their recorded acceptance. The three prior fences and releases stay in place.
+
+The following records the earlier Job 40016 procedure. Use the Job 40050 recovery procedure above now.
+
+```bash
+(
+  set -eu
+  umask 077
+  test "$(git symbolic-ref HEAD)" = refs/heads/codex/step1-3-submission
+  export AI_CHEM_PY="$HOME/apps/python39/bin/python3.9"
+  read -r -p 'Absolute path of offline Controller config from Job 40016: ' SUBMIT_CONFIG
+  export SUBMIT_CONFIG
+  mpi_lock=$(
+    PYTHONPATH="$PWD/tools/boundary:$PWD/src:$HOME/apps/phase1_pyext" "$AI_CHEM_PY" -B -c '
+import field_rehearsal
+print(field_rehearsal.offline_profile()["roots"]["lock"])
+'
+  )
+  sha256sum "$mpi_lock/node134-field-v1-open-d-mpi-v1.fence" \
+            "$mpi_lock/node134-field-v1-open-d-mpi-after-39913.fence" \
+            "$mpi_lock/node134-field-v1-open-d-mpi-after-39918.fence"
+  read -r -p 'Job 39913 fence SHA-256: ' mpi_first_sha
+  read -r -p 'Job 39918 fence SHA-256: ' mpi_cwd_sha
+  read -r -p 'Job 40016 fence SHA-256 to authorize successor preparation: ' mpi_runtime_sha
+  bash tools/boundary/prepare_open_d_site.sh prepare-runtime-recovery \
+      --confirm-prior-fence "$mpi_first_sha" --confirm-cwd-fence "$mpi_cwd_sha" \
+      --confirm-runtime-fence "$mpi_runtime_sha"
+)
+```
+
+Stop at the unarmed plan under `open-d-mpi-rehearsal-after-40016`. It binds all three rejected predecessors and uses a new token and permanent fence. Preparation reuses the GCC witness, compiler evidence and MPI/MCA candidate inventory. It builds the successor static entry and checks fresh admission with the original Controller locks.
+
+### Runtime evidence in the successor allocation
+
+The release carries the master inventory as candidate evidence. MPI, Intel, witness and private source pins remain exact. Historical protected system pins come directly from the digest-bound recovery policy. Previously unmeasured protected system files can receive a pin on node134 only at approved canonical identities. The supervisor checks numeric ownership, permissions, writability, ELF type and declared dependencies. These first observations record integrity for the allocation. They provide no independent authentication of installed packages.
+
+The supervisor saves `node-runtime.json` before either rehearsal case. It records the job and host, fixed and historical matches, first observations, the potential dependency inventory and actual selections from the pinned node loader. Safe loader probing requires the candidate inventory and search-path checks to pass. Object, dependency and MCA discrepancies collected before that boundary appear together in the report. The preflight deadline reserves at least 90 seconds before the observation deadline. A failed or incomplete preflight ends the attempt before witness execution.
+
+The same node pins govern exec validation, sampled executable maps, rank evidence and the before/after checks. Collection replays the recorded loader selections and node map evidence with the job-bound manifest. The old bootstrap validator and the existing scientific hold remain in force.
+
+## Archived procedure for Job 39918
+
+Job 39918 reached the MPI-only supervisor on node134 and failed in `check_bash_entry`. The archived `OPEN_D_CWD_CHANGED` combines several predicates. The available report does not identify which predicate failed. Recovery verifies both prior fences and releases, the pinned Job 39918 supervisor and validator, the traceback and absence of launch artifacts. It also requires fresh owner-wide absence, missing job detail and matching non-AR accounting. A terminal scheduler record with exit 0 leaves both rehearsals `REJECTED` and both witnesses `NOT_REACHED`. Both old fences stay armed.
+
+The following records the earlier Job 39918 procedure. Use the Job 40016 recovery procedure above now.
+
+```bash
+(
+  set -eu
+  umask 077
+  test "$(git symbolic-ref HEAD)" = refs/heads/codex/step1-3-submission
+  export AI_CHEM_PY="$HOME/apps/python39/bin/python3.9"
+  read -r -p 'Absolute path of offline Controller config from Job 39918: ' SUBMIT_CONFIG
+  export SUBMIT_CONFIG
+  mpi_lock=$(
+    PYTHONPATH="$PWD/tools/boundary:$PWD/src:$HOME/apps/phase1_pyext" "$AI_CHEM_PY" -B -c '
+import field_rehearsal
+print(field_rehearsal.offline_profile()["roots"]["lock"])
+'
+  )
+  sha256sum "$mpi_lock/node134-field-v1-open-d-mpi-v1.fence" \
+            "$mpi_lock/node134-field-v1-open-d-mpi-after-39913.fence"
+  read -r -p 'Job 39913 fence SHA-256: ' mpi_first_sha
+  read -r -p 'Job 39918 fence SHA-256 to authorize successor preparation: ' mpi_cwd_sha
+  bash tools/boundary/prepare_open_d_site.sh prepare-cwd-recovery \
+      --confirm-prior-fence "$mpi_first_sha" --confirm-cwd-fence "$mpi_cwd_sha"
+)
+```
+
+Stop at `fence_state=UNARMED`. The plan returns a new token in `open-d-mpi-rehearsal-after-39918` and reconciliation evidence below its audit directory. Review both `terminal_jobs` records and the fresh 320-slot admission. Preserve the predecessor roots and fences. The preparation copies the exact GCC witness from Job 39918 and checks the retained MPI-only library and MCA pins. It builds the successor static entry.
+
+The release pins the canonical cwd path, UID, GID and mode. The existing manifest, fence, content and ownership checks continue to bind the deployment. The supervisor records device and inode on node134 at entry, verifies the named directory against the process cwd, checks tracee cwd at observation points and records the final identity. Rejection reports include actual and expected values for each failed predicate. The collector replays the recorded node identities and maps with the job-bound receipts and portable file pins. Device and inode values from the master's mounts are outside that comparison.
+
+The CentOS 6.9 loader and SGE allocation checks still use the pinned node loader, cache and spool evidence. Job 39918 stopped before the loader probes and traced launch, so those later checks still require field verification. The reviewed Open MPI 1.10.7 source uses local cwd and exec checks in its ODLS launch path and defaults to aborting the job after a nonzero rank exit. The existing witness calls `MPI_Finalize` before returning. Its actual rank exit receipts and launcher failure propagation still need observation under the installed configuration.
+
+## Archived procedure for Job 39913
+
+Job 39913 completed in SGE with `failed=0` and `exit_status=0`. The supervisor reported `OPEN_D_INSTALLER_SCOPE` during the VASP path check. Recovery requires the original fence, release, pinned source, qsub receipts, start report, failure report and joined traceback. The master also checks fresh all-state absence, missing job detail and exact non-AR accounting for node134 and 32 slots. The pinned supervisor code performs the failed check before it starts the witness or creates rank evidence. A conflicting execution artifact stops reconciliation. The outcome is `REJECTED` with witness execution `NOT_REACHED` and supervisor OS exit `NOT_INDEPENDENTLY_OBSERVED`.
+
+The following records the earlier procedure used before Job 39918. Use the successor procedure above now. The confirmation authorizes preparation against the displayed predecessor fence digest. The command stops at an unarmed plan.
+
+```bash
+(
+  set -eu
+  umask 077
+  test "$(git symbolic-ref HEAD)" = refs/heads/codex/step1-3-submission
+  export AI_CHEM_PY="$HOME/apps/python39/bin/python3.9"
+  read -r -p 'Absolute path of the offline Controller config from Job 39913: ' SUBMIT_CONFIG
+  export SUBMIT_CONFIG
+  mpi_prior_fence=$(
+    PYTHONPATH="$PWD/tools/boundary:$PWD/src:$HOME/apps/phase1_pyext" "$AI_CHEM_PY" -B -c '
+import field_rehearsal
+from ai_chem_input.submission import field
+print(field.fence_path(field_rehearsal.offline_profile(), field.MPI_LEG))
+'
+  )
+  sha256sum "$mpi_prior_fence"
+  read -r -p 'Type the displayed Job 39913 fence SHA-256 to authorize recovery preparation: ' mpi_prior_sha
+  bash tools/boundary/prepare_open_d_site.sh prepare-recovery --confirm-prior-fence "$mpi_prior_sha"
+)
+```
+
+Review `terminal_jobs["39913"]` and the raw scheduler records in the returned audit directory. The recovery root is `$HOME/AI-Chem-runtime/evidence/step1-3-d/open-d-mpi-rehearsal-after-39913`. It keeps a separate draft, new token and permanent fence path ending in `node134-field-v1-open-d-mpi-after-39913.fence`. Leave the original fence armed and preserve its evidence and deployed source. Recovery copies the pinned GCC witness and compiler provenance, checks MPI and MCA inventory against the prior release, and builds only its new static entry. A repeated preparation with the same verified evidence reuses the successor draft and token. Stop if the evidence changes, the plan is blocked, or the recovery fence already exists.
+
+The rehearsal now checks only the MPI executable, witness and their runtime dependencies. The scientific candidate and historical VASP review remain available. A later production review must pin VASP ownership measured on the execution node and verify it again against the node's live files. Scientific dispatch remains PENDING.
+
+## Original master procedure before Job 39913
+
+The following records the original preparation procedure. Use the recovery procedure above for Job 39913. Use the ordinary development checkout on the master. Run in Bash with the working Python 3.9.19. Start from a normal login environment. The tool supplies the witness compiler environment internally. Do not source Intel compiler setup or export GCC overrides for this procedure. At the prompt give the **existing offline Controller config from Job 39682**. Its reviewed RQS and Dialect evidence and original lock/state roots are required. Leave the deployed historical releases in place.
 
 ```bash
 (
@@ -36,6 +203,7 @@ if (os.path.lexists(intent['fence']) or release['dispatch_allowed'] is not False
     sys.exit('STOP identity, fence or scientific hold changed')
 print(json.dumps(release['compiler'],indent=2,sort_keys=True))
 print('Witness',release['witness_elf'])
+print('MCA inventory',json.dumps(release['mca_inventory'],indent=2,sort_keys=True))
 for path,obj in sorted(release['runtime_files'].items()):
     if path == obj['path'] and 'elf' in obj:
         print(path,obj['sha256'],obj['elf']['search'],obj['components'][-1])
@@ -88,6 +256,8 @@ No administrative operation, external installer confirmation, NSS lookup for UID
 The directory owner can replace entries between checks. Pre/post checks and mapped device/inode/hash checks can expose changes, but transient replacements and malicious same-UID tampering remain possible. Successful measurements support reproducibility within this single-account model. They confer no installer identity or system-wide trust.
 
 The launcher retains its literal RPATH. The VASP binary has both RPATH and RUNPATH, with RUNPATH controlling its direct lookups after the library environment. The only reviewed embedded directory is `/opt/mpi/intel-14.0.3/openmpi-1.10.7/lib`. The separate site reader rejects ambiguous, missing and unreviewed alternatives. It checks recursive dependencies and pins discovered MCA components and dependencies. The actual node loader, cache, hwcap search tree and node-resolved libraries are measured separately. Master libxtables is excluded. Additional isolated Python and libffi candidates must match on the node. The pinned loader's `--list` inspects the VASP ELF without entering the VASP program.
+
+For an empty external MCA inventory, preparation requires defined component object symbols in each of the pinned `libmpi`, `libopen-rte` and `libopen-pal` libraries. The release records the symbols, canonical library paths and SHA-256 digests. It also records whether the protected system component directory exists and the exact external component set. Review the `mca_inventory` record printed by the master procedure. The supervisor compares this inventory before and after the rehearsal and preserves both measurements. Defined symbols establish that components are built into the libraries. Selection remains a runtime question, and the existing checks on user overrides and loaded objects still apply.
 
 The original script remains byte-identical, with digest `c9324f17ec9e1701a05722400812b741acc5f59e3139f807c75216b8b889aee0`. Pinned non-login Bash interprets its five executable lines. Unchecked `cd` may continue on failure. Verify the private initial cwd identity, literal unquoted expansions and actual exec cwd. The final simple command ordinarily supplies Bash status. Direct `SHELL=/bin/csh` remains visible. The ordinary Bash basename/spooled operand and direct absolute Bash/relative operand differ. The earlier STDIO, FD 255 and sixteen caught-signal differences still apply only at their sampling points.
 

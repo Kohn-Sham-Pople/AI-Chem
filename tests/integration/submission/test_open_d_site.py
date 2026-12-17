@@ -133,13 +133,14 @@ def test_rank_identity_maps_and_planned_exit(site):
     status = ['status '+name+':  0' for name in ('SigBlk','SigIgn','SigCgt')]
     fds = [line for fd in range(3) for line in ('fd%d /dev/null'%fd,'fdinfo%d flags:  01'%fd)]
     lines = ['rank=0 size=32 host=node134 job=40001 token=%s pid=345 ppid=123 pgid=321 case=rank-failure'%scope['token'],
-             'library_path=expected','stat 345 (mpi-witness) S 123 321 '+'0 '*16+'789',*status,*fds,
+             'library_path='+site.role_paths()['witness'],'stat 345 (mpi-witness) S 123 321 '+'0 '*16+'789',*status,*fds,
              'map 7f00-8000 r-xp 00000000 08:01 35 /lib64/libmpi.so',
              'finalized received=0 planned_exit=73']
     def parse(values):
-        return site.rank_snapshot('\n'.join(values).encode(),'rank-failure',0,scope,'expected')
+        return site.rank_snapshot('\n'.join(values).encode(),'rank-failure',0,scope)
     assert parse(lines) == dict(pid=345,start_ticks=789,maps={'/lib64/libmpi.so':(8,1,35)})
-    for index,change,issue in [(0,lines[0].replace('40001','40002'),'IDENTITY'),(-1,'finalized received=0 planned_exit=0','INCOMPLETE'),
+    for index,change,issue in [(1,'library_path='+site.role_paths()['launcher'],'MPI_LIBRARY_ENVIRONMENT'),
+                              (0,lines[0].replace('40001','40002'),'IDENTITY'),(-1,'finalized received=0 planned_exit=0','INCOMPLETE'),
                               (2,lines[2].replace('123','120'),'PID'),(3,'','SIGNALS'),(6,'','FDS'),
                               (-2,lines[-2].replace('r-xp','rwxp'),'HANDOFF_UNKNOWN_MAPPING')]:
         corrupted = lines.copy()
@@ -216,7 +217,8 @@ def test_site_candidate_reader_preserves_file_and_rejects_changes(site,tmp_path,
     assert path.read_bytes() == data+b'\n'
 
 
-def test_loader_replay_bound_to_private_capture(site,tmp_path,monkeypatch):
+@pytest.mark.parametrize('mpi_only',[False,True])
+def test_loader_replay_bound_to_private_capture(site,tmp_path,monkeypatch,mpi_only):
     from ai_chem_input.provenance import canonical
     work = tmp_path/'elf-capture-example'
     work.mkdir()
@@ -227,13 +229,16 @@ def test_loader_replay_bound_to_private_capture(site,tmp_path,monkeypatch):
     monkeypatch.setattr(boundary,'protected_target',Path)
     library = '/lib64/libexample.so'
     def sample(role,installer=False):
+        assert not mpi_only or role != site.VASP
         return dict(operand=role,canonical=role,sha256='a'*64,
                     elf=dict(needed=[] if role == library else ['libexample.so']))
     monkeypatch.setattr(site,'sample_elf',sample)
     monkeypatch.chdir(tmp_path)
     captures = dict(allocation=scope,cache_sha256=cache['sha256'],probes={},inventory_sha256=sha256(canonical({})))
     review = dict(scratch_cwd=str(tmp_path),closures={})
-    for role in (site.MPI,site.VASP):
+    if mpi_only:
+        review['execution_scope'] = 'mpi-only'
+    for role in (site.MPI,) if mpi_only else (site.MPI,site.VASP):
         review['closures'][role] = {'libexample.so':dict(path=library,sha256='a'*64)}
         rec = dict(argv=[loader,'--list',role],cwd=str(tmp_path),returncode=0,
                    env=dict(LC_ALL='C',LD_DEBUG='libs',LD_LIBRARY_PATH=libs['post_script']))
@@ -247,6 +252,8 @@ def test_loader_replay_bound_to_private_capture(site,tmp_path,monkeypatch):
     (work/'captures.json').write_bytes(canonical(captures))
     plan = dict(diagnostic=dict(runtime=dict(loader={'path':loader})))
     result = site.node_evidence(plan,review,captures,'synthetic')
+    if mpi_only:
+        assert result['objects'].keys() == {site.MPI}
     assert result['mca_runtime'] == 'UNVERIFIED' and result['dispatch_allowed'] is False
     captures['probes'][site.MPI]['stdout'] = str(tmp_path/'different'/'mpirun.stdout')
     with pytest.raises(InputError,match='OPEN_D_CAPTURE_SCOPE'):
@@ -324,3 +331,95 @@ def test_dual_tags_only_on_reviewed_private_witness(site,tmp_path,monkeypatch):
             site.dynamic_tags(table(tags[0],(15,'RPATH','['+bad+']')),path,witness_digest=digest)
     with pytest.raises(InputError,match='OPEN_D_DYNAMIC_TAG'):
         site.dynamic_tags(table(*tags,(0x6ffeeeee,'unknown','0')),path,witness_digest=digest)
+
+
+@pytest.mark.parametrize('target,dependencies', [
+    ('/lib64/libc-2.12.so', ['ld-linux-x86-64.so.2']),
+    ('/bin/bash', ['libtinfo.so.5', 'libdl.so.2', 'libc.so.6']),
+])
+def test_centos6_prelink_preserves_needed_and_search_policy(site, target, dependencies):
+    metadata = [(0x6ffffdf5, 'GNU_PRELINKED', '2026-12-14T00:00:00'),
+                (0x6ffffdf8, 'CHECKSUM', '0x12345678')]
+    if target == '/bin/bash':
+        metadata += [(0x6ffffdf6, 'GNU_CONFLICTSZ', '48 (bytes)'),
+                     (0x6ffffdf7, 'GNU_LIBLISTSZ', '60 (bytes)'),
+                     (0x6ffffef8, 'GNU_CONFLICT', '0x400300'),
+                     (0x6ffffef9, 'GNU_LIBLIST', '0x400380')]
+    needed = [(1, 'NEEDED', f'Shared library: [{name}]') for name in dependencies]
+    assert site.dynamic_tags(table(*needed, *metadata), target) == dict(
+        needed=dependencies, search=[], scope='no object-local search tags')
+    for tag, code in [
+        ((0x6ffffdfa, 'UNKNOWN', '0x0'), 'OPEN_D_DYNAMIC_TAG'),
+        ((0x6ffffefc, 'AUDIT', '[unreviewed.so]'), 'OPEN_D_ELF_AUDIT_FILTER'),
+        ((15, 'RPATH', f'[{site.MPI_LIB}]'), 'OPEN_D_ELF_TAG_SET'),
+    ]:
+        with pytest.raises(InputError, match=code):
+            site.dynamic_tags(table(*needed, *metadata, tag), target)
+
+
+def test_prelink_tag_scope(site):
+    checksum = (0x6ffffdf8, 'CHECKSUM', '0x12345678')
+    conflict = (0x6ffffef8, 'GNU_CONFLICT', '0x400300')
+    with pytest.raises(InputError, match='OPEN_D_DYNAMIC_TAG:0x6ffffdf8'):
+        site.dynamic_tags(table(checksum), site.MPI_LIB+'/libexample.so')
+    with pytest.raises(InputError, match='OPEN_D_DYNAMIC_TAG:0x6ffffef8'):
+        site.dynamic_tags(table(conflict), '/lib64/libc-2.12.so')
+
+
+def test_prelinked_bash_requires_loader_dependency_closure(site, monkeypatch):
+    monkeypatch.setattr(boundary, 'protected_target', Path)
+    loader = '/lib64/ld-2.12.so'
+    bash = dict(elf=site.dynamic_tags(table(
+        (1, 'NEEDED', 'Shared library: [libc.so.6]'),
+        (0x6ffffef9, 'GNU_LIBLIST', '0x400380')), '/bin/bash'))
+    libc = dict(operand='/lib64/libc.so.6', elf=site.dynamic_tags(table(
+        (1, 'NEEDED', 'Shared library: [ld-linux-x86-64.so.2]'),
+        (0x6ffffdf8, 'CHECKSUM', '0x12345678')), '/lib64/libc-2.12.so'))
+    listing = b'libc.so.6 => /lib64/libc.so.6 (0x1)\n/lib64/ld-2.12.so (0x2)\n'
+    assert site.check_closure(listing, {'libc.so.6': libc}, bash, loader) == {
+        'libc.so.6': '/lib64/libc.so.6'}
+    with pytest.raises(InputError, match='OPEN_D_SITE_NEEDED:libc.so.6'):
+        site.check_closure(b'/lib64/ld-2.12.so (0x2)\n', {}, bash, loader)
+
+
+def test_cwd_metadata_crosses_hosts_but_local_identity_must_stay_stable(site,tmp_path,monkeypatch):
+    import json
+    cwd = tmp_path/'job'
+    cwd.mkdir(mode=0o700)
+    monkeypatch.chdir(cwd)
+    portable = site.cwd_metadata(str(cwd))
+    assert set(portable) == {'path','uid','gid','mode'}
+    entry = site.node_cwd(str(cwd),portable)
+    # Renaming and replacing the path retains portable metadata, but the
+    # process remains in the original directory until it explicitly moves.
+    cwd.rename(tmp_path/'moved')
+    cwd.mkdir(mode=0o700)
+    with pytest.raises(InputError,match='OPEN_D_CWD_CHANGED') as failure:
+        site.node_cwd(str(cwd),portable,entry)
+    detail = json.loads(failure.value.field)
+    assert detail['process_cwd'] == {'actual':str(tmp_path/'moved'),'expected':str(cwd)}
+    assert detail['path_inode']['actual'] != detail['path_inode']['expected']
+    monkeypatch.chdir(cwd)
+    assert site.node_cwd(str(cwd),portable)['identity'] != entry['identity']
+    with pytest.raises(InputError,match='OPEN_D_CWD_CHANGED') as failure:
+        site.node_cwd(str(cwd),portable,entry)
+    detail = json.loads(failure.value.field)
+    assert detail['local_inode']['expected'] == entry['identity'][1]
+    assert 'local_device' not in detail
+
+
+def test_cwd_rejects_symlink_and_reports_metadata_drift(site,tmp_path,monkeypatch):
+    import json
+    cwd = tmp_path/'job'
+    cwd.mkdir(mode=0o700)
+    monkeypatch.chdir(cwd)
+    original = site.cwd_metadata(str(cwd))
+    cwd.chmod(0o750)
+    with pytest.raises(InputError,match='OPEN_D_CWD_CHANGED') as failure:
+        site.node_cwd(str(cwd),original)
+    assert json.loads(failure.value.field)['path_mode'] == {'expected':0o700,'actual':0o750}
+    alias = tmp_path/'alias'
+    alias.symlink_to(cwd,target_is_directory=True)
+    with pytest.raises(InputError,match='OPEN_D_CWD_CHANGED') as failure:
+        site.cwd_metadata(str(alias))
+    assert 'canonical_path' in json.loads(failure.value.field)

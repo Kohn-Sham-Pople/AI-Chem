@@ -32,8 +32,12 @@ def process(pid,full=False):
     proc = Path('/proc')/str(pid)
     record = dict(identity(pid),exe=os.readlink(proc/'exe'),cwd=os.readlink(proc/'cwd'),
                   argv=os.fsdecode((proc/'cmdline').read_bytes()).rstrip('\0').split('\0'))
+    cwd = (proc/'cwd').stat()
+    record['cwd_identity'] = [cwd.st_dev,cwd.st_ino]
     initial = (proc/'environ').read_bytes().split(b'\0')
     record['library_path'] = [os.fsdecode(v.split(b'=',1)[1]) for v in initial if v.startswith(b'LD_LIBRARY_PATH=')]
+    record['mpi_rank'] = [os.fsdecode(v.split(b'=',1)[1]) for v in initial if v.startswith(b'OMPI_COMM_WORLD_RANK=')]
+    record['mpi_size'] = [os.fsdecode(v.split(b'=',1)[1]) for v in initial if v.startswith(b'OMPI_COMM_WORLD_SIZE=')]
     if full:
         record['maps'] = (proc/'maps').read_text()
         record['signals'] = [line for line in (proc/'status').read_text().splitlines() if line.startswith('Sig')]
@@ -53,13 +57,18 @@ def child(argv,env):
     return pid
 
 
-def terminate_owned(active,limit):
+def terminate_owned(active,limit,*,stopped=None):
     # A tracee stays waitable until reaped. Never signal a pid after its final wait.
     while active and time.monotonic() < limit:
         for pid in list(active):
             try:
                 if identity(pid) == active[pid]:
                     os.kill(pid,signal.SIGKILL)
+                    if pid == stopped:
+                        # The observer already consumed this stop. An exit-event
+                        # stop needs a resume before the final wait is available.
+                        trace(CONT,pid,signal.SIGKILL)
+                        stopped = None
             except (ProcessLookupError,FileNotFoundError):
                 pass
         for task in list(active):
@@ -91,16 +100,25 @@ def register_child(active,parent):
     return pid
 
 
-def observe(argv,env,deadline,record,validate_exec,ready=None):
+def observe(argv,env,deadline,record,validate_exec,ready=None,*,validate_maps=None):
     """Run in a single-threaded observer with no unrelated children."""
     root = child(argv,env)
     active = {root:identity(root)}
     newborn = {root}
     sent = set()
+    stopped = None
     record.update(root=active[root],execs=[],forks=[],waits=[],maps=[],signals=[],cleanup='PENDING')
+
+    def sample(pid):
+        evidence = process(pid,full=True)
+        record['maps'].append(evidence)
+        if validate_maps is not None:
+            validate_maps(evidence)
+
     try:
         while active:
             require(time.monotonic() < deadline,'MPI_TIMEOUT')
+            require(len(record['signals']) <= 4096 and len(record['execs']) <= 34,'MPI_TRACE_LIMIT')
             # Query only traced tasks. A newborn can stop before its parent's fork event.
             progress = False
             for task in list(active):
@@ -112,6 +130,7 @@ def observe(argv,env,deadline,record,validate_exec,ready=None):
                     record['waits'].append(dict(active.pop(pid),raw=status))
                     continue
                 require(os.WIFSTOPPED(status) and active[pid] == identity(pid),'MPI_TRACE_IDENTITY')
+                stopped = pid
                 event,signo = status >> 16,os.WSTOPSIG(status)
                 deliver = 0
                 if pid in newborn:
@@ -131,15 +150,16 @@ def observe(argv,env,deadline,record,validate_exec,ready=None):
                         # Sample the live launcher while ranks start, before MCA teardown.
                         launcher = record['execs'][1]['pid']
                         if launcher in active:
-                            record['maps'].append(process(launcher,full=True))
+                            sample(launcher)
                 elif event == EXIT:
                     # Stop before mm teardown. Thread exits may share the same image.
-                    record['maps'].append(process(pid,full=True))
+                    sample(pid)
                 else:
                     require(event == 0 and signo != signal.SIGSTOP,'MPI_TRACE_EVENT')
                     deliver = signo
                     record['signals'].append(dict(active[pid],signal=signo))
                 trace(CONT,pid,deliver)
+                stopped = None
             if ready and not sent:
                 targets = ready(record,active)
                 if targets:
@@ -153,5 +173,5 @@ def observe(argv,env,deadline,record,validate_exec,ready=None):
         record['cleanup'] = 'REAPED'
     finally:
         if active:
-            terminate_owned(active,time.monotonic()+10)
+            terminate_owned(active,time.monotonic()+10,stopped=stopped)
             record['cleanup'] = 'FORCED'

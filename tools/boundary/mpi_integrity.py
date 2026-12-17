@@ -33,9 +33,13 @@ def check_compiler(record,witness):
         require(record['binary_sha256'] == site.WITNESS_BINARY,'MPI_WITNESS_DIGEST',
                 f"expected={site.WITNESS_BINARY} observed={record['binary_sha256']}")
         site.check_witness_target(argv[6],record['binary_sha256'])
+        original_root = witness.parent.parent.with_name(site.MPI_ROOT)
+        origin = Path(argv[6]).parent.parent
+        reused = witness.parent.parent.name in (site.MPI_RECOVERY_ROOT,site.MPI_CWD_RECOVERY_ROOT,site.MPI_RUNTIME_RECOVERY_ROOT,site.MPI_SEARCH_RECOVERY_ROOT,site.MPI_RANK_RECOVERY_ROOT) and origin == original_root
         require(Path(argv[6]).parent.name.startswith('build-') and
-                Path(argv[6]).parent.parent == witness.parent.parent and
-                (witness.parent.name == 'bin' or str(witness) == argv[6]),'MPI_WITNESS_OUTPUT')
+                (reused or (origin == witness.parent.parent and
+                            (witness.parent.name == 'bin' or str(witness) == argv[6]))),
+                'MPI_WITNESS_OUTPUT')
 
 
 def verify_witness(review):
@@ -71,16 +75,16 @@ def verify_search_pins(review):
             'MPI_WITNESS_LINK')
 
 
-def snapshot(operand):
+def snapshot(operand, *, node_ownership=False):
     with site.operand_context(operand):
-        return _snapshot(operand)
+        return _snapshot(operand,node_ownership)
 
 
-def _snapshot(operand):
+def _snapshot(operand,node_ownership):
     target, rows = site.chain(operand)
     require(rows[-1]['kind'] == stat.S_IFREG, 'MPI_RUNTIME_FILE')
     if operand == site.VASP:
-        site.numeric_owner(rows)
+        site.numeric_owner(rows,node=node_ownership)
         require(target == operand and rows[-1]['mode'] == 0o755 and rows[-1]['gid'] == 0,
                 'MPI_VASP_IDENTITY')
     else:
@@ -103,10 +107,10 @@ def portable(record):
     return dict(record,components=site.portable_components(record['components']))
 
 
-def measure(pins):
+def measure(pins, *, node_ownership=False):
     records = {}
     for operand,pin in pins.items():
-        record = snapshot(operand)
+        record = snapshot(operand,node_ownership=True) if node_ownership else snapshot(operand)
         require(portable(record) == pin,'MPI_RUNTIME_CHANGED',
                 f"operand={operand} canonical={record['path']} changed=" +
                 ','.join(k for k,v in pin.items() if portable(record).get(k) != v))
@@ -141,20 +145,97 @@ def cache_candidates():
     return paths
 
 
-def inventory(witness, runtime, provenance):
+def external_components():
+    directory = Path(site.MPI_LIB)/'openmpi'
+    # An installation built without external components may omit pkglibdir.
+    parent, rows = site.chain(directory.parent)
+    site.ownership(rows, str(directory.parent), None)
+    require(parent == str(directory.parent) and rows[-1]['kind'] == stat.S_IFDIR,
+            'MPI_COMPONENT_DIRECTORY', str(directory))
+    try:
+        directory.lstat()
+    except FileNotFoundError:
+        return None, []
+    target, rows = site.chain(directory)
+    site.ownership(rows, str(directory), None)
+    require(target == str(directory) and rows[-1]['kind'] == stat.S_IFDIR,
+            'MPI_COMPONENT_DIRECTORY', str(directory))
+    entries = sorted(str(path) for path in directory.iterdir() if path.name.startswith('mca_'))
+    require(all(re.fullmatch(r'mca_[A-Za-z0-9_]+\.so', Path(path).name) for path in entries),
+            'MPI_COMPONENT_SET', repr(entries))
+    return str(directory), entries
+
+
+def component_symbols(pin):
+    path = pin['path']
+    with site.operand_context(path):
+        boundary.verify_pin(pin)
+        tool = boundary.protected_target('/usr/bin/readelf')
+        # -Ws works with the legacy binutils and includes local definitions
+        # when the library still has a regular symbol table.
+        result = subprocess.run([str(tool), '-Ws', path], env={'LC_ALL': 'C'}, cwd='/',
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+        require(result.returncode == 0 and not result.stderr, 'MPI_COMPONENT_SYMBOLS')
+        symbols = set()
+        for line in result.stdout.decode('ascii').splitlines():
+            fields = line.split()
+            if (len(fields) < 8 or not re.fullmatch(r'[0-9]+:', fields[0])
+                    or fields[3] != 'OBJECT' or not fields[6].isdigit()
+                    or not fields[2].isdigit() or int(fields[2]) == 0):
+                continue
+            name = fields[7].split('@', 1)[0]
+            if re.fullmatch(r'mca_(?!base_)[A-Za-z0-9]+_[A-Za-z0-9_]+_component', name):
+                symbols.add(name)
+        boundary.verify_pin(pin)
+    return sorted(symbols)
+
+
+def component_inventory(directory, external, closure):
+    builtin = {}
+    for library in ('libmpi', 'libopen-rte', 'libopen-pal'):
+        candidates = {pin['path']: pin for name, pin in closure.items()
+                      if re.fullmatch(re.escape(library) + r'\.so\.[0-9]+', name)
+                      and Path(pin['path']).parent == Path(site.MPI_LIB)}
+        require(len(candidates) <= 1, 'MPI_COMPONENT_LIBRARY', library)
+        if candidates:
+            pin = next(iter(candidates.values()))
+            builtin[library] = dict(pin, symbols=component_symbols(pin))
+        if not external:
+            require(builtin.get(library, {}).get('symbols'), 'MPI_COMPONENTS_MISSING', library)
+    return dict(directory=directory, external=external, builtin=builtin)
+
+
+def verify_components(review):
+    directory, paths = external_components()
+    expected = review['mca_inventory']
+    require(directory == expected['directory'] and set(paths) == expected['external'].keys(),
+            'MPI_COMPONENT_SET', repr(paths))
+    external = {}
+    for path in paths:
+        record = review['runtime_files'][path]
+        pin = dict(path=record['path'], sha256=record['sha256'])
+        boundary.verify_pin(pin)
+        external[path] = pin
+    actual = component_inventory(directory, external, review['component_closure'])
+    require(actual == expected, 'MPI_COMPONENT_EVIDENCE_CHANGED')
+    return actual
+
+
+def inventory(witness, runtime, provenance, *, production=False):
     """Propose unique master candidates. Actual loader choices must agree on the node."""
     cache = cache_candidates()
     records = {}
     edges = {}
     def add(name):
+        require(production or name != site.VASP,'MPI_EXECUTION_SCOPE',name)
         if name not in records:
-            rec = snapshot(name)
+            rec = snapshot(name,node_ownership=True) if name == site.VASP else snapshot(name)
             records[name] = portable(rec)
             if rec['path'] not in edges:
                 if 'elf' in rec:
                     edges[rec['path']] = rec['elf']['needed']
                 else:
-                    obj = site.sample_elf(name)
+                    obj = site.sample_elf(name,node_ownership=True) if name == site.VASP else site.sample_elf(name)
                     require(obj['canonical'] == rec['path'] and obj['sha256'] == rec['sha256'],
                             'MPI_RUNTIME_CHANGED',name)
                     edges[rec['path']] = obj['elf']['needed']
@@ -186,21 +267,24 @@ def inventory(witness, runtime, provenance):
             selected[name] = resolved[name]
             todo.extend(edges[selected[name]['path']])
         return selected
-    closures = {}
-    for role in (site.MPI,site.VASP):
-        closures[role] = closure(edges[add(role)['path']])
+    closures = {site.MPI:closure(edges[add(site.MPI)['path']])}
     check_compiler(provenance,witness)
     witness_elf = site.sample_elf(witness,witness_digest=provenance['binary_sha256'])['elf']
     witness_closure = closure(witness_elf['needed'])
     require(witness_closure.get('libmpi.so.12',{}).get('path') == site.MPI_LIB+'/libmpi.so.12.0.7',
             'MPI_WITNESS_LINK',str(witness))
+    if production:
+        closures[site.VASP] = closure(edges[add(site.VASP)['path']])
     for target in sorted(site.MPI_RPATH_OBJECTS):
         require(add(target)['path'] == target,'MPI_LIBRARY_CANONICAL',target)
         closure(edges[target])
-    plugins = sorted((Path(site.MPI_LIB)/'openmpi').glob('mca_*.so'))
-    require(plugins,'MPI_COMPONENTS_MISSING')
+    directory, plugins = external_components()
+    external = {}
     for path in plugins:
-        closure(edges[add(str(path))['path']])
+        record = add(path)
+        closure(edges[record['path']])
+        external[path] = dict(path=record['path'], sha256=record['sha256'])
+    mca_inventory = component_inventory(directory, external, resolved)
     for name in ('/bin/bash','/lib64/ld-linux-x86-64.so.2'):
         add(name)
     for pin in runtime['dependencies']['shell'].values():
@@ -210,21 +294,47 @@ def inventory(witness, runtime, provenance):
     pins = {rec['path']:rec['sha256'] for rec in records.values()}
     require(site.VASP not in (rec['path'] for rec in witness_closure.values()),'MPI_WITNESS_LINK')
     result = dict(runtime_files=records,closures=closures,witness_elf=witness_elf,witness_closure=witness_closure,
-                  component_closure=resolved,rank_map_pins=pins,
+                  component_closure=resolved,rank_map_pins=pins,mca_inventory=mca_inventory,
                   components={name:records[name]['components'] for name in closures})
     verify_search_pins(result)
     return result
 
 
-def verify_loaded(result,review,production=False):
-    """Check the observed executable and its selected startup DSOs, plus every late executable map."""
-    expected = dict(review['rank_map_pins'])
+def mpi_only(review):
+    require(review['execution_scope'] == 'mpi-only' and
+            review['closures'].keys() == {site.MPI} and review['components'].keys() == {site.MPI}
+            and site.VASP not in review['runtime_files'] and site.VASP not in review['rank_map_pins']
+            and all(record['path'] != site.VASP for record in review['runtime_files'].values()),
+            'MPI_EXECUTION_SCOPE')
+
+
+def mapping_pins(review,production=False):
+    pins = dict(review['rank_map_pins'])
     if not production:
-        expected.pop(site.VASP)
-        expected[review['witness']['path']] = review['witness']['sha256']
+        pins.pop(site.VASP,None)
+        pins[review['witness']['path']] = review['witness']['sha256']
+    return pins
+
+
+def verify_loaded(result,review,production=False,*,node_verified=None):
+    """Check the observed executable and its selected startup DSOs, plus every late executable map."""
+    expected = mapping_pins(review,production)
     verified = {}
+    by_path = {}
     for event in result:
-        actual = verify_maps(event['maps'].encode('ascii'),expected,verified)
+        raw = event['maps'].encode('ascii')
+        if node_verified is None:
+            actual = verify_maps(raw,expected,verified)
+        else:
+            # Offline replay compares only retained observations from the
+            # execution node. The master's device/inode numbers are unrelated.
+            actual = {}
+            for name,identity in mapped_files(raw).items():
+                require(name in expected,'MPI_UNKNOWN_MAPPING',name)
+                actual[name] = dict(identity=list(identity),sha256=expected[name])
+        if not production or review.get("execution_scope") == "production":
+            for name,pin in actual.items():
+                require(by_path.setdefault(name,pin) == pin,'MPI_MAPPING_CHANGED',name)
         executable = event['exe']
         require(executable in actual,'MPI_MISSING_EXECUTABLE')
         if executable == site.ORTERUN:
@@ -239,6 +349,9 @@ def verify_loaded(result,review,production=False):
             require(False,'MPI_UNEXPECTED_EXEC')
         missing = sorted(pin['path'] for pin in closure.values() if pin['path'] not in actual)
         require(not missing,'MPI_RUNTIME_CLOSURE',f'operand={executable} missing={missing}')
+    if node_verified is not None:
+        require(by_path == node_verified,'MPI_MAPPING_REPLAY')
+    return by_path
 
 
 def production_integrity(review,before,rank_images,launcher):
@@ -249,9 +362,9 @@ def production_integrity(review,before,rank_images,launcher):
             and len({row['pid'] for row in rank_images}) == 32 and
             all(row['exe'] == site.VASP and row['start_ticks'] > 0 for row in rank_images),
             'MPI_PRODUCTION_SCOPE')
-    require(before == measure(review['runtime_files']),'MPI_RUNTIME_CHANGED')
+    require(before == measure(review['runtime_files'],node_ownership=True),'MPI_RUNTIME_CHANGED')
     for role,target in ((site.MPI,site.ORTERUN),(site.VASP,site.VASP)):
         require(before[role]['sha256'] == review['rank_map_pins'][target] == site.SITE_HASH[target]
                 and review['closures'][role],'MPI_PRODUCTION_PINS')
     verify_loaded([launcher,*rank_images],review,production=True)
-    return dict(integrity='OBSERVED_AT_SAMPLES',risk=site.numeric_owner(before[site.VASP]['components']),**site.STRICT)
+    return dict(integrity='OBSERVED_AT_SAMPLES',risk=site.numeric_owner(before[site.VASP]['components'],node=True),**site.STRICT)
