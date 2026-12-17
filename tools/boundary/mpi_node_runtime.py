@@ -55,6 +55,12 @@ def pin_for_observation(operand, master, actual, historical):
     path = actual['path']
     require(path == master['path'] and actual['components'][-1]['path'] == path,'MPI_NODE_CANONICAL',
             f'{operand} expected={master["path"]} observed={path}')
+    if operand == site.VASP:
+        site.numeric_owner(actual['components'],node=True)
+        require(path == site.VASP and actual['sha256'] == site.SITE_HASH[path] == master['sha256']
+                and actual['components'][-1]['mode'] == 0o755 and actual['components'][-1]['gid'] == 0
+                and actual['components'][-1]['kind'] == stat.S_IFREG,'MPI_VASP_IDENTITY')
+        return 'fixed_artifact'
     if not system_path(path):
         require(integrity.portable(actual) == master,'MPI_FIXED_RUNTIME_CHANGED',operand)
         if path in historical:
@@ -89,6 +95,10 @@ def node_view(release, observed, classes, historical):
                   closures={role:rebind(pins) for role,pins in release['closures'].items()},
                   witness_closure=rebind(release['witness_closure']),bash_closure=rebind(release['bash_closure']))
     require(result['bash_closure'] == release['bash_closure'],'MPI_NODE_HISTORY_BINDING')
+    if production(release):
+        require(release['version'] == 7 and release['role_paths'] == site.role_paths()
+                and release['accepted_node_pins'] and all(result['rank_map_pins'].get(k) == v
+                for k,v in release['accepted_node_pins'].items()),'PILOT_NODE_PINS')
     if release.get('version') == 6:
         require(release['role_paths'] == site.role_paths(),'MPI_ROLE_POLICY')
         if release.get('prior_failure',{}).get('job') == '40050':
@@ -106,7 +116,11 @@ def verify_loader_cache(release):
 
 
 def sample_fixed_elf(operand, pin):
-    obj = site.pinned_dependency(operand,pin)
+    if operand == site.VASP:
+        obj = site.sample_elf(operand,node_ownership=True)
+        require(obj['canonical'] == site.VASP and obj['sha256'] == pin['sha256'],'MPI_VASP_IDENTITY')
+    else:
+        obj = site.pinned_dependency(operand,pin)
     return obj['elf']['needed']
 
 
@@ -186,7 +200,7 @@ def verify_probe(probe, expected, target, library_path, search, *, archived=Fals
     require(loader in (LOADER_PATH,'/lib64/'+LOADER_ALIAS) and
             names.keys() == expected.keys() == probe['selected'].keys(),'MPI_NODE_LOADER_SET',target)
     embedded = [] if target == '/bin/bash' else search['scope']['embedded']
-    role = 'bash' if target == '/bin/bash' else 'launcher' if target == site.MPI else 'witness'
+    role = 'bash' if target == '/bin/bash' else 'launcher' if target == site.MPI else 'vasp' if target == site.VASP else 'witness'
     scope = site.search_scope({role:library_path},embedded,archived=archived)
     directories = set(site.search_directories(scope,archived=archived))
     cache = {entry['spelling'] for entry in search['cache']}
@@ -262,8 +276,35 @@ def probe_loader(target, library_path, expected, deadline, probe, search):
     probe['verified'] = True
 
 
+def production(release):
+    return release.get('execution_scope') == 'production'
+
+
+def loader_roots(release,edges):
+    roots = dict(bash=edges['/bin/bash'],launcher=edges[site.ORTERUN])
+    if production(release):
+        roots['vasp'] = edges[site.VASP]
+    else:
+        roots['witness'] = release['witness_elf']['needed']
+    return roots
+
+
+def apply_specs(view,specs):
+    view['closures'][site.MPI] = specs['launcher']
+    if production(view):
+        require(specs['vasp'] == view['closures'][site.VASP] and
+                specs['vasp'].get('libmpi.so.12',{}).get('path') == site.MPI_LIB+'/libmpi.so.12.0.7',
+                'PILOT_VASP_CLOSURE')
+    else:
+        view['witness_closure'] = specs['witness']
+    return view
+
+
 def targets(release, *, archived=False):
     paths = site.role_paths(archived=archived)
+    if production(release):
+        return dict(bash=('/bin/bash',paths['bash']),vasp=(site.VASP,paths['witness']),
+                    launcher=(site.MPI,paths['launcher']))
     return dict(bash=('/bin/bash',paths['bash']),witness=(release['witness']['path'],paths['witness']),
                 launcher=(site.MPI,paths['launcher']))
 
@@ -290,7 +331,8 @@ def preflight(release,scope,deadline,report,check_paths):
     observed,classes,edges = (report[key] for key in ('runtime_files','classes','needed_by_path'))
     historical = check('archive',historical_pins,release)
     check('MCA user paths',check_paths)
-    check('witness',integrity.verify_witness,release)
+    if not production(release):
+        check('witness',integrity.verify_witness,release)
     for pin in (release['runtime']['loader'],release['runtime']['shell']):
         check(pin['path'],boundary.verify_pin,pin)
     check(CACHE,verify_loader_cache,release)
@@ -301,7 +343,7 @@ def preflight(release,scope,deadline,report,check_paths):
                     'MPI_NODE_PROTECTED_PATH',operand)
         check(path,protected,path)
     for operand,master in release['runtime_files'].items():
-        record = check(operand,integrity.snapshot,operand)
+        record = check(operand,integrity.snapshot,operand,**({'node_ownership':True} if operand == site.VASP else {}))
         if record is None:
             continue
         observed[operand] = record
@@ -327,8 +369,7 @@ def preflight(release,scope,deadline,report,check_paths):
     if admitted is not None:
         for path,needed in edges.items():
             check(path,closure,needed,edges,admitted)
-        roots = dict(bash=edges.get('/bin/bash',[]),witness=release['witness_elf']['needed'],
-                     launcher=edges.get(site.ORTERUN,[]))
+        roots = check('roots',loader_roots,release,edges) or {}
         report['roots'] = roots
         specs = {name:check(name,closure,needed,edges,admitted) for name,needed in roots.items()}
     if admitted is not None:
@@ -343,7 +384,7 @@ def preflight(release,scope,deadline,report,check_paths):
                                            scope=scope_policy,on_error=problem)
     if view is not None and admitted is not None:
         report['potential_dependencies'] = admitted
-        if specs['bash'] is not None and specs['bash'] != view['bash_closure']:
+        if specs.get('bash') is not None and specs['bash'] != view['bash_closure']:
             problem('bash',InputError('MPI_NODE_BASH_CLOSURE'))
         if not issues:
             for name,(target,library_path) in targets(release).items():
@@ -354,9 +395,7 @@ def preflight(release,scope,deadline,report,check_paths):
     if not report['startup'] and issues:
         report['loader_probes'] = 'BLOCKED_BY_PREFLIGHT_DISCREPANCIES'
     require(not issues and view is not None,'MPI_NODE_PREFLIGHT',str(len(issues)))
-    view['closures'][site.MPI] = specs['launcher']
-    view['witness_closure'] = specs['witness']
-    return view
+    return apply_specs(view,specs)
 
 
 def replay(release,report,scope, *, archived=False):
@@ -373,7 +412,7 @@ def replay(release,report,scope, *, archived=False):
             report['system_elf'].keys() == {path for path in edges if system_path(path)} and
             all(obj['needed'] == edges[path] for path,obj in report['system_elf'].items()),
             'MPI_NODE_PREFLIGHT_REPLAY')
-    roots = dict(bash=edges['/bin/bash'],launcher=edges[site.ORTERUN],witness=release['witness_elf']['needed'])
+    roots = loader_roots(release,edges)
     specs = loader_specs(view,edges,roots)
     require(specs['bash'] == view['bash_closure'] and roots == report['roots'],'MPI_NODE_PREFLIGHT_REPLAY')
     search = report['candidate_search']
@@ -383,6 +422,4 @@ def replay(release,report,scope, *, archived=False):
         require(probe.get('verified') is True,'MPI_NODE_LOADER_PROBE',name)
         verify_probe(probe,specs[name],target,library_path,search,archived=archived)
     require(report['rtkaio_selection'] == rtkaio_selection(search,report['startup']),'OPEN_D_SEARCH_REPLAY')
-    view['closures'][site.MPI] = specs['launcher']
-    view['witness_closure'] = specs['witness']
-    return view
+    return apply_specs(view,specs)

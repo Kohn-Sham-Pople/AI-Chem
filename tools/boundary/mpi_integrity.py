@@ -221,21 +221,21 @@ def verify_components(review):
     return actual
 
 
-def inventory(witness, runtime, provenance):
+def inventory(witness, runtime, provenance, *, production=False):
     """Propose unique master candidates. Actual loader choices must agree on the node."""
     cache = cache_candidates()
     records = {}
     edges = {}
     def add(name):
-        require(name != site.VASP,'MPI_EXECUTION_SCOPE',name)
+        require(production or name != site.VASP,'MPI_EXECUTION_SCOPE',name)
         if name not in records:
-            rec = snapshot(name)
+            rec = snapshot(name,node_ownership=True) if name == site.VASP else snapshot(name)
             records[name] = portable(rec)
             if rec['path'] not in edges:
                 if 'elf' in rec:
                     edges[rec['path']] = rec['elf']['needed']
                 else:
-                    obj = site.sample_elf(name)
+                    obj = site.sample_elf(name,node_ownership=True) if name == site.VASP else site.sample_elf(name)
                     require(obj['canonical'] == rec['path'] and obj['sha256'] == rec['sha256'],
                             'MPI_RUNTIME_CHANGED',name)
                     edges[rec['path']] = obj['elf']['needed']
@@ -273,6 +273,8 @@ def inventory(witness, runtime, provenance):
     witness_closure = closure(witness_elf['needed'])
     require(witness_closure.get('libmpi.so.12',{}).get('path') == site.MPI_LIB+'/libmpi.so.12.0.7',
             'MPI_WITNESS_LINK',str(witness))
+    if production:
+        closures[site.VASP] = closure(edges[add(site.VASP)['path']])
     for target in sorted(site.MPI_RPATH_OBJECTS):
         require(add(target)['path'] == target,'MPI_LIBRARY_CANONICAL',target)
         closure(edges[target])
@@ -330,7 +332,7 @@ def verify_loaded(result,review,production=False,*,node_verified=None):
             for name,identity in mapped_files(raw).items():
                 require(name in expected,'MPI_UNKNOWN_MAPPING',name)
                 actual[name] = dict(identity=list(identity),sha256=expected[name])
-        if not production:
+        if not production or review.get("execution_scope") == "production":
             for name,pin in actual.items():
                 require(by_path.setdefault(name,pin) == pin,'MPI_MAPPING_CHANGED',name)
         executable = event['exe']

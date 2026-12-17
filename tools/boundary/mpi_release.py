@@ -155,10 +155,10 @@ print(json.dumps(sorted(files)))
     return pins
 
 
-def header(root,python,pins,token=TOKEN):
+def header(root,python,pins,token=TOKEN,*,pilot_cwd=None):
     source = root/'bin/src'
-    values = dict(job_cwd=str(root),python=python,token=token,manifest=str(root/'mpi-release.json'),
-                  supervisor=str(source/'mpi_supervisor.py'),source=str(source),
+    values = dict(job_cwd=str(pilot_cwd or root),python=python,token=token,manifest=str(root/'mpi-release.json'),
+                  supervisor=str(source/('pilot_node.py' if pilot_cwd else 'mpi_supervisor.py')),source=str(source),
                   preload_path='',preload_digest='',cache_digest='',config_digest='')
     lines = ['static const uid_t job_uid = 1078;']
     lines.extend('static char '+name+'[] = '+json.dumps(value)+';' for name,value in values.items())
@@ -207,25 +207,36 @@ def verify_reused_runtime(build_record,prior):
                 'MPI_RECOVERY_RUNTIME_CHANGED', key)
 
 
-def build(policy,runtime,root,token,prior=None):
+def build(policy,runtime,root,token,prior=None,*,pilot_cwd=None):
     stage = Path(tempfile.mkdtemp(dir=root,prefix='build-'))
     src = private_dir(stage/'src')
-    for name,path in sources().items():
+    files = sources()
+    if pilot_cwd:
+        files['pilot_node.py'] = TOOLS/'pilot_node.py'
+    for name,path in files.items():
         dest = src/name
         private_dir(dest.parent)
         f.save(dest,read_small(path))
     python = runtime['python']['path']
     boundary.verify_pin(runtime['python'],owners=(0,1078))
     pins = python_pins(python,src,policy)
-    for name in sources():
+    for name in files:
         pins[str(root/'bin/src'/name)] = inspect(src/name)['sha256']
-    f.save(stage/'mpi_release.h',header(root,python,pins,token))
+    f.save(stage/'mpi_release.h',header(root,python,pins,token,pilot_cwd=pilot_cwd))
     static = Path.home()/'apps/glibc-static-2.12-1.209.el6/usr/lib64'
     require(static.is_dir(),'MPI_STATIC_LIBRARIES')
     entry = stage/'rehearsal-entry'
     subprocess.run(['cc','-std=c99','-Wall','-Wextra','-Werror','-static','-L'+str(static),'-I'+str(stage),
                     str(TOOLS/'mpi_entry.c'),'-o',str(entry)],env=dict(os.environ,LIBRARY_PATH=str(static)),check=True)
     boundary.elf_interpreter(entry,static=True)
+    if pilot_cwd:
+        result = dict(entry=dict(path=str(root/'bin/rehearsal-entry'),sha256=inspect(entry)['sha256']),
+                      python_pins=pins)
+        f.save(stage/'build.json',canonical(result))
+        require(not os.path.lexists(root/'bin'),'MPI_BUILD_EXISTS')
+        stage.rename(root/'bin')
+        fsync_dir(root)
+        return
     witness = stage/'mpi-witness'
     if prior is None:
         with site.operand_context(witness):
@@ -317,7 +328,7 @@ def spec_for(profile,release,*,recovery=None):
     return command(profile,'qsub',root,argv[1:])
 
 
-def collect(profile,release,spec):
+def collect(profile,release,spec,*,audit=None):
     root = Path(release['scratch_cwd'])
     token = release['token']
     draft_sha = release['draft_sha256']
@@ -333,7 +344,8 @@ def collect(profile,release,spec):
     require(job.isdecimal() and job not in (*site.JOBS,JOB,CWD_JOB,RUNTIME_JOB,SEARCH_JOB,RANK_JOB)
             and read_small(root/(leg+'.qsub.stdout')).strip() == job.encode()
             and not read_small(root/(leg+'.qsub.stderr')).strip(),'MPI_COLLECTION_ID')
-    audit = Path(tempfile.mkdtemp(dir=root,prefix='collection-'))
+    if audit is None:
+        audit = Path(tempfile.mkdtemp(dir=root,prefix='collection-'))
     diag.verify_absent(profile,audit,job,token)
     acct = diag.accounting(diag.query(profile,audit,'qacct',['-j',job],'qacct'),profile,job,token)
     result = loads(read_small(root/'mpi-result.json'))

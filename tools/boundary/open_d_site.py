@@ -100,7 +100,7 @@ def role_paths(*, archived=False):
 
 
 def check_library_path(role,pid,actual):
-    expected = role_paths()[role]
+    expected = role_paths()['witness' if role == 'vasp' else role]
     require(actual == [expected],'MPI_LIBRARY_ENVIRONMENT',
             json.dumps(dict(role=role,pid=pid,expected=[expected],actual=actual),sort_keys=True))
 
@@ -638,7 +638,7 @@ def search_scope(library_paths=None, embedded=None, *, archived=False):
         embedded = [MPI_LIB]
     require(set(embedded) <= {MPI_LIB},'OPEN_D_ELF_SEARCH_DIRECTORY')
     for role,value in library_paths.items():
-        require(role in policy and value == policy[role],'OPEN_D_LIBRARY_TAIL',role)
+        require(value == policy.get('witness' if role == 'vasp' else role) and isinstance(value,str),'OPEN_D_LIBRARY_TAIL',role)
     return dict(library_paths=dict(library_paths),embedded=sorted(set(embedded)),defaults=list(SYSTEM_SEARCH_DIRS),
                 hwcap=list(LEGACY_HWCAP_SUFFIXES))
 
@@ -926,7 +926,7 @@ def rank_evidence(plan, review, captures, token, *, node_map_pins=None):
                 independent_termination='SEPARATE_WAIT_RECEIPTS_REQUIRED',**STRICT)
 
 
-def reconcile(profile,root,*,recovery=False,collect=False,cwd_recovery=False,runtime_recovery=False,search_recovery=False,rank_recovery=False):
+def reconcile(profile,root,*,recovery=False,collect=False,cwd_recovery=False,runtime_recovery=False,search_recovery=False,rank_recovery=False,pilot=False):
     """Caller holds the shared lock. A terminal scheduler job retains its acceptance decision."""
     from ai_chem_input.paths import private_dir
     from ai_chem_input.submission import field
@@ -935,7 +935,8 @@ def reconcile(profile,root,*,recovery=False,collect=False,cwd_recovery=False,run
     prior_mpi_legs = set()
     for enabled,leg in ((recovery,field.MPI_RECOVERY_LEG),(cwd_recovery,field.MPI_CWD_RECOVERY_LEG),
                         (runtime_recovery,field.MPI_RUNTIME_RECOVERY_LEG),(search_recovery,field.MPI_SEARCH_RECOVERY_LEG),
-                        (rank_recovery,field.MPI_RANK_RECOVERY_LEG)):
+                        (rank_recovery,field.MPI_RANK_RECOVERY_LEG),
+                        (pilot,field.PILOT_LEG)):
         if enabled:
             prior_mpi_legs.add(active_leg)
             active_leg = leg

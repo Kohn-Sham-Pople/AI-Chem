@@ -1,5 +1,7 @@
 # node134 user-space runtime integrity and MPI rehearsal release v6
 
+**Historical procedure.** Job 40051 completed the MPI witness rehearsal. Use the [production pilot preparation](open_d_pilot.md) for the next step. Do not repeat these diagnostics.
+
 **Stop at the unarmed plan.** This operation stages one non-scientific rehearsal for the existing open_d_v1 review of CaCu(SeO3)2, calculation `ac13_d_fm01`, stage `s01_e6`. Scientific dispatch remains PENDING.
 
 ## Recovering from Job 40050

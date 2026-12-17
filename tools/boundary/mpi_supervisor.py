@@ -31,6 +31,7 @@ def save(path,record):
 
 def fixed_environment(env,release,node_cwd):
     root = release['scratch_cwd']
+    logs = release.get('evidence_root',root)
     tmp = env['TMPDIR']
     expected = dict(release['fixed_environment'])
     for key in ('SGE_O_WORKDIR','SGE_CWD_PATH'):
@@ -43,19 +44,19 @@ def fixed_environment(env,release,node_cwd):
     expected.update(JOB_ID=job,JOB_NAME=name,TMPDIR=tmp,QUEUE='all.q',PE='mpi_32',NSLOTS='32',
                     NHOSTS='1',NQUEUES='1',SGE_TASK_ID='undefined',PE_HOSTFILE=str(spool/'pe_hostfile'),
                     SGE_ROOT=runtime['cluster_root'],SGE_CELL=runtime['cell'],ARC=runtime['arch'],
-                    AI_CHEM_RUN_TOKEN=release['token'],AI_CHEM_MANIFEST_SHA256=release['draft_sha256'],
+                    AI_CHEM_RUN_TOKEN=release['token'],AI_CHEM_MANIFEST_SHA256=release.get('manifest_sha256',release['draft_sha256']),
                     PATH=tmp+':'+job_path_value(release))
     if runtime['library_path']:
         expected['LD_LIBRARY_PATH'] = ':'.join(runtime['library_path'])
     for key,value in dict(TMP=tmp,REQUEST=name,REQNAME=name,SGE_JOB_SPOOL_DIR=str(spool),
                           HOSTNAME='node134',PWD=root,JOB_SCRIPT=release['entry']['path'],
-                          SGE_STDOUT_PATH=root+'/joined.log',SGE_STDERR_PATH=root+'/joined.log').items():
+                          SGE_STDOUT_PATH=logs+'/joined.log',SGE_STDERR_PATH=logs+'/joined.log').items():
         if key in env:
             expected[key] = value
     if env.get('SGE_STDERR_PATH') == root+'/'+name+'.e'+job:
         expected['SGE_STDERR_PATH'] = env['SGE_STDERR_PATH']
     if expected != env:
-        save(Path(root)/'mpi-environment-diff.json',boundary.environment_difference(expected,env))
+        save(Path(logs)/'mpi-environment-diff.json',boundary.environment_difference(expected,env))
     require(expected == env and env['SHELL'] == '/bin/csh','MPI_FIXED_ENVIRONMENT')
     require(not any(k.startswith(('OMPI_MCA_','OPAL_','ORTE_','PMIX_')) for k in env),'MPI_OVERRIDE')
     bash = dict(env,LD_LIBRARY_PATH=site.role_paths()['bash'])

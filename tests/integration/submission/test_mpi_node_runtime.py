@@ -212,3 +212,38 @@ def test_successor_requires_the_same_node_pins(node):
     with pytest.raises(InputError,match='MPI_NODE_PREFLIGHT'):
         runtime.preflight(node.release,node.scope,time.monotonic()+20,failed,lambda:None)
     assert 'MPI_PRIOR_NODE_PINS' in {issue['code'] for issue in failed['issues']}
+
+
+def test_production_preflight_and_replay_use_actual_vasp_node(node,monkeypatch):
+    n = node.runtime
+    site = n.site
+    r = node.release
+    old = n.preflight(r,node.scope,time.monotonic()+20,dict(issues=[]),lambda:None)
+    r.update(version=7,execution_scope='production',role_paths=site.role_paths(),
+             accepted_node_pins=old['rank_map_pins'])
+    def vasp(uid):
+        rows = [dict(uid=uid,gid=100,kind=stat.S_IFDIR,mode=0o755,effective_writable=False,path=path)
+                for path in site.INSTALLER_DIRS]
+        rows.append(dict(uid=0,gid=0,kind=stat.S_IFREG,mode=0o755,effective_writable=False,path=site.VASP))
+        return dict(path=site.VASP,components=rows,sha256=site.SITE_HASH[site.VASP])
+    r['runtime_files'][site.VASP] = vasp(521)
+    r['closures'][site.VASP] = dict(r['witness_closure'])
+    snapshot = n.integrity.snapshot
+    def measure(operand,*,node_ownership=False):
+        if operand == site.VASP:
+            assert node_ownership
+            return vasp(822)
+        return snapshot(operand)
+    monkeypatch.setattr(n.integrity,'snapshot',measure)
+    monkeypatch.setattr(n.integrity,'verify_witness',lambda _:pytest.fail('production ran witness check'))
+    node.needed[site.VASP] = ['libmpi.so.12']
+    report = dict(issues=[])
+    view = n.preflight(r,node.scope,time.monotonic()+20,report,lambda:None)
+    assert set(report['startup']) == {'bash','launcher','vasp'}
+    assert report['startup']['vasp']['library_path'] == site.role_paths()['witness']
+    assert view['runtime_files'][site.VASP]['components'][0]['uid'] == 822
+    assert view['closures'][site.VASP]['libc.so.6']['sha256'] == node.node_hashes[node.libc]
+    assert n.replay(r,report,node.scope) == view
+    report['startup']['vasp']['library_path'] = site.role_paths()['launcher']
+    with pytest.raises(InputError,match='MPI_NODE_LOADER_PROBE'):
+        n.replay(r,report,node.scope)

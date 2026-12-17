@@ -36,6 +36,8 @@ def process(pid,full=False):
     record['cwd_identity'] = [cwd.st_dev,cwd.st_ino]
     initial = (proc/'environ').read_bytes().split(b'\0')
     record['library_path'] = [os.fsdecode(v.split(b'=',1)[1]) for v in initial if v.startswith(b'LD_LIBRARY_PATH=')]
+    record['mpi_rank'] = [os.fsdecode(v.split(b'=',1)[1]) for v in initial if v.startswith(b'OMPI_COMM_WORLD_RANK=')]
+    record['mpi_size'] = [os.fsdecode(v.split(b'=',1)[1]) for v in initial if v.startswith(b'OMPI_COMM_WORLD_SIZE=')]
     if full:
         record['maps'] = (proc/'maps').read_text()
         record['signals'] = [line for line in (proc/'status').read_text().splitlines() if line.startswith('Sig')]
@@ -116,6 +118,7 @@ def observe(argv,env,deadline,record,validate_exec,ready=None,*,validate_maps=No
     try:
         while active:
             require(time.monotonic() < deadline,'MPI_TIMEOUT')
+            require(len(record['signals']) <= 4096 and len(record['execs']) <= 34,'MPI_TRACE_LIMIT')
             # Query only traced tasks. A newborn can stop before its parent's fork event.
             progress = False
             for task in list(active):
