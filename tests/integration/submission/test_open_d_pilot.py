@@ -322,13 +322,15 @@ def test_unarmed_import_recovery_only(pilot,monkeypatch,tmp_path,blocked):
         return dict(python_pins=legacy if (root/'bin/build.json').read_bytes()==b'old' else complete),complete,{}
     monkeypatch.setattr(pilot,'check_build',check)
     monkeypatch.setattr(pilot.mpi,'python_pins',lambda *a:legacy)
+    monkeypatch.setattr(pilot.boundary,'verify_pin',lambda pin,owners:None)
     def build(policy,runtime,root,t,pilot_cwd):
         assert t==token
         (root/'bin').mkdir()
         (root/'bin/build.json').write_bytes(b'new')
     monkeypatch.setattr(pilot.mpi,'build',build)
     def deploy():
-        return pilot.deployment(tmp_path,profile,dict(cwd='/bundle'),dict(python=dict(path='/private/python')),
+        return pilot.deployment(tmp_path,profile,dict(cwd='/bundle'),
+                                dict(python=dict(path='/private/python',sha256='b'*64),bootstrap_files=[]),
                                 dict(runtime={}),token)
     if blocked:
         with pytest.raises(InputError):
@@ -372,3 +374,85 @@ def test_execution_node_rejects_drifted_cache_and_library(pilot,monkeypatch,tmp_
                                                       mode=0o755,effective_writable=False)])
     with pytest.raises(InputError,match='MPI_NODE_HISTORICAL_CHANGED'):
         n.pin_for_observation(lib,actual,actual,{lib:'b'*64})
+
+
+@pytest.mark.parametrize('fault,error',[
+    (None,None),('removed','PILOT_IMPORT_CHANGED'),('changed','PILOT_IMPORT_CHANGED'),
+    ('legacy_removed','PILOT_REBUILD_SCOPE'),('legacy_changed','PILOT_REBUILD_SCOPE'),
+    ('legacy_extra','PILOT_REBUILD_SCOPE'),('unsafe','BOUNDARY_WRITABLE_PATH'),
+    ('unknown_system','PILOT_NODE_PIN_UNKNOWN'),('fence','FIELD_ALREADY_ARMED'),
+    ('published','PILOT_REBUILD_SCOPE'),('incomplete_rebuild','PILOT_IMPORT_CHANGED')])
+def test_pilot_bootlocale_expansion(pilot,tmp_path,monkeypatch,fault,error):
+    root = tmp_path
+    profile = dict(roots={'lock':str(root)})
+    token = 'c'*32
+    python = '/private/apps/python39/bin/python3.9'
+    lib = '/private/apps/python39/lib/python3.9/'
+    cache = '/etc/ld.so.cache'
+    policy = dict(python=dict(path=python,sha256='a'*64),
+                  bootstrap_files=[dict(path=cache,sha256='b'*64)])
+    original = {python:'a'*64,cache:'b'*64}
+    original.update({lib+str(i)+'.py':'c'*64 for i in range(285)})
+    additions = {lib+'_bootlocale.py':'d'*64,lib+'__pycache__/_bootlocale.cpython-39.pyc':'e'*64}
+    complete = dict(original,**additions)
+    assert (len(original),len(complete)) == (287,289)
+    legacy,production = complete.copy(),complete.copy()
+    key = lib+'0.py'
+    if fault == 'removed':
+        del production[key]
+    if fault == 'changed':
+        production[key] = 'f'*64
+    if fault == 'legacy_removed':
+        del legacy[key]
+    if fault == 'legacy_changed':
+        legacy[key] = 'f'*64
+    if fault == 'legacy_extra':
+        legacy[lib+'other.py'] = 'f'*64
+    if fault == 'unknown_system':
+        production['/lib64/new.so'] = 'f'*64
+    if fault == 'published':
+        (root/'mpi-release.json').write_bytes(b'published')
+    if fault == 'fence':
+        field.fence_path(profile,pilot.LEG).write_bytes(b'armed')
+    monkeypatch.setattr(pilot.mpi,'sources',lambda:{})
+    monkeypatch.setattr(pilot.mpi,'python_pins',lambda *a,**kw:production if kw else legacy)
+    checked = []
+    def verify(pin,owners):
+        assert pin['path'] != cache and owners == (0,1078)
+        checked.append(pin['path'])
+        if fault == 'unsafe' and pin['path'] in additions:
+            raise InputError('BOUNDARY_WRITABLE_PATH')
+        return Path(pin['path'])
+    monkeypatch.setattr(pilot.boundary,'verify_pin',verify)
+    monkeypatch.setattr(pilot.boundary,'elf_interpreter',lambda path,static:None)
+    def write_build(pins):
+        staged = root/'bin/src/pilot_node.py'
+        staged.parent.mkdir(parents=True)
+        staged.write_bytes((pilot.mpi.TOOLS/staged.name).read_bytes())
+        pins = dict(pins,**{str(staged):inspect(staged)['sha256']})
+        entry = dict(path=str(root/'bin/rehearsal-entry'),sha256='1'*64)
+        (root/'bin/build.json').write_bytes(canonical(dict(python_pins=pins,entry=entry)))
+        (root/'bin/mpi_release.h').write_bytes(pilot.mpi.header(root,python,pins,token,pilot_cwd='/bundle'))
+    write_build(original)
+    before = (root/'bin/build.json').read_bytes()
+    def build(policy,runtime,path,t,pilot_cwd):
+        assert t == token and path == root and pilot_cwd == '/bundle'
+        assert additions.keys() <= set(checked)
+        write_build(original if fault == 'incomplete_rebuild' else complete)
+    monkeypatch.setattr(pilot.mpi,'build',build)
+    def recover():
+        return pilot.deployment(root,profile,dict(cwd='/bundle'),policy,
+                                dict(runtime=dict(python=policy['python'])),token)
+    archive = root/'archive-before-pilot-imports/bin/build.json'
+    if error:
+        with pytest.raises(InputError,match=error):
+            recover()
+        if fault != 'incomplete_rebuild':
+            assert not archive.parent.parent.exists() and (root/'bin/build.json').read_bytes() == before
+            return
+    else:
+        built,scopes = recover()
+        assert scopes['node'] == [cache]
+        assert {k:v for k,v in built['python_pins'].items() if root/'bin/src' not in Path(k).parents} == complete
+        assert recover() == (built,scopes)
+    assert archive.read_bytes() == before

@@ -187,10 +187,18 @@ def deployment(root,profile,plan,policy,old,token):
         mpi.build(policy,old['runtime'],root,token,pilot_cwd=plan['cwd'])
     built,expected,scopes = check_build(root,plan,policy,old,token)
     if built['python_pins'] != expected:
-        # Only a verified legacy build missing production imports can be replaced.
+        # Both probes may now see more imports than the original build. Compare
+        # path/digest pairs, excluding staged sources from both external sets.
         legacy = mpi.python_pins(policy['python']['path'],root/'bin/src',policy)
-        external = {k:v for k,v in built['python_pins'].items() if root/'bin/src' not in Path(k).parents}
-        require(external == legacy and not os.path.lexists(root/'mpi-release.json'),'PILOT_REBUILD_SCOPE')
+        def external(pins):
+            return {k:v for k,v in pins.items() if root/'bin/src' not in Path(k).parents}
+        previous = external(built['python_pins'])
+        production = external(expected)
+        require(previous.items() <= legacy.items() <= production.items() and
+                previous.items() < production.items() and not os.path.lexists(root/'mpi-release.json'),
+                'PILOT_REBUILD_SCOPE')
+        # Verify additions before moving the old build, then re-probe after rebuild.
+        verify_bootstrap(production,policy)
         require_unarmed(root,profile)
         archive = root/'archive-before-pilot-imports'
         archive.mkdir(mode=0o700)
