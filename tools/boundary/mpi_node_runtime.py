@@ -89,6 +89,11 @@ def node_view(release, observed, classes, historical):
                   closures={role:rebind(pins) for role,pins in release['closures'].items()},
                   witness_closure=rebind(release['witness_closure']),bash_closure=rebind(release['bash_closure']))
     require(result['bash_closure'] == release['bash_closure'],'MPI_NODE_HISTORY_BINDING')
+    if release.get('version') == 6:
+        require(release['role_paths'] == site.role_paths(),'MPI_ROLE_POLICY')
+        if release.get('prior_failure',{}).get('job') == '40050':
+            require(sha256(canonical(result['rank_map_pins'])) == release['prior_failure']['node_pins_sha256'],
+                    'MPI_PRIOR_NODE_PINS')
     integrity.verify_search_pins(result)
     return result
 
@@ -167,21 +172,23 @@ def identity_names(release,path):
     return names
 
 
-def review_search_scope(release):
+def review_search_scope(release, *, archived=False):
     # The site ELF policy verifies MPI_LIB on orterun, the witness and the
     # five reviewed MPI DSOs. Other permitted ELF files have no embedded path.
-    return site.search_scope({name:library_path for name,(_,library_path) in targets(release).items()},
-                             [site.MPI_LIB])
+    return site.search_scope({name:library_path for name,(_,library_path) in targets(release,archived=archived).items()},
+                             [site.MPI_LIB],archived=archived)
 
 
-def verify_probe(probe, expected, target, library_path, search):
+def verify_probe(probe, expected, target, library_path, search, *, archived=False):
     require(probe['argv'] == [LOADER_PATH,'--list',target] and probe['library_path'] == library_path and
             probe['returncode'] == 0,'MPI_NODE_LOADER_PROBE',target)
     names,loader = boundary.loader_listing(probe['stdout'].encode('ascii'))
     require(loader in (LOADER_PATH,'/lib64/'+LOADER_ALIAS) and
             names.keys() == expected.keys() == probe['selected'].keys(),'MPI_NODE_LOADER_SET',target)
     embedded = [] if target == '/bin/bash' else search['scope']['embedded']
-    directories = set(site.search_directories(site.search_scope({'probe':library_path},embedded)))
+    role = 'bash' if target == '/bin/bash' else 'launcher' if target == site.MPI else 'witness'
+    scope = site.search_scope({role:library_path},embedded,archived=archived)
+    directories = set(site.search_directories(scope,archived=archived))
     cache = {entry['spelling'] for entry in search['cache']}
     candidates = {(row['name'],row['spelling']):row for row in search['candidates']}
     candidate_names = {Path(value).name for value in cache} | expected.keys()
@@ -255,9 +262,10 @@ def probe_loader(target, library_path, expected, deadline, probe, search):
     probe['verified'] = True
 
 
-def targets(release):
-    return dict(bash=('/bin/bash',site.INTEL),witness=(release['witness']['path'],site.library_environment(site.INTEL)['post_script']),
-                launcher=(site.MPI,site.library_environment(site.INTEL)['post_script']))
+def targets(release, *, archived=False):
+    paths = site.role_paths(archived=archived)
+    return dict(bash=('/bin/bash',paths['bash']),witness=(release['witness']['path'],paths['witness']),
+                launcher=(site.MPI,paths['launcher']))
 
 
 def preflight(release,scope,deadline,report,check_paths):
@@ -351,7 +359,9 @@ def preflight(release,scope,deadline,report,check_paths):
     return view
 
 
-def replay(release,report,scope):
+def replay(release,report,scope, *, archived=False):
+    if archived:
+        require(release['version'] == 5 and scope['job'] == '40050','MPI_ARCHIVE_SCOPE')
     require(not report['issues'] and report['host'] == 'node134' and report['allocation'] == scope and
             report['release_sha256'] == sha256(canonical(release)) and
             report['history'] == release['node_history'],'MPI_NODE_PREFLIGHT_REPLAY')
@@ -367,11 +377,11 @@ def replay(release,report,scope):
     specs = loader_specs(view,edges,roots)
     require(specs['bash'] == view['bash_closure'] and roots == report['roots'],'MPI_NODE_PREFLIGHT_REPLAY')
     search = report['candidate_search']
-    site.verify_search_inventory(search,approved_dependencies(view),review_search_scope(release))
-    for name,(target,library_path) in targets(release).items():
+    site.verify_search_inventory(search,approved_dependencies(view),review_search_scope(release,archived=archived),archived=archived)
+    for name,(target,library_path) in targets(release,archived=archived).items():
         probe = report['startup'][name]
         require(probe.get('verified') is True,'MPI_NODE_LOADER_PROBE',name)
-        verify_probe(probe,specs[name],target,library_path,search)
+        verify_probe(probe,specs[name],target,library_path,search,archived=archived)
     require(report['rtkaio_selection'] == rtkaio_selection(search,report['startup']),'OPEN_D_SEARCH_REPLAY')
     view['closures'][site.MPI] = specs['launcher']
     view['witness_closure'] = specs['witness']

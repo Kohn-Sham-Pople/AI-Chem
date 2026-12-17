@@ -914,3 +914,140 @@ def test_tracer_keeps_and_rejects_an_unapproved_map_at_the_sample(mpi):
         mpi.trace.observe(['/bin/true'],{},time.monotonic()+5,record,lambda _:None,validate_maps=reject)
     assert len(record['maps']) == 1 and record['cleanup'] == 'FORCED'
     assert not Path('/proc',str(record['root']['pid'])).exists()
+
+
+def rank_execs(site,root):
+    witness = str(root/'bin/mpi-witness')
+    case = 'rank-failure'
+    i = '/opt/intel/composer_xe_2013_sp1.3.174/compiler/lib/intel64'
+    m = '/opt/intel/composer_xe_2013_sp1.3.174/mkl/lib/intel64/'
+    o = '/opt/mpi/intel-14.0.3/openmpi-1.10.7/lib'
+    return [dict(pid=pid,start_ticks=10,exe=exe,argv=argv,cwd=str(root),cwd_identity=[71,82],library_path=[ld])
+            for pid,exe,argv,ld in (
+                (101,'/bin/bash',['/bin/bash','./rank-failure.bash'],i),
+                (102,site.ORTERUN,[site.MPI,'-np','32','-machinefile','/tmp/40050.1.all.q/machines',witness,case],
+                 ':'.join([i,m,i])),
+                (103,witness,[witness,case],':'.join([o,o,i,m,i])))]
+
+
+@pytest.mark.parametrize('index,role',enumerate(('bash','launcher','witness')))
+def test_exec_and_replay_exact_library_environment(mpi,tmp_path,index,role,monkeypatch):
+    import json
+    site = mpi.release.site
+    supervisor = mpi.supervisor
+    event = rank_execs(site,tmp_path)[index]
+    tmp = '/tmp/40050.1.all.q'
+    monkeypatch.setenv('TMPDIR',tmp)
+    monkeypatch.setattr(site,'node_cwd',lambda *args:None)
+    monkeypatch.setattr(supervisor,'inspect',lambda exe:dict(sha256='a'*64))
+    release = dict(runtime=dict(shell=dict(path='/bin/bash')),scratch_cwd=str(tmp_path),cwd_metadata={},
+                   witness=dict(path=str(tmp_path/'bin/mpi-witness'),sha256='a'*64),rank_map_pins={event['exe']:'a'*64})
+    cwd = dict(metadata=dict(path=str(tmp_path)),identity=[71,82])
+    supervisor.validate_exec(event,release,'rank-failure',cwd)
+    expected, = event['library_path']
+    assert site.role_paths()[role] == expected
+    assert site.search_scope({role:expected})['library_paths'][role] == expected
+    for bad in ['/tmp:'+expected,expected+':',expected.replace('intel64/','intel64'),
+                ':'.join(sorted(set(expected.split(':')))),site.role_paths()['launcher']]:
+        if bad == expected:
+            continue
+        with pytest.raises(InputError,match='MPI_LIBRARY_ENVIRONMENT') as exc:
+            supervisor.check_exec(dict(event,library_path=[bad]),release,'rank-failure',tmp)
+        assert json.loads(exc.value.field) == dict(pid=event['pid'],role=role,expected=[expected],actual=[bad])
+        with pytest.raises(InputError,match='OPEN_D_LIBRARY_TAIL'):
+            site.search_scope({role:bad})
+    with pytest.raises(InputError,match='MPI_LIBRARY_ENVIRONMENT'):
+        supervisor.validate_exec(dict(event,library_path=[expected,expected]),release,'rank-failure',cwd)
+
+
+def test_40050_first_witness_rejection_replay(mpi,tmp_path,monkeypatch):
+    r = mpi.release
+    root = tmp_path
+    (root/'rank-evidence').mkdir()
+    scope = dict(job='40050',token='a'*32,entry=['entry','digest','token'])
+    release = dict(runtime=dict(shell=dict(path='/bin/bash')),witness=dict(path=str(root/'bin/mpi-witness')),
+                   draft_sha256='d'*64)
+    start = dict(token=scope['token'],release_sha256='e'*64,supervisor=dict(pid=80,start_ticks=2))
+    spec = SimpleNamespace(argv=scope['entry'])
+    cwd = dict(metadata=dict(path=str(root)),identity=[71,82])
+    node = dict(allocation=scope,runtime_files=list(range(73)),candidate_search=dict(rtkaio=dict(scope='EXCLUDED')),
+                startup={role:dict(selected=list(range(n))) for role,n in dict(bash=3,launcher=14,witness=15).items()})
+    (root/'node-runtime.json').write_bytes(canonical(node))
+    def replay(old,report,allocation,*,archived):
+        assert archived and old == release and report == node and scope == allocation
+        return dict(rank_map_pins={})
+    monkeypatch.setattr(r.node_runtime,'replay',replay)
+    def pid(n):
+        return dict(pid=n,start_ticks=10)
+    trace = dict(release_sha256=start['release_sha256'],supervisor=start['supervisor'],allocation=scope,
+                 manifest=release['draft_sha256'],case='rank-failure',cleanup='FORCED',waits=[],root=pid(101),
+                 forks=[dict(parent=pid(i-1),child=pid(i)) for i in range(102,106)],execs=rank_execs(r.site,root))
+    path = root/'rank-failure.wait.json'
+    path.write_bytes(canonical(trace))
+    result = r.rejected_rank_exec(root,release,start,spec,cwd)
+    assert result['mpi_witness'] == 'FIRST_EXEC_OBSERVED' and result['cleanup'] == 'FORCED'
+    assert result['rank_cleanup'] == result['mpi_initialization'] == result['rank_termination'] == 'UNVERIFIED'
+    assert result['rank_failure_wait_sha256'] == sha256(path.read_bytes())
+    assert result['node_runtime_sha256'] == sha256(canonical(node))
+    path.write_bytes(canonical(dict(trace,cleanup='REAPED')))
+    with pytest.raises(InputError,match='MPI_PRIOR_RANK_TRACE'):
+        r.rejected_rank_exec(root,release,start,spec,cwd)
+    trace['execs'][2]['library_path'] = trace['execs'][1]['library_path']
+    path.write_bytes(canonical(trace))
+    with pytest.raises(InputError,match='MPI_LIBRARY_ENVIRONMENT'):
+        r.rejected_rank_exec(root,release,start,spec,cwd)
+    profile = dict(roots={'lock':str(root)})
+    assert r.RANK_RECOVERY_LEG in field.FIELD_LEGS
+    field.fence_path(profile,r.RANK_RECOVERY_LEG).write_bytes(b'armed')
+    with pytest.raises(InputError,match='FIELD_ALREADY_ARMED'):
+        r.site.reconcile(profile,root,recovery=True,cwd_recovery=True,runtime_recovery=True,
+                         search_recovery=True,rank_recovery=True)
+
+
+def test_collector_replays_witness_exec_before_accepting_rank_files(mpi,tmp_path,monkeypatch):
+    r = mpi.release
+    job,token,leg = '41000','1'*32,r.RANK_RECOVERY_LEG
+    profile = dict(roots={'lock':str(tmp_path)})
+    spec = SimpleNamespace(argv=['entry','digest',token])
+    scope = dict(job=job,token=token,entry=spec.argv)
+    start = dict(job=job,token=token,supervisor=dict(pid=10,start_ticks=12))
+    cwd = dict(metadata=dict(path=str(tmp_path)),identity=[71,82])
+    release = dict(scratch_cwd=str(tmp_path),token=token,leg=leg,draft_sha256='2'*64,mca_inventory={},
+                   cwd_metadata=cwd['metadata'],runtime=dict(shell=dict(path='/bin/bash')),
+                   witness=dict(path=str(tmp_path/'bin/mpi-witness')),prior_failure=dict(job=r.RANK_JOB))
+    start['release_sha256'] = digest = sha256(canonical(release))
+    monkeypatch.setattr(r,'command_digest',lambda spec:'command')
+    fence = dict(token=token,release_sha256=digest,command_digest='command',argv=spec.argv,
+                 terminal_jobs={r.RANK_JOB:release['prior_failure']})
+    field.fence_path(profile,leg).write_bytes(canonical(fence))
+    for suffix,raw in [('.id',job),('.qsub.stdout',job),('.qsub.stderr','')]:
+        (tmp_path/(leg+suffix)).write_text(raw)
+    monkeypatch.setattr(r.diag,'verify_absent',lambda *a:None)
+    monkeypatch.setattr(r.diag,'query',lambda *a:None)
+    monkeypatch.setattr(r.diag,'accounting',lambda *a:dict(failed='0',exit_status='0'))
+    monkeypatch.setattr(r.node_runtime,'replay',lambda *a:release)
+    events = rank_execs(r.site,tmp_path)
+    events[1]['argv'][4] = '/tmp/'+job+'.1.all.q/machines'
+    receipt = dict(release_sha256=digest,allocation=scope,case='rank-failure',manifest=release['draft_sha256'],
+                   supervisor=start['supervisor'],root=events[0],execs=events)
+    case = dict(initial_environment=dict(LD_LIBRARY_PATH=r.site.INTEL))
+    artifacts = {'cwd.before.json':cwd,'cwd.after.json':cwd,'mpi-start.json':start,
+                 'node-runtime.json':dict(runtime_files={},candidate_search={}),
+                 'rank-manifest.json':dict(allocation=scope,node_cwd=cwd,cases={'rank-failure':case}),
+                 'rank-failure.wait.json':receipt}
+    def replay():
+        hashes = {}
+        for name in mpi.supervisor.ARTIFACTS:
+            raw = canonical(artifacts.get(name,{}))
+            (tmp_path/name).write_bytes(raw)
+            hashes[name] = sha256(raw)
+        result = dict(release_sha256=digest,allocation=scope,token=token,evidence=hashes,
+                      measurement='MPI_REHEARSAL_OBSERVED')
+        (tmp_path/'mpi-result.json').write_bytes(canonical(result))
+        r.collect(profile,release,spec)
+    # A three-exec trace with correct paths still lacks the 32 ranks.
+    with pytest.raises(InputError,match='MPI_RUNTIME_MAP_COVERAGE'):
+        replay()
+    events[2]['library_path'] = events[1]['library_path']
+    with pytest.raises(InputError,match='MPI_LIBRARY_ENVIRONMENT'):
+        replay()

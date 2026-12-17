@@ -58,23 +58,28 @@ def fixed_environment(env,release,node_cwd):
         save(Path(root)/'mpi-environment-diff.json',boundary.environment_difference(expected,env))
     require(expected == env and env['SHELL'] == '/bin/csh','MPI_FIXED_ENVIRONMENT')
     require(not any(k.startswith(('OMPI_MCA_','OPAL_','ORTE_','PMIX_')) for k in env),'MPI_OVERRIDE')
-    bash = dict(env,LD_LIBRARY_PATH=site.INTEL)
+    bash = dict(env,LD_LIBRARY_PATH=site.role_paths()['bash'])
     site.check_bash_entry(bash,root,job,node_cwd)
     return bash
 
 
-def validate_exec(event,release,case,node_cwd):
-    root = release['scratch_cwd']
+def check_exec(event,release,case,tmp):
     witness = release['witness']['path']
     expected = {release['runtime']['shell']['path']:['/bin/bash','./'+case+'.bash'],
-                site.ORTERUN:[site.MPI,'-np','32','-machinefile',os.environ['TMPDIR']+'/machines',witness,case],
+                site.ORTERUN:[site.MPI,'-np','32','-machinefile',tmp+'/machines',witness,case],
                 witness:[witness,case]}
     exe = event['exe']
     require(exe in expected and event['argv'] == expected[exe],'MPI_UNEXPECTED_EXEC')
+    role = {release['runtime']['shell']['path']:'bash',site.ORTERUN:'launcher',witness:'witness'}[exe]
+    site.check_library_path(role,event['pid'],event.get('library_path'))
+
+
+def validate_exec(event,release,case,node_cwd):
+    check_exec(event,release,case,os.environ['TMPDIR'])
+    exe = event['exe']
+    witness = release['witness']['path']
     verify_trace_cwd([event],node_cwd)
-    site.node_cwd(root,release['cwd_metadata'],node_cwd)
-    ld = site.INTEL if exe == release['runtime']['shell']['path'] else site.library_environment(site.INTEL)['post_script']
-    require(event['library_path'] == [ld],'MPI_LIBRARY_ENVIRONMENT')
+    site.node_cwd(release['scratch_cwd'],release['cwd_metadata'],node_cwd)
     pin = release['witness']['sha256'] if exe == witness else release['rank_map_pins'][exe]
     require(inspect(exe)['sha256'] == pin,'MPI_EXEC_CHANGED')
 
@@ -249,7 +254,7 @@ def main():
     root = Path.cwd()
     digest,token = sys.argv[1:]
     release = loads(site.checked_bytes(root/'mpi-release.json',digest))
-    require(release['version'] == 5 and release['token'] == token and release['scratch_cwd'] == str(root),'MPI_ENTRY')
+    require(release['version'] == 6 and release['role_paths'] == site.role_paths() and release['token'] == token and release['scratch_cwd'] == str(root),'MPI_ENTRY')
     observed = {k[4:]:v for k,v in os.environ.items() if k.startswith('OBS_')}
     os.environ.clear()
     os.environ.update(observed)

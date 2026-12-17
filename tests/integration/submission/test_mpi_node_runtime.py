@@ -169,3 +169,46 @@ def test_loader_rejects_same_soname_from_outside_recorded_search(node):
     probe['stdout'] = probe['stdout'].replace(node.libc,'/lib64/rtkaio/libc.so.6')
     with pytest.raises(InputError,match='MPI_NODE_LOADER_RESOLUTION'):
         node.runtime.replay(node.release,report,node.scope)
+
+
+def test_rank_loader_paths_and_archive_replay_are_distinct(node):
+    runtime = node.runtime
+    site = runtime.site
+    report = dict(issues=[])
+    view = runtime.preflight(node.release,node.scope,time.monotonic()+20,report,lambda:None)
+    witness = report['startup']['witness']
+    assert witness['library_path'] == ':'.join([site.MPI_LIB,site.MPI_LIB,site.INTEL,site.MKL,site.INTEL])
+    assert report['candidate_search']['scope']['library_paths'] == site.role_paths()
+    assert site.MPI_LIB in report['candidate_search']['directories']
+    assert witness['selected']['libmpi.so.12']['path'] == site.MPI_LIB+'/libmpi.so.12.0.7'
+    assert runtime.replay(node.release,report,node.scope) == view
+    witness['selected']['libmpi.so.12']['sha256'] = '0'*64
+    with pytest.raises(InputError,match='MPI_NODE_LOADER_RESOLUTION'):
+        runtime.replay(node.release,report,node.scope)
+    witness['selected']['libmpi.so.12']['sha256'] = view['witness_closure']['libmpi.so.12']['sha256']
+    witness['library_path'] = site.role_paths()['launcher']
+    with pytest.raises(InputError,match='MPI_NODE_LOADER_PROBE'):
+        runtime.replay(node.release,report,node.scope)
+    node.release['version'] = 5
+    node.scope['job'] = '40050'
+    report['release_sha256'] = sha256(canonical(node.release))
+    report['candidate_search']['scope']['library_paths']['witness'] = witness['library_path']
+    assert runtime.replay(node.release,report,node.scope,archived=True)['rank_map_pins'] == view['rank_map_pins']
+    with pytest.raises(InputError,match='OPEN_D_SEARCH_REPLAY'):
+        runtime.replay(node.release,report,node.scope)
+    with pytest.raises(InputError,match='MPI_ARCHIVE_SCOPE'):
+        runtime.replay(node.release,report,dict(job='40051'),archived=True)
+
+
+def test_successor_requires_the_same_node_pins(node):
+    runtime = node.runtime
+    report = dict(issues=[])
+    view = runtime.preflight(node.release,node.scope,time.monotonic()+20,report,lambda:None)
+    node.release.update(version=6,role_paths=runtime.site.role_paths(),
+                        prior_failure=dict(job='40050',node_pins_sha256=sha256(canonical(view['rank_map_pins']))))
+    runtime.preflight(node.release,node.scope,time.monotonic()+20,dict(issues=[]),lambda:None)
+    node.node_hashes[node.libnsl] = 'a'*64
+    failed = dict(issues=[])
+    with pytest.raises(InputError,match='MPI_NODE_PREFLIGHT'):
+        runtime.preflight(node.release,node.scope,time.monotonic()+20,failed,lambda:None)
+    assert 'MPI_PRIOR_NODE_PINS' in {issue['code'] for issue in failed['issues']}

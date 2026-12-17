@@ -133,13 +133,14 @@ def test_rank_identity_maps_and_planned_exit(site):
     status = ['status '+name+':  0' for name in ('SigBlk','SigIgn','SigCgt')]
     fds = [line for fd in range(3) for line in ('fd%d /dev/null'%fd,'fdinfo%d flags:  01'%fd)]
     lines = ['rank=0 size=32 host=node134 job=40001 token=%s pid=345 ppid=123 pgid=321 case=rank-failure'%scope['token'],
-             'library_path=expected','stat 345 (mpi-witness) S 123 321 '+'0 '*16+'789',*status,*fds,
+             'library_path='+site.role_paths()['witness'],'stat 345 (mpi-witness) S 123 321 '+'0 '*16+'789',*status,*fds,
              'map 7f00-8000 r-xp 00000000 08:01 35 /lib64/libmpi.so',
              'finalized received=0 planned_exit=73']
     def parse(values):
-        return site.rank_snapshot('\n'.join(values).encode(),'rank-failure',0,scope,'expected')
+        return site.rank_snapshot('\n'.join(values).encode(),'rank-failure',0,scope)
     assert parse(lines) == dict(pid=345,start_ticks=789,maps={'/lib64/libmpi.so':(8,1,35)})
-    for index,change,issue in [(0,lines[0].replace('40001','40002'),'IDENTITY'),(-1,'finalized received=0 planned_exit=0','INCOMPLETE'),
+    for index,change,issue in [(1,'library_path='+site.role_paths()['launcher'],'MPI_LIBRARY_ENVIRONMENT'),
+                              (0,lines[0].replace('40001','40002'),'IDENTITY'),(-1,'finalized received=0 planned_exit=0','INCOMPLETE'),
                               (2,lines[2].replace('123','120'),'PID'),(3,'','SIGNALS'),(6,'','FDS'),
                               (-2,lines[-2].replace('r-xp','rwxp'),'HANDOFF_UNKNOWN_MAPPING')]:
         corrupted = lines.copy()

@@ -63,6 +63,7 @@ MPI_ROOT = 'open-d-mpi-rehearsal-v1'
 MPI_RECOVERY_ROOT = 'open-d-mpi-rehearsal-after-39913'
 MPI_CWD_RECOVERY_ROOT = 'open-d-mpi-rehearsal-after-39918'
 MPI_RUNTIME_RECOVERY_ROOT = 'open-d-mpi-rehearsal-after-40016'
+MPI_RANK_RECOVERY_ROOT = 'open-d-mpi-rehearsal-after-40050'
 MPI_SEARCH_RECOVERY_ROOT = 'open-d-mpi-rehearsal-after-40017'
 STRICT = dict(dispatch_allowed=False,scientific_gate='PENDING')
 
@@ -90,6 +91,18 @@ def library_environment(initial):
     require(initial == INTEL and '' not in effective.split(':'),'OPEN_D_LIBRARY_TAIL')
     return dict(validator='historical isolated environment',initial_bash=initial,
                 post_script=effective,components=effective.split(':'),approved=False)
+
+
+def role_paths(*, archived=False):
+    """Literal values at exec. Open MPI supplied both prefixes on Job 40050."""
+    launcher = library_environment(INTEL)['post_script']
+    return dict(bash=INTEL,launcher=launcher,witness=launcher if archived else MPI_LIB+':'+MPI_LIB+':'+launcher)
+
+
+def check_library_path(role,pid,actual):
+    expected = role_paths()[role]
+    require(actual == [expected],'MPI_LIBRARY_ENVIRONMENT',
+            json.dumps(dict(role=role,pid=pid,expected=[expected],actual=actual),sort_keys=True))
 
 
 def check_cwd_predicates(code, predicates):
@@ -234,7 +247,7 @@ def operand_context(operand):
 def check_witness_target(target,digest):
     path = Path(target)
     root = Path.home()/'AI-Chem-runtime/evidence/step1-3-d'
-    require(digest == WITNESS_BINARY and path.parent.parent in (root/MPI_ROOT,root/MPI_RECOVERY_ROOT,root/MPI_CWD_RECOVERY_ROOT,root/MPI_RUNTIME_RECOVERY_ROOT,root/MPI_SEARCH_RECOVERY_ROOT)
+    require(digest == WITNESS_BINARY and path.parent.parent in (root/MPI_ROOT,root/MPI_RECOVERY_ROOT,root/MPI_CWD_RECOVERY_ROOT,root/MPI_RUNTIME_RECOVERY_ROOT,root/MPI_SEARCH_RECOVERY_ROOT,root/MPI_RANK_RECOVERY_ROOT)
             and path.name == 'mpi-witness'
             and (path.parent.name == 'bin' or re.fullmatch(r'build-[a-z0-9_]{8}',path.parent.name)),
             'OPEN_D_WITNESS_SCOPE',str(path))
@@ -471,13 +484,16 @@ def bound_fence(review, token, scope):
     roots = {field.MPI_LEG:MPI_ROOT,field.MPI_RECOVERY_LEG:MPI_RECOVERY_ROOT,
              field.MPI_CWD_RECOVERY_LEG:MPI_CWD_RECOVERY_ROOT,
              field.MPI_RUNTIME_RECOVERY_LEG:MPI_RUNTIME_RECOVERY_ROOT,
-             field.MPI_SEARCH_RECOVERY_LEG:MPI_SEARCH_RECOVERY_ROOT}
+             field.MPI_SEARCH_RECOVERY_LEG:MPI_SEARCH_RECOVERY_ROOT,
+             field.MPI_RANK_RECOVERY_LEG:MPI_RANK_RECOVERY_ROOT}
     predecessors = {field.MPI_LEG:{},field.MPI_RECOVERY_LEG:{'39913':field.MPI_LEG},
                     field.MPI_CWD_RECOVERY_LEG:{'39913':field.MPI_LEG,'39918':field.MPI_RECOVERY_LEG},
                     field.MPI_RUNTIME_RECOVERY_LEG:{'39913':field.MPI_LEG,'39918':field.MPI_RECOVERY_LEG,
                                                     '40016':field.MPI_CWD_RECOVERY_LEG},
                     field.MPI_SEARCH_RECOVERY_LEG:{'39913':field.MPI_LEG,'39918':field.MPI_RECOVERY_LEG,
                                                    '40016':field.MPI_CWD_RECOVERY_LEG,'40017':field.MPI_RUNTIME_RECOVERY_LEG}}
+    predecessors[field.MPI_RANK_RECOVERY_LEG] = {**predecessors[field.MPI_SEARCH_RECOVERY_LEG],
+                                                 '40050':field.MPI_SEARCH_RECOVERY_LEG}
     require(leg in roots and Path(review['draft']) == root/'intent.draft.json' and root.name == roots[leg] and
             draft['leg'] == leg and Path(draft['fence']).name == f'node134-field-v1-{leg}.fence' and
             draft['dispatch_allowed'] is False and draft['scientific_gate'] == 'PENDING' and
@@ -545,7 +561,7 @@ def node_prerequisites(plan, review, token, *, defer_runtime=False):
     cache = dict(path='/etc/ld.so.cache',sha256=review['node_cache_sha256'])
     libs = library_environment(INTEL)
     if defer_runtime:
-        require(review.get('version') == 5 and review['execution_scope'] == 'mpi-only','OPEN_D_PROBE_SCOPE')
+        require(review.get('version') == 6 and review['execution_scope'] == 'mpi-only','OPEN_D_PROBE_SCOPE')
         return scope,historical['loader']['path'],cache,libs
     loader = str(boundary.verify_pin(historical['loader']))
     boundary.verify_pin(cache)
@@ -614,20 +630,21 @@ LEGACY_RTKAIO = '/lib64/rtkaio/librt.so.1'
 SYSTEM_SEARCH_DIRS = ('/lib64','/usr/lib64')
 
 
-def search_scope(library_paths=None, embedded=None):
+def search_scope(library_paths=None, embedded=None, *, archived=False):
+    policy = role_paths(archived=archived)
     if library_paths is None:
-        library_paths = {'launcher':library_environment(INTEL)['post_script']}
+        library_paths = {'launcher':policy['launcher']}
     if embedded is None:
         embedded = [MPI_LIB]
     require(set(embedded) <= {MPI_LIB},'OPEN_D_ELF_SEARCH_DIRECTORY')
-    for value in library_paths.values():
-        require(set(value.split(':')) <= {INTEL,MKL},'OPEN_D_LIBRARY_TAIL')
+    for role,value in library_paths.items():
+        require(role in policy and value == policy[role],'OPEN_D_LIBRARY_TAIL',role)
     return dict(library_paths=dict(library_paths),embedded=sorted(set(embedded)),defaults=list(SYSTEM_SEARCH_DIRS),
                 hwcap=list(LEGACY_HWCAP_SUFFIXES))
 
 
-def search_directories(scope):
-    require(scope == search_scope(scope['library_paths'],scope['embedded']),'OPEN_D_SEARCH_SCOPE')
+def search_directories(scope, *, archived=False):
+    require(scope == search_scope(scope['library_paths'],scope['embedded'],archived=archived),'OPEN_D_SEARCH_SCOPE')
     roots = {str(Path(path)) for value in scope['library_paths'].values() for path in value.split(':')}
     roots.update(scope['embedded'])
     roots.update(scope['defaults'])
@@ -751,9 +768,9 @@ def search_inventory(closures, *, scope=None, on_error=None):
                 rtkaio=rtkaio_observation(directories,cache,candidates))
 
 
-def verify_search_inventory(inventory, admitted, scope):
+def verify_search_inventory(inventory, admitted, scope, *, archived=False):
     """Replay the recorded node search namespace without probing master paths."""
-    directories = search_directories(scope)
+    directories = search_directories(scope,archived=archived)
     require(inventory['scope'] == scope and inventory['directories'] == directories
             and set(inventory['present']) <= set(directories) and
             inventory['cache_listing_sha256'] == sha256(inventory['cache_listing'].encode('utf-8','surrogateescape')),
@@ -827,14 +844,16 @@ def acquire(plan, review, token):
     return node_evidence(plan,review,captures,token)
 
 
-def rank_snapshot(raw, case, rank, scope, effective):
+def rank_snapshot(raw, case, rank, scope):
     from ai_chem_input.submission.handoff import mapped_files
     lines = raw.decode('ascii').splitlines()
     first = (r'rank=(\d+) size=32 host=node134 job=(\d+) token=([0-9a-f]{32}) '
              r'pid=([1-9]\d*) ppid=([1-9]\d*) pgid=([1-9]\d*) case=(rank-failure|signal)')
     match = re.fullmatch(first,lines[0] if lines else '')
-    require(match and (match[1],match[2],match[3],match[7]) == (str(rank),scope['job'],scope['token'],case)
-            and lines[1:2] == ['library_path='+effective],'OPEN_D_RANK_IDENTITY')
+    require(match and (match[1],match[2],match[3],match[7]) == (str(rank),scope['job'],scope['token'],case),
+            'OPEN_D_RANK_IDENTITY')
+    check_library_path('witness',int(match[4]),[v.removeprefix('library_path=') for v in lines if v.startswith('library_path=')])
+    require(lines[1].startswith('library_path='),'OPEN_D_RANK_IDENTITY')
     procstat = [v[5:] for v in lines if v.startswith('stat ')]
     require(len(procstat) == 1 and procstat[0].startswith(match[4]+' (mpi-witness) '),'OPEN_D_RANK_PID')
     fields = procstat[0].rsplit(') ',1)[1].split()
@@ -883,7 +902,7 @@ def rank_evidence(plan, review, captures, token, *, node_map_pins=None):
         for i in range(32):
             path = cwd/'rank-evidence'/('%s-%s-%02d'%(token,case,i))
             raw = checked_bytes(path,context['rank_sha256'][str(i)])
-            row = rank_snapshot(raw,case,i,scope,libs['post_script'])
+            row = rank_snapshot(raw,case,i,scope)
             mapped = row.pop('maps')
             require(str(binary) in mapped and MPI_LIB+'/libmpi.so.12.0.7' in mapped,
                     'OPEN_D_RANK_EXECUTABLE')
@@ -907,7 +926,7 @@ def rank_evidence(plan, review, captures, token, *, node_map_pins=None):
                 independent_termination='SEPARATE_WAIT_RECEIPTS_REQUIRED',**STRICT)
 
 
-def reconcile(profile,root,*,recovery=False,collect=False,cwd_recovery=False,runtime_recovery=False,search_recovery=False):
+def reconcile(profile,root,*,recovery=False,collect=False,cwd_recovery=False,runtime_recovery=False,search_recovery=False,rank_recovery=False):
     """Caller holds the shared lock. A terminal scheduler job retains its acceptance decision."""
     from ai_chem_input.paths import private_dir
     from ai_chem_input.submission import field
@@ -915,7 +934,8 @@ def reconcile(profile,root,*,recovery=False,collect=False,cwd_recovery=False,run
     active_leg = field.MPI_LEG
     prior_mpi_legs = set()
     for enabled,leg in ((recovery,field.MPI_RECOVERY_LEG),(cwd_recovery,field.MPI_CWD_RECOVERY_LEG),
-                        (runtime_recovery,field.MPI_RUNTIME_RECOVERY_LEG),(search_recovery,field.MPI_SEARCH_RECOVERY_LEG)):
+                        (runtime_recovery,field.MPI_RUNTIME_RECOVERY_LEG),(search_recovery,field.MPI_SEARCH_RECOVERY_LEG),
+                        (rank_recovery,field.MPI_RANK_RECOVERY_LEG)):
         if enabled:
             prior_mpi_legs.add(active_leg)
             active_leg = leg

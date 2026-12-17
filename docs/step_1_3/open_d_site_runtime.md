@@ -1,12 +1,22 @@
-# node134 user-space runtime integrity and MPI rehearsal release v5
+# node134 user-space runtime integrity and MPI rehearsal release v6
 
 **Stop at the unarmed plan.** This operation stages one non-scientific rehearsal for the existing open_d_v1 review of CaCu(SeO3)2, calculation `ac13_d_fm01`, stage `s01_e6`. Scientific dispatch remains PENDING.
 
-## Recovering from Job 40017
+## Recovering from Job 40050
 
-Job 40017 reached the consolidated preflight. It saved 73 runtime operand records, then rejected five paths during the old recursive search. The archived report shows no loader probes and the pinned control flow places the failure before the witness. Recovery binds that report and the fresh non-AR accounting to the original Job 40017 fence. Scheduler completion leaves the rehearsal `REJECTED` and witness execution `NOT_REACHED`. Preserve all four predecessor fences and releases.
+Job 40050 passed the 73-operand node preflight. The three v5 probes recorded 3, 14 and 15 dependencies for Bash, launcher and witness respectively. The witness **probe** used the launcher path. The first witness **exec** showed two additional Open MPI prefixes. The v5 validator rejected that exec before continuing the stopped child. There were three execs, four forks, zero wait receipts, no rank files and forced cleanup. The scheduler reported 0/0. Acceptance stays REJECTED. MPI initialization, rank termination, complete rank cleanup, the signal case and the supervisor's OS exit remain unverified.
 
-From the updated HPC master checkout, use the offline Controller configuration from Job 40017.
+The v6 release checks the following literal LD_LIBRARY_PATH values. I is `/opt/intel/composer_xe_2013_sp1.3.174/compiler/lib/intel64`, M is `/opt/intel/composer_xe_2013_sp1.3.174/mkl/lib/intel64/` and O is `/opt/mpi/intel-14.0.3/openmpi-1.10.7/lib`.
+
+| Role | Exact components |
+| --- | --- |
+| Bash | I |
+| Launcher | I:M:I |
+| Witness | O:O:I:M:I |
+
+The duplicate prefixes are checked as observed. The supervisor never injects them. The v5 probe policy is confined to archived replay of Job 40050. The successor must reproduce the node's canonical runtime pins and pass its own rank-specific loader probe. Search candidates, actual selections, runtime maps, rank evidence and termination receipts remain independently required.
+
+Run from the updated repository root on the master. Use the existing offline configuration. Review the five printed permanent fence hashes against the retained job records before confirming them in order. Stop on missing or inconsistent evidence. This procedure prepares a plan only.
 
 ```bash
 (
@@ -14,7 +24,7 @@ From the updated HPC master checkout, use the offline Controller configuration f
   umask 077
   test "$(git symbolic-ref HEAD)" = refs/heads/codex/step1-3-submission
   export AI_CHEM_PY="$HOME/apps/python39/bin/python3.9"
-  read -r -p 'Absolute path of offline Controller config from Job 40017: ' SUBMIT_CONFIG
+  read -r -p 'Absolute path of offline Controller config from Job 40050: ' SUBMIT_CONFIG
   export SUBMIT_CONFIG
   mpi_lock=$(
     PYTHONPATH="$PWD/tools/boundary:$PWD/src:$HOME/apps/phase1_pyext" "$AI_CHEM_PY" -B -c '
@@ -25,18 +35,23 @@ print(field_rehearsal.offline_profile()["roots"]["lock"])
   sha256sum "$mpi_lock/node134-field-v1-open-d-mpi-v1.fence" \
             "$mpi_lock/node134-field-v1-open-d-mpi-after-39913.fence" \
             "$mpi_lock/node134-field-v1-open-d-mpi-after-39918.fence" \
-            "$mpi_lock/node134-field-v1-open-d-mpi-after-40016.fence"
+            "$mpi_lock/node134-field-v1-open-d-mpi-after-40016.fence" \
+            "$mpi_lock/node134-field-v1-open-d-mpi-after-40017.fence"
   read -r -p 'Job 39913 fence SHA-256: ' mpi_first_sha
   read -r -p 'Job 39918 fence SHA-256: ' mpi_cwd_sha
   read -r -p 'Job 40016 fence SHA-256: ' mpi_runtime_sha
-  read -r -p 'Job 40017 fence SHA-256 to authorize successor preparation: ' mpi_search_sha
-  bash tools/boundary/prepare_open_d_site.sh prepare-search-recovery \
+  read -r -p 'Job 40017 fence SHA-256: ' mpi_search_sha
+  read -r -p 'Job 40050 fence SHA-256 to authorize successor preparation: ' mpi_rank_sha
+  bash tools/boundary/prepare_open_d_site.sh prepare-rank-recovery \
       --confirm-prior-fence "$mpi_first_sha" --confirm-cwd-fence "$mpi_cwd_sha" \
-      --confirm-runtime-fence "$mpi_runtime_sha" --confirm-search-fence "$mpi_search_sha"
+      --confirm-runtime-fence "$mpi_runtime_sha" --confirm-search-fence "$mpi_search_sha" \
+      --confirm-rank-fence "$mpi_rank_sha"
 )
 ```
 
-Stop at `fence_state=UNARMED`. The plan records all four rejected predecessors, including the hash of Job 40017's untouched `node-runtime.json`, and reuses the fixed witness and MPI/MCA candidate inventory. The successor root is `open-d-mpi-rehearsal-after-40017`.
+Expect `fence_state=UNARMED`, a fresh token under `open-d-mpi-rehearsal-after-40050`, and all five previous rejections. Review `terminal_jobs["40050"]` for FIRST_EXEC_OBSERVED, FORCED and the hashes of node-runtime.json, rank-failure.wait.json, failure, accounting and fence. Check the v6 role_paths in mpi-release.json. The report uses the recorded trace and fresh terminal checks. Accounting and the empty rank directory do not prove complete cleanup. Resolve any outstanding process uncertainty before considering a separate submission decision. Never run the printed argv manually or clear a fence. Use `plan-rank-recovery` with the same arguments for read-only deployment revalidation and a new private audit. Stop here.
+
+Job 40017 remains a pre-launch rejection with five recursive search issues. Its 73-record inventory, original release and fence remain bound to the history.
 
 ### Library search evidence
 
@@ -48,7 +63,7 @@ Review `candidate_search.rtkaio` and `rtkaio_selection` in the successor's node 
 
 Job 40016 passed the historical node Bash pin, then failed the master-derived runtime inventory before MPI launch. The procedure verifies the archived release, fence, source, cwd receipt and rejection traceback. It requires fresh scheduler absence and exact non-AR accounting for Jobs 39913, 39918 and 40016. Scheduler exit 0 does not change their recorded acceptance. The three prior fences and releases stay in place.
 
-The following records the earlier Job 40016 procedure. Use the Job 40017 recovery procedure above now.
+The following records the earlier Job 40016 procedure. Use the Job 40050 recovery procedure above now.
 
 ```bash
 (
