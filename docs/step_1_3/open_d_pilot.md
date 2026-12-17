@@ -1,6 +1,54 @@
 # First CaCu(SeO3)2 production pilot on node134
 
-**Stop at preparation.** The command below performs read-only SGE queries. It writes private evidence and a static release, leaves the permanent pilot fence unarmed and provides no submission command. Keep the original bundle, every old release, collection, intent, fence and token in place. Never run the proposed argv by hand.
+## Current step — prepare a proposal only
+
+The retained v7 pilot uses token `c5c7e197f76142f2a1c27d481cbd829d`. Keep the original draft, archived build, private bundle, accepted MPI record and all fences. Skip the older preparation and cache recovery instructions below. Do not execute printed qsub arguments directly.
+
+Run from the updated branch on the HPC master. The prompts take the same three absolute paths used for the successful preparation. The commands query scheduler history under the Controller lock, write private audit files and a digest-named proposal, and leave the fence unarmed. They do not approve, compile, stage or submit.
+
+```bash
+(
+  set -eu
+  umask 077
+  test "$(git symbolic-ref HEAD)" = refs/heads/codex/step1-3-submission
+  export AI_CHEM_PY="$HOME/apps/python39/bin/python3.9"
+  export PYTHONPATH="$PWD/src:$HOME/apps/phase1_pyext"
+  read -r -p 'Job 40051 offline Controller config: ' SUBMIT_CONFIG
+  read -r -p 'Original d-shell submission draft: ' PILOT_CONFIG
+  read -r -p 'Original d-shell submission request: ' PILOT_REQUEST
+  export SUBMIT_CONFIG PILOT_CONFIG PILOT_REQUEST
+  "$AI_CHEM_PY" -B tools/boundary/open_d_pilot.py propose
+)
+```
+
+To include other research directories append `--references "/absolute/research/path"` once per root to **propose**. Supplemental discovery reads files locally and excludes the actual pilot cwd. Use stable, narrow roots. Their results are rechecked during approval and dispatch. Changes stop the operation. The original three-directory scan under `$HOME/AI-Chem-templates` found no match. This says nothing about unsearched directories. A different proposal has a different digest and cannot silently replace an approved decision.
+
+Read the printed plan and reference report. Inspect the proposal locally using the printed `proposal_file` path.
+
+```bash
+read -r -p 'Absolute proposal_file: ' PROPOSAL
+sha256sum "$PROPOSAL"
+"$HOME/apps/python39/bin/python3.9" -B -m json.tool "$PROPOSAL"
+```
+
+Check that the hash matches the printed proposal digest and filename. Expect null approval, `dispatch_allowed=false`, reference comparison UNRESOLVED and scientific gate PENDING. Review all of the following.
+
+- The saved plan digest is `e6e01795b27f1e1b8c037f0acc13f3f1f8b5d6fa255b3cbdbe69842d5f6ca459`, release digest `1968dfb66a977c003ee8b00e69c8795d6bde1fd57b4eecb77e0dc2496d074015` and command digest `01b9597cf538c2bba35bfeb6229b2e2f3a9667bad5ce7b58e5298b317937bf5f`. The plan still includes the original resource review status. A separate decision covers the experimental budget.
+- Inspect the proposed live profile template, script hash, parsed directives, ordered argv, client environment digest, job name and bundle cwd. The template cannot authorize dispatch. Its approval and two proof pins are empty. The operator decision and live authorization fill those fields in memory only. The general submission path continues to require its standard effective-execution proof.
+- Direct entry clears defaults, omits unrestricted `-V`, restricts placement to all.q@node134 and uses non-rerunnable `-b y -shell n` with joined output in the private pilot root. Review the exact exports, including SGE_CELL. The verified job TMPDIR precedes the entire configured PATH. Preserve both MPI prefixes, repeated Intel paths and the MKL trailing slash in the role-specific library paths. SHELL=/bin/csh describes the entry environment. The supervisor invokes `/bin/bash ./run.sh` on the original bytes. The script's cd is unchecked, so cwd and SGE_O_WORKDIR must already agree. The original mpirun, machinefile, mpi_32 allocation, 32 slots and VASP executable remain fixed.
+- Jobs 39330/39331 had unequal full PATHs. This review proposes the exact direct environment and makes no ordinary-environment equivalence claim. Job 40051 demonstrates the witness contract only. Job 39682's independently observed child exit 73 disagrees with accounting zero. Neither record establishes VASP success or the supervisor's final OS exit.
+- The reported queue limits are 312 hours soft and 336 hours hard, with unlimited CPU limits. They cannot predict VASP runtime. The experimental 3,600-second scheduler budget allows 3,480 seconds from supervisor start including up to 225 seconds of preflight, leaving a 120-second reserve. Startup consumes scheduler time too. A known matching elapsed time at or above 3,255 seconds blocks this policy. Shorter times provide no guarantee. Both historical walltime registrations must remain null. Any different registration or deadline requires a new review.
+- Missing references permit consideration of one execution experiment. They cannot establish numerical reproducibility. Keep scheduler status, independent waits, output and SCF checks, reference comparison and final scientific acceptance separate. A valid first result may become a candidate baseline for a future comparison. Never use it as its own independent reference. No tolerance is inferred.
+
+**Stop here for this review.** No authorization or submission is requested.
+
+## Later operator-only transitions
+
+Only after a deliberate review, use the same environment variables in an interactive master terminal. The CLI form is `"$AI_CHEM_PY" -B tools/boundary/open_d_pilot.py OPERATION --plan-sha256 PLAN --token TOKEN --proposal-sha256 PROPOSAL_DIGEST`. Use the exact values above and the inspected proposal digest. Do not pipe confirmation or automate either step.
+
+1. The operation `approve` requires typing the displayed execution, resource and one-pilot decision and providing a nonempty review note. This grants live authorization for this single proposal. It never submits. Private, exclusive files `authorization-v1/decision.json` and `authorization-v1/live-authorization.json` bind the current account, UTC decision time, proposal, execution and resource digests, and authorized profile. This records the operator's action under the single-user trust model. It cannot defend against a malicious same-UID process. An incomplete pair blocks dispatch. Preserve it for review.
+2. Only a separate `dispatch` invocation with a second explicit confirmation can submit. It reloads the saved plan and checks the actual live profile, approved proposal, deployment, script and unused inputs. It verifies RQS and Dialect and takes a fresh all-active snapshot with unseen Controller reservations. The earlier 224/320 observation gives no current permission. Matching active token, name, cwd or manifest and conflicting Controller identities block submission. Keep other account submission paths quiescent during dispatch. The Controller lock cannot serialize external qsub clients.
+3. After terminal absence and accounting, the operation `collect` takes no confirmation flags. It records `termination.json` in the new audit. Even matching termination and valid SCF output leave numerical comparison unresolved and scientific acceptance pending.
 
 ## MPI closure
 
@@ -8,7 +56,7 @@ The operator reports that Job 40051 passed the master collector on December 17, 
 
 The master verifies the fixed token `7ce73306d30b498b9144d9ce2946153b` and release SHA-256 `63433ed027016789c2f6064cf5f15f610c5b04a4b573d887938e50bcc297aa3d`. It verifies the deployed v6 pins, scripts, entry, predecessor history, admission fence, archived queries and summary, then replays the full collector against fresh absence and non-AR accounting. Query files are written under the new audit. No prior release is rebuilt. The resulting `accepted-40051.json` binds the collector, node pins, result and artifact hashes, terminal history and predecessor fences. Its digest enters the new draft and release. Missing, rotated or contradictory evidence blocks preparation.
 
-## Resume after the master cache rejection
+## Historical recovery after the master cache rejection
 
 Use the master procedure below with the same three original files and the same reference roots. The helper takes zero or more directory arguments under Bash 4.1 with nounset enabled. Omit directory arguments to use the original default source roots. Keep the existing pilot directory, draft, acceptance, plan-review directories, binaries and all fences.
 
@@ -18,7 +66,7 @@ Review `bootstrap-scope.json` alongside `mpi-release.json`. The node list contai
 
 Under the Controller lock, an intact build covering the production imports is reused. Replacement requires every archived external path and digest in the current supervisor probe and every supervisor pair in the production probe. Both probes can gain dependencies such as Python 3.9’s `_bootlocale.py` and its bytecode. The production inventory must strictly expand the original and pass scope, ownership, permission and digest checks before archival. The rebuilt inventory must exactly match both the pre-archive and fresh production probes. Recovery is allowed only before any release publication, fence, qsub receipt, ID or execution evidence. In that case the old bin directory moves intact to `archive-before-pilot-imports/bin` and the new static entry retains the draft token and cwd. An inconsistent build or existing archive collision stops recovery. Never remove evidence to work around a STOP.
 
-## Master procedure
+## Historical initial preparation only
 
 Use the updated branch from the repository root in the ordinary HPC account. The three prompts are for the existing offline Controller config from 40051, the original scientific submission draft used to create candidate.json, and its original submission request. Keep files local. The helper sets the private Python and SQLite extension paths. The existing compiler and static library directory are used only to build the new static entry.
 
@@ -45,11 +93,9 @@ Under `$HOME/AI-Chem-runtime/evidence/step1-3-d/open-d-pilot-v1` review the foll
 
 The proposed h_rt is 01:00:00. The deadline for the process tree is 3,480 seconds from supervisor startup, including up to 225 seconds of preflight. The last 120 seconds reserve cleanup and evidence time, with a 10-second forced cleanup bound and an alarm 30 seconds before the nominal hour. Scheduler startup also consumes allocation time. Confirm the registered runtime and scheduler values agree, and allow headroom for preflight, tracing and startup over comparable elapsed timings. Missing registration, disagreement or insufficient time requires review. No registered settings are edited.
 
-## Before any later release
+## Dispatch and collection safeguards
 
-A plan is no authorization. The internal Controller transition requires genuine approved live configuration, matching original bundle and request, RQS and Dialect proofs, live authorization, effective-execution evidence including the exact pilot plan and command digests in the execution review, and explicit token and plan confirmation. The ordinary effective-execution checks still apply. An unresolved historical PATH difference cannot be certified by a successful witness. The CLI deliberately exposes only prepare and collect. No approvals are written. Any future release decision must address the printed blockers, reference suitability and walltime.
-
-The global lock covers reconciliation, duplicate checks, staging and fresh admission. The permanent `node134-field-v1-open-d-pilot-v1.fence` precedes the sole dispatch permit. All competing field and normal Controller paths recognize it. An ambiguous submission, missing ID, partial evidence or armed fence requires reconciliation. Never reset or automatically retry. The node also creates an exclusive entry record before preflight.
+The global lock covers reconciliation, duplicate checks, release verification and fresh admission. The permanent `node134-field-v1-open-d-pilot-v1.fence` precedes the sole dispatch permit. All competing field and normal Controller paths recognize it. An ambiguous submission, missing ID, partial evidence or armed fence requires reconciliation. Never reset or automatically retry. The node also creates an exclusive entry record before preflight.
 
 Inside that one allocation, validation checks the spool, allocation, environment, local cwd, PE files, wrapper, input hashes, historical pins and actual VASP ownership. Numeric third-party directory owners may differ across hosts. Their replacement and same-UID risks remain. The glibc loader checks Bash, launcher and VASP with the exact role paths including both Open MPI prefixes on ranks. Only the pinned original script, launcher and VASP execs are permitted. Unexpected helpers, dependencies or mappings stop the run. The original script is invoked as `/bin/bash ./run.sh`. PID/start time, exec argv, OMPI rank and world size, ancestry, executable mappings and raw waits establish the 32 ranks without witness files. Snapshots cannot rule out transient mappings. Timeout, incomplete waits, forced cleanup, signal termination or nonzero exit block acceptance.
 

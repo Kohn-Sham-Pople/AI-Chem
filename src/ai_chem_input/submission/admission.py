@@ -107,6 +107,8 @@ def snapshot(profile,runner,cwd,deadline=None,ar_detail_policy='explicit_only'):
         job['slots']=max(job['slots'],info['slots'])
         # Identity dedup uses validated detail, not a truncated display name.
         job['token']=info['token']
+        job['manifest']=info['manifest']
+        job['cwd']=info['cwd']
         job['qsub_time']=info['qsub_time']
     return SchedulerSnapshot(profile['cluster_id'],profile['cluster_epoch'],profile['expected_owner']['name'],started,True,tuple(jobs),tuple(raw))
 

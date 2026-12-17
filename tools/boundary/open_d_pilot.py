@@ -1,4 +1,4 @@
-"""Master-only open_d production preparation and offline collection. No submit CLI."""
+"""Master-only open_d preparation, bounded operator release and collection."""
 import argparse
 import json
 import os
@@ -18,6 +18,7 @@ import mpi_supervisor as supervisor
 import open_d_site as site
 import open_d_termination as science
 import pilot_node as node
+import pilot_review as review_policy
 from ai_chem_input.config import loads
 from ai_chem_input.errors import InputError, require
 from ai_chem_input.paths import fsync_dir, inspect, private_dir, read_small, safe_path
@@ -249,13 +250,18 @@ def budget(plan,refs):
                 'UNRESOLVED' if not times else 'INSUFFICIENT' if max(times)>=seconds else 'REVIEW_REQUIRED')
 
 
-def prepare(profile,plan,bundle,refs,policy,accepted,old,audit):
+def available(profile,plan,bundle):
     require_unarmed(ROOT,profile)
     store = f.SubmissionStore(profile)
     store.guard()
     lookup = SimpleNamespace(request_json=canonical(plan['request']),calculation_key=plan['calculation_key'],
                              bundle_key=derive_bundle_key(bundle,profile))
     require(not store.lookup(request_id=plan['request']['request_id']) and not store.find(lookup),'PILOT_DUPLICATE')
+    return store,lookup.bundle_key
+
+
+def prepare(profile,plan,bundle,refs,policy,accepted,old,audit):
+    store,bundle_key = available(profile,plan,bundle)
     f.proof(profile,'scheduler_rqs_evidence','rqs')
     ar = f.proof(profile,'dialect_evidence','dialect')['ar_detail_policy']
     require(profile['queue_pending_policy'] == 'single_job_pilot','PILOT_ADMISSION')
@@ -264,7 +270,7 @@ def prepare(profile,plan,bundle,refs,policy,accepted,old,audit):
     require(token not in {loads(read_small(field.fence_path(profile,k)))['token'] for k in PREVIOUS},'PILOT_TOKEN')
     draft = dict(token=token,leg=LEG,fence=str(field.fence_path(profile,LEG)),
                  acceptance_sha256=sha256(canonical(accepted)),candidate_sha256=site.CANDIDATE,
-                 calculation_key=plan['calculation_key'],bundle_key=lookup.bundle_key,
+                 calculation_key=plan['calculation_key'],bundle_key=bundle_key,
                  manifest_sha256=bundle.manifest_sha256,ready_sha256=inspect(Path(bundle.path)/'READY.json')['sha256'],
                  request_sha256=inspect(os.environ['PILOT_REQUEST'])['sha256'],**site.STRICT)
     immutable(path,draft)
@@ -336,51 +342,99 @@ def collect(profile,r,plan,species,audit):
         else:
             process['issue'] = code
     disposition = science.disposition(scheduler,process,issues)
+    disposition['output_and_scf'] = ('FAILED' if issues else 'VERIFIED' if
+        process['status'] == 'EXITED' and process['value'] == 0 else 'UNRESOLVED')
     disposition.update(job=job,trace_sha256=trace_digest,identity=node.plan_identity(r),supervisor_exit='NOT_INDEPENDENTLY_OBSERVED',
-                       reference_comparison='PENDING',scientific_gate='PENDING')
+                       reference_comparison='UNRESOLVED',scientific_gate='PENDING')
     immutable(audit/'termination.json',disposition)
     return disposition
 
 
-def dispatch_reviewed(profile,plan,bundle,report,live_config,approved_plan,confirmed_token):
-    """Internal final gate only. Caller must hold the lock through fresh reconciliation."""
-    r = loads(read_small(ROOT/'mpi-release.json',node.LIMIT))
-    identity = node.plan_identity(r)
-    review = dict(identity,reference_sha256=report['reference_sha256'],walltime=report['walltime'])
-    require(confirmed_token == r['token'] and approved_plan == report['plan_sha256'] == sha256(canonical(review))
-            and report['walltime']['registered_match'] and report['walltime']['status'] != 'INSUFFICIENT'
-            and not os.path.lexists(field.fence_path(profile,LEG)), 'PILOT_APPROVAL')
-    live = preflight.build_submission_plan(plan['request'],live_config)
-    p = loads(live.config_json)['profile']
-    require(live.bundle == bundle and p['live_enabled'] and not p['paused'] and not p['paused_restore']
-            and p['site_options']['walltime'] == r['walltime']
-            and not any(p['site_options'].get(k) for k in ('project','account'))
-            and p.get('advance_reservation_policy','disabled') == 'disabled'
-            and all(p[k] == profile[k] for k in ('roots','expected_owner','cluster_id','cluster_epoch','state_epoch',
-                'qsub_path','qstat_path','qacct_path','sge_client_env','job_path','slots','user_quota_slots',
-                'scheduler_rqs_evidence','dialect_evidence','max_outstanding_controller_runs')),
-            'PILOT_LIVE_PROFILE')
-    preflight.verify_live_proofs(live,p)
-    # The generic proof alone describes the standard qsub command. The retained
-    # execution review must also cover this exact direct-entry plan.
-    effective = f.proof(p,'effective_execution_evidence','effective_execution')
-    reviewed = loads(site.checked_bytes(effective['source_records']['execution_review']['path'],
-                                        effective['evidence_digest']))
-    require(reviewed['pilot_plan_sha256'] == approved_plan and reviewed['command_digest'] == identity['command_digest'],
-            'PILOT_REVIEW_SCOPE')
-    preflight.refresh(live)
+def retained_release(profile,plan,bundle,policy,accepted,old):
+    """Revalidate the published artifacts without staging or replacing anything."""
+    available(profile,plan,bundle)
+    r = loads(site.checked_bytes(ROOT/'mpi-release.json',review_policy.RELEASE))
+    report,refs = review_policy.saved_plan(ROOT,r)
+    require(r['acceptance_sha256'] == sha256(canonical(accepted)) and
+            r['fence'] == str(field.fence_path(profile,LEG)) and
+            r['bundle_key'] == derive_bundle_key(bundle,profile) and
+            r['request_sha256'] == inspect(os.environ['PILOT_REQUEST'])['sha256'] and
+            r['cwd_metadata'] == site.cwd_metadata(bundle.path) and
+            report['walltime'] == budget(plan,refs),'PILOT_RETAINED_IDENTITY')
+    site.checked_bytes(ROOT/'intent.draft.json',r['draft_sha256'])
     node.inputs(r,True)
-    require(inspect(os.environ['PILOT_REQUEST'])['sha256'] == r['request_sha256'],'PILOT_REQUEST')
-    scope = dict(review,approved_plan_sha256=approved_plan,live_profile_sha256=live.config_sha256,
+    built,expected,scopes = check_build(ROOT,plan,policy,old,r['token'])
+    require(expected == r['python_pins'] and all(r[k] == v for k,v in built.items()) and
+            read_small(ROOT/'bootstrap-scope.json') == canonical(dict(scopes,pins_sha256=sha256(canonical(expected)))),
+            'PILOT_DEPLOYMENT')
+    inv = integrity.inventory(Path(old['witness']['path']),policy,old['compiler'],production=True)
+    require(all(canonical(r[k]) == canonical(v) for k,v in inv.items()),'PILOT_RUNTIME_CHANGED')
+    f.proof(profile,'scheduler_rqs_evidence','rqs')
+    f.proof(profile,'dialect_evidence','dialect')
+    return r,report,refs
+
+
+def dispatch_reviewed(profile,plan,bundle,report,proposal,approved_plan,confirmed_token):
+    """Locked final gate for the single pinned release. Never stage or generate approval."""
+    require(isinstance(proposal,dict) and approved_plan == review_policy.PLAN and
+            confirmed_token == review_policy.TOKEN,'PILOT_APPROVAL')
+    r = loads(site.checked_bytes(ROOT/'mpi-release.json',review_policy.RELEASE))
+    saved,refs = review_policy.saved_plan(ROOT,r)
+    require(saved == report and proposal == review_policy.proposal(
+            profile,plan,bundle,r,saved,refs,proposal['additional_references']),'PILOT_REVIEW_SCOPE')
+    p = review_policy.authorized(ROOT/'authorization-v1',proposal)
+    available(p,plan,bundle)
+    require(p['live_enabled'] and not p['paused'] and not p['paused_restore']
+            and review_policy.execution(bundle,p,r) == proposal['effective_execution'],'PILOT_LIVE_PROFILE')
+    preflight.check_profile_reference(plan['request'],p)
+    fresh = preflight.verify_prepared_bundle(bundle.path,bundle.manifest_sha256,p)
+    require(fresh == bundle and inspect(os.environ['PILOT_REQUEST'])['sha256'] == r['request_sha256'],
+            'PILOT_REQUEST')
+    preflight.reject_used(fresh)
+    node.inputs(r,True)
+    scope = dict(node.plan_identity(r),reference_sha256=report['reference_sha256'],walltime=report['walltime'],
+                 approved_plan_sha256=approved_plan,live_profile_sha256=review_policy.digest(p),
                  live_authorization_sha256=p['live_authorization']['sha256'],
-                 effective_execution_sha256=p['effective_execution_evidence']['sha256'])
-    # O_EXCL fence and single-use permit. Any ambiguous outcome leaves the fence armed.
+                 effective_execution_sha256=p['effective_execution_evidence']['sha256'],
+                 resource_policy_sha256=review_policy.digest(proposal['resource_policy']),
+                 proposal_sha256=review_policy.digest(proposal))
     f._admit_and_dispatch_locked(ROOT,p,LEG,r['token'],node.spec_for(r),scope)
+    return dict(job=read_small(ROOT/(LEG+'.id')).decode(),fence_state='ARMED',**site.STRICT)
 
 
-def run(operation,roots,*,authorization=None):
-    require(operation in ('prepare','collect','dispatch') and
-            (operation == 'dispatch') == (authorization is not None),'PILOT_OPERATION')
+def operator_step(operation,args,profile,plan,bundle,species,policy,accepted,old,note):
+    r,report,refs = retained_release(profile,plan,bundle,policy,accepted,old)
+    directory = private_dir(ROOT/'authorization-v1')
+    if operation == 'propose':
+        roots = args.references or []
+    else:
+        raw = read_small(directory/(args.proposal_sha256+'.json'),node.LIMIT)
+        require(sha256(raw) == args.proposal_sha256,'PILOT_PROPOSAL_CHANGED')
+        saved = loads(raw)
+        roots = saved['additional_references']['roots']
+    additional = science.references(roots,plan,species)
+    proposal = review_policy.proposal(profile,plan,bundle,r,report,refs,additional)
+    digest = review_policy.digest(proposal)
+    if operation == 'propose':
+        path = directory/(digest+'.json')
+        require(len(canonical(proposal)) <= node.LIMIT,'PILOT_PROPOSAL_LIMIT')
+        immutable(path,proposal)
+        return dict(proposal_file=str(path),proposal_sha256=digest,plan_file=report['plan_file'],
+                    reference_file=report['reference_report'],approval='PENDING',**site.STRICT)
+    require(args.proposal_sha256 == digest and saved == proposal,'PILOT_PROPOSAL_CHANGED')
+    if operation == 'approve':
+        return review_policy.approve(directory,proposal,note,f.save)
+    return dispatch_reviewed(profile,plan,bundle,report,proposal,args.plan_sha256,args.token)
+
+
+def run(operation,roots,*,args=None):
+    require(operation in ('prepare','collect','propose','approve','dispatch') and
+            (operation in ('prepare','collect') or args is not None) and
+            (not roots or operation in ('prepare','propose')),'PILOT_OPERATION')
+    note = None
+    if operation in ('approve','dispatch'):
+        # Never hold the Controller lock while waiting for interactive input.
+        note = review_policy.confirm(operation,args)
     profile = f.offline_profile()
     collecting = operation == 'collect'
     with global_lock(profile['roots']['lock']):
@@ -389,27 +443,32 @@ def run(operation,roots,*,authorization=None):
                                        search_recovery=True,rank_recovery=True,pilot=True,collect=collecting)
         draft,policy,_ = mpi.original(profile)
         require(history == draft['history'],'MPI_HISTORICAL_CHANGE')
+        if operation != 'prepare':
+            published = loads(site.checked_bytes(ROOT/'mpi-release.json',review_policy.RELEASE))
+            site.checked_bytes(ROOT/'accepted-40051.json',published['acceptance_sha256'])
         accepted,old = close_mpi(profile,audit,history)
         plan = site.candidate(mpi.CANDIDATE)
         bundle,species = original_inputs(profile,plan,os.environ['PILOT_CONFIG'],os.environ['PILOT_REQUEST'],not collecting)
         if collecting:
             r = loads(read_small(ROOT/'mpi-release.json',node.LIMIT))
             return collect(profile,r,plan,species,audit)
+        if operation in ('propose','approve','dispatch'):
+            return operator_step(operation,args,profile,plan,bundle,species,policy,accepted,old,note)
         source_roots = loads(read_small(os.environ['PILOT_CONFIG']))['profile']['roots']['source']
         refs = science.references(roots or [Path(p) for p in source_roots],plan,species)
         immutable(audit/'references.json',refs)
-        report = prepare(profile,plan,bundle,refs,policy,accepted,old,audit)
-        if operation == 'dispatch':
-            return dispatch_reviewed(profile,plan,bundle,report,**authorization)
-        return report
+        return prepare(profile,plan,bundle,refs,policy,accepted,old,audit)
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation',choices=['prepare','collect'])
+    parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
+    parser.add_argument('operation',choices=['prepare','collect','propose','approve','dispatch'])
     parser.add_argument('--references',type=Path,action='append')
+    parser.add_argument('--plan-sha256')
+    parser.add_argument('--token')
+    parser.add_argument('--proposal-sha256')
     args = parser.parse_args()
     try:
-        print(json.dumps(run(args.operation,args.references),sort_keys=True,indent=2))
-    except (InputError,OSError,KeyError,ValueError,TypeError,subprocess.SubprocessError) as exc:
+        print(json.dumps(run(args.operation,args.references,args=args),sort_keys=True,indent=2))
+    except (InputError,OSError,KeyError,ValueError,TypeError,EOFError,subprocess.SubprocessError) as exc:
         sys.exit('STOP '+str(exc))
