@@ -8,6 +8,16 @@ The operator reports that Job 40051 passed the master collector on December 17, 
 
 The master verifies the fixed token `7ce73306d30b498b9144d9ce2946153b` and release SHA-256 `63433ed027016789c2f6064cf5f15f610c5b04a4b573d887938e50bcc297aa3d`. It verifies the deployed v6 pins, scripts, entry, predecessor history, admission fence, archived queries and summary, then replays the full collector against fresh absence and non-AR accounting. Query files are written under the new audit. No prior release is rebuilt. The resulting `accepted-40051.json` binds the collector, node pins, result and artifact hashes, terminal history and predecessor fences. Its digest enters the new draft and release. Missing, rotated or contradictory evidence blocks preparation.
 
+## Resume after the master cache rejection
+
+Use the master procedure below with the same three original files and the same reference roots. The helper takes zero or more directory arguments under Bash 4.1 with nounset enabled. Omit directory arguments to use the original default source roots. Keep the existing pilot directory, draft, acceptance, plan-review directories, binaries and all fences.
+
+The master verifies the historical pin list against the retained policy, measures the shared interpreter, private libraries, source and entry, checks static linkage and regenerates the exact header in memory. It imports the deployed pilot_node under -I -S -B, including the supervisor, and inventories source, existing bytecode, extensions and private executable mappings. System mappings newly loaded by the probe require existing node pins. The master's own startup preload is outside the node inventory. This checks import-time dependencies only. Node startup and post-execution checks retain the entire pin set.
+
+Review `bootstrap-scope.json` alongside `mpi-release.json`. The node list contains the archived cache and system files under /lib, /lib64, /usr/lib and /usr/lib64. Their bytes are verified on the execution host. The master cache digest is never a replacement. In particular, the node cache remains `3dbdaf2ed08d3c36893ff3594b83d40899b37674bbe269bba3a3ebfd91a46f6f`. The accepted runtime replay uses recorded node observations. Master ELF candidate measurements remain distinct from historical node pins.
+
+Under the Controller lock, an intact build covering the production imports is reused. Only a verified legacy import set with missing production dependencies can trigger replacement, before any release publication, fence, qsub receipt, ID or execution evidence. In that case the old bin directory moves intact to `archive-before-pilot-imports/bin` and the new static entry retains the draft token and cwd. An inconsistent build or existing archive collision stops recovery. Never remove evidence to work around a STOP.
+
 ## Master procedure
 
 Use the updated branch from the repository root in the ordinary HPC account. The three prompts are for the existing offline Controller config from 40051, the original scientific submission draft used to create candidate.json, and its original submission request. Keep files local. The helper sets the private Python and SQLite extension paths. The existing compiler and static library directory are used only to build the new static entry.

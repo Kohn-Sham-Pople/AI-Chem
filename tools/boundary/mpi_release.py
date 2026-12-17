@@ -124,32 +124,60 @@ def sources():
     return result
 
 
-def python_pins(python,stage,policy):
+def node_system_file(path):
+    return str(path) == '/etc/ld.so.cache' or any(
+        Path(path).is_relative_to(root) for root in ('/lib64','/usr/lib64','/lib','/usr/lib'))
+
+
+def python_pins(python,stage,policy,*,production=False):
     # Exercise imports in the isolated interpreter. Only the private Python tree
     # and the new ctypes dependency may supplement the archived node pins.
     probe = """
 import sys,os,json
 sys.path.insert(0,sys.argv[1])
-import mpi_supervisor
+entry = sys.argv[2]
+def images():
+    paths = set()
+    with open('/proc/self/maps') as stream:
+        for line in stream:
+            row = line.rstrip().split(None,5)
+            if len(row) == 6 and 'x' in row[1] and row[5].startswith('/'):
+                paths.add(os.path.realpath(row[5]))
+    return paths
+initial = images()
+module = __import__(entry)
+if os.path.realpath(module.__file__) != os.path.join(sys.argv[1],entry+'.py'):
+    raise RuntimeError('wrong staged supervisor')
 files = set()
 for m in list(sys.modules.values()):
     for attr in ('__file__','__cached__'):
         name = getattr(m,attr,None)
         if name and os.path.isfile(name):
             files.add(os.path.realpath(name))
-for line in open('/proc/self/maps'):
-    name = line.split()[-1]
-    if os.path.basename(name).startswith('libffi.so'):
-        files.add(os.path.realpath(name))
+for name in images():
+    # Do not import the master's startup preload into node policy. Newly mapped
+    # system libraries must already have independent node evidence.
+    system = name.startswith(('/lib64/','/usr/lib64/','/lib/','/usr/lib/'))
+    if os.path.basename(name).startswith('libffi.so') or (
+            entry == 'pilot_node' and (not system or name not in initial)):
+        files.add(name)
 print(json.dumps(sorted(files)))
 """
-    output = subprocess.check_output([python,'-I','-S','-B','-c',probe,str(stage)],env={'LC_ALL':'C'},timeout=20)
-    pins = {p['path']:p['sha256'] for p in [policy['python'],*policy['bootstrap_files']]}
+    output = subprocess.check_output([python,'-I','-S','-B','-c',probe,str(stage),
+                                      'pilot_node' if production else 'mpi_supervisor'],env={'LC_ALL':'C'},timeout=20)
+    pins = {}
+    for item in [policy['python'],*policy['bootstrap_files']]:
+        require(pins.setdefault(item['path'],item['sha256']) == item['sha256'],'MPI_IMPORT_CHANGED',item['path'])
     for name in loads(output):
         path = Path(name)
         if stage in path.parents:
             continue
-        require(Path(python).parent.parent in path.parents or path.name.startswith('libffi.so'),'MPI_IMPORT_SCOPE',name)
+        if node_system_file(path):
+            require(name in pins,'MPI_IMPORT_SYSTEM_UNVERIFIED',name)
+            continue
+        require(name in pins or Path(python).parent.parent in path.parents or
+                (path.name.startswith('libffi.so') and Path.home()/'apps/libffi' in path.parents),
+                'MPI_IMPORT_SCOPE',name)
         digest = inspect(boundary.trusted_path(path,(0,1078)))['sha256']
         require(pins.setdefault(name,digest) == digest,'MPI_IMPORT_CHANGED',name)
     return pins
@@ -219,7 +247,7 @@ def build(policy,runtime,root,token,prior=None,*,pilot_cwd=None):
         f.save(dest,read_small(path))
     python = runtime['python']['path']
     boundary.verify_pin(runtime['python'],owners=(0,1078))
-    pins = python_pins(python,src,policy)
+    pins = python_pins(python,src,policy,production=True) if pilot_cwd else python_pins(python,src,policy)
     for name in files:
         pins[str(root/'bin/src'/name)] = inspect(src/name)['sha256']
     f.save(stage/'mpi_release.h',header(root,python,pins,token,pilot_cwd=pilot_cwd))

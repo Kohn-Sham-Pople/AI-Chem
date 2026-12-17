@@ -20,7 +20,7 @@ import open_d_termination as science
 import pilot_node as node
 from ai_chem_input.config import loads
 from ai_chem_input.errors import InputError, require
-from ai_chem_input.paths import inspect, private_dir, read_small, safe_path
+from ai_chem_input.paths import fsync_dir, inspect, private_dir, read_small, safe_path
 from ai_chem_input.provenance import canonical, sha256
 from ai_chem_input.state import global_lock
 from ai_chem_input.submission import boundary, field, preflight
@@ -130,23 +130,83 @@ def original_inputs(profile,plan,config_path,request_path,fresh):
     return bundle,species
 
 
-def stage(plan,profile,policy,accepted,old,draft):
-    root = ROOT
-    token = draft['token']
-    if not os.path.lexists(root/'bin'):
-        mpi.build(policy,old['runtime'],root,token,pilot_cwd=plan['cwd'])
+def verify_bootstrap(pins,policy):
+    """The archived policy authenticates node pins. Only the node can remeasure them."""
+    historical = {pin['path']:pin['sha256'] for pin in policy['bootstrap_files']}
+    historical[policy['python']['path']] = policy['python']['sha256']
+    require(historical.items() <= pins.items(),'PILOT_BOOTSTRAP_CHANGED')
+    scopes = dict(node=[],shared=[])
+    for path,digest in sorted(pins.items()):
+        if mpi.node_system_file(path):
+            require(historical.get(path) == digest,'PILOT_NODE_PIN_UNKNOWN',path)
+            scopes['node'].append(path)
+        else:
+            boundary.verify_pin(dict(path=path,sha256=digest),owners=(0,1078))
+            scopes['shared'].append(path)
+    return scopes
+
+
+def check_build(root,plan,policy,old,token):
     built = loads(read_small(root/'bin/build.json'))
+    pins = built['python_pins']
+    src = root/'bin/src'
     files = dict(mpi.sources(),**{'pilot_node.py':mpi.TOOLS/'pilot_node.py'})
+    staged = {}
     for name,path in files.items():
-        dest = root/'bin/src'/name
-        require(inspect(path)['sha256'] == inspect(dest)['sha256'] == built['python_pins'][str(dest)],
-                'PILOT_DEPLOYMENT',name)
-    generated = mpi.header(root,old['runtime']['python']['path'],built['python_pins'],token,pilot_cwd=plan['cwd'])
+        dest = src/name
+        staged[str(dest)] = inspect(path)['sha256']
+        require(staged[str(dest)] == inspect(dest)['sha256'] == pins[str(dest)],'PILOT_DEPLOYMENT',name)
+    for item in src.rglob('*'):
+        safe_path(item)
+        require(item.is_dir() or str(item) in staged,'PILOT_DEPLOYMENT',str(item))
+    python = old['runtime']['python']['path']
+    require(policy['python'] == old['runtime']['python'],'PILOT_INTERPRETER')
+    generated = mpi.header(root,python,pins,token,pilot_cwd=plan['cwd'])
     require(read_small(root/'bin/mpi_release.h') == generated,'PILOT_HEADER')
-    for path,digest in built['python_pins'].items():
-        boundary.verify_pin(dict(path=path,sha256=digest),owners=(0,1078))
+    scopes = verify_bootstrap(pins,policy)
+    require(built['entry']['path'] == str(root/'bin/rehearsal-entry'),'PILOT_ENTRY')
     entry = boundary.verify_pin(built['entry'],owners=(0,1078))
     boundary.elf_interpreter(entry,static=True)
+    expected = dict(mpi.python_pins(python,src,policy,production=True),**staged)
+    require(pins.items() <= expected.items(),'PILOT_IMPORT_CHANGED')
+    return built,expected,scopes
+
+
+def require_unarmed(root,profile):
+    require(not os.path.lexists(field.fence_path(profile,LEG)),'FIELD_ALREADY_ARMED')
+    forbidden = ('joined.log','node-runtime.json',LEG+'.id')
+    require(not any(p.name in forbidden or p.name.startswith(('pilot-',LEG+'.qsub.'))
+                    for p in root.iterdir()),'PILOT_PRIOR_ATTEMPT')
+
+
+def deployment(root,profile,plan,policy,old,token):
+    # Called under the same global lock as draft reconciliation and admission.
+    require_unarmed(root,profile)
+    if not os.path.lexists(root/'bin'):
+        require(not os.path.lexists(root/'mpi-release.json'),'PILOT_RELEASE_EXISTS')
+        mpi.build(policy,old['runtime'],root,token,pilot_cwd=plan['cwd'])
+    built,expected,scopes = check_build(root,plan,policy,old,token)
+    if built['python_pins'] != expected:
+        # Only a verified legacy build missing production imports can be replaced.
+        legacy = mpi.python_pins(policy['python']['path'],root/'bin/src',policy)
+        external = {k:v for k,v in built['python_pins'].items() if root/'bin/src' not in Path(k).parents}
+        require(external == legacy and not os.path.lexists(root/'mpi-release.json'),'PILOT_REBUILD_SCOPE')
+        require_unarmed(root,profile)
+        archive = root/'archive-before-pilot-imports'
+        archive.mkdir(mode=0o700)
+        (root/'bin').rename(archive/'bin')
+        fsync_dir(archive)
+        fsync_dir(root)
+        mpi.build(policy,old['runtime'],root,token,pilot_cwd=plan['cwd'])
+        built,rechecked,scopes = check_build(root,plan,policy,old,token)
+        require(built['python_pins'] == rechecked == expected,'PILOT_IMPORT_CHANGED')
+    return built,scopes
+
+
+def stage(plan,profile,policy,accepted,old,draft):
+    root = ROOT
+    built,scopes = deployment(root,profile,plan,policy,old,draft['token'])
+    immutable(root/'bootstrap-scope.json',dict(scopes,pins_sha256=sha256(canonical(built['python_pins']))))
     inv = integrity.inventory(Path(old['witness']['path']),policy,old['compiler'],production=True)
     require(inv['closures'][site.VASP].get('libmpi.so.12',{}).get('path') == site.MPI_LIB+'/libmpi.so.12.0.7',
             'PILOT_VASP_CLOSURE')
@@ -182,10 +242,7 @@ def budget(plan,refs):
 
 
 def prepare(profile,plan,bundle,refs,policy,accepted,old,audit):
-    require(not os.path.lexists(field.fence_path(profile,LEG)),'FIELD_ALREADY_ARMED')
-    require(not any(os.path.lexists(ROOT/name) for name in
-            ('pilot-entered.json','pilot-start.json','joined.log','pilot-failure.json','pilot-result.json',
-             LEG+'.id',LEG+'.qsub.stdout',LEG+'.qsub.stderr')),'PILOT_PRIOR_ATTEMPT')
+    require_unarmed(ROOT,profile)
     store = f.SubmissionStore(profile)
     store.guard()
     lookup = SimpleNamespace(request_json=canonical(plan['request']),calculation_key=plan['calculation_key'],
