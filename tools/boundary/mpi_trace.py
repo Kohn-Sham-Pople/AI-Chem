@@ -57,7 +57,7 @@ def child(argv,env):
     return pid
 
 
-def terminate_owned(active,limit,*,stopped=None):
+def terminate_owned(active,limit,*,stopped=None,cleanup=None):
     # A tracee stays waitable until reaped. Never signal a pid after its final wait.
     while active and time.monotonic() < limit:
         for pid in list(active):
@@ -80,13 +80,17 @@ def terminate_owned(active,limit,*,stopped=None):
                 continue
             if os.WIFSTOPPED(status):
                 if status >> 16 in (FORK,VFORK,CLONE):
-                    register_child(active,pid)
+                    new = register_child(active,pid)
+                    if cleanup is not None:
+                        cleanup['forks'].append(dict(parent=active[pid],child=active[new]))
                 try:
                     trace(CONT,pid,signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-            else:
-                active.pop(pid,None)
+            elif os.WIFEXITED(status) or os.WIFSIGNALED(status):
+                row = active.pop(pid)
+                if cleanup is not None:
+                    cleanup['waits'].append(dict(row,raw=status))
         if active:
             time.sleep(0.01)
     require(not active,'MPI_CLEANUP_UNVERIFIED')
@@ -100,7 +104,7 @@ def register_child(active,parent):
     return pid
 
 
-def observe(argv,env,deadline,record,validate_exec,ready=None,*,validate_maps=None):
+def observe(argv,env,deadline,record,validate_exec,ready=None,*,validate_maps=None,retain_cleanup=False):
     """Run in a single-threaded observer with no unrelated children."""
     root = child(argv,env)
     active = {root:identity(root)}
@@ -171,7 +175,21 @@ def observe(argv,env,deadline,record,validate_exec,ready=None,*,validate_maps=No
                 time.sleep(0.005)
         require(not newborn and (ready is None or len(sent) == 32),'MPI_SIGNAL_MISSING')
         record['cleanup'] = 'REAPED'
+    except BaseException as exc:
+        if retain_cleanup:
+            # A cleanup error can replace this exception in the outer failure record.
+            record['observation_failure'] = dict(kind=type(exc).__name__,issue=str(exc))
+        raise
     finally:
         if active:
-            terminate_owned(active,time.monotonic()+10,stopped=stopped)
-            record['cleanup'] = 'FORCED'
+            cleanup = None
+            if retain_cleanup:
+                # Keep forced-phase receipts separate. They cannot satisfy normal termination.
+                cleanup = dict(initial=list(active.values()),forks=[],waits=[],complete=False)
+                record.update(cleanup='FORCED_INCOMPLETE',forced_cleanup=cleanup)
+            try:
+                terminate_owned(active,time.monotonic()+10,stopped=stopped,cleanup=cleanup)
+                record['cleanup'] = 'FORCED'
+            finally:
+                if cleanup is not None:
+                    cleanup.update(remaining=list(active.values()),complete=not active)

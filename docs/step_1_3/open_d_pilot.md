@@ -1,6 +1,73 @@
-# First CaCu(SeO3)2 production pilot on node134
+# CaCu(SeO3)2 production timeout recovery on node134
 
-## Current step — prepare a proposal only
+## Current procedure for Job 40052
+
+Run the following from the existing repository on the HPC master. This procedure stops at the unapproved v8 proposal. Do not repeat any MPI experiment or run the command shown inside the proposal. The v7 procedure below is historical.
+
+### A. Update the checkout
+
+```bash
+(
+  set -eu
+  test "$(git symbolic-ref HEAD)" = refs/heads/codex/step1-3-submission
+  test -z "$(git status --porcelain)"
+  git fetch origin codex/step1-3-submission
+  git merge --ff-only FETCH_HEAD
+  git rev-parse HEAD
+)
+```
+
+Check the printed commit against the reviewed release. Stop on divergence. Keep all existing HPC files, including the failed audit in `plan-review-0bgbbggw`.
+
+### B–D. Reconcile, prepare and inspect
+
+Use the same three absolute paths used by the v7 operator. Python, SQLite extensions and the static library directory are unchanged. The tools only need ordinary account access. A STOP leaves evidence in place. Do not remove a marker, repair a partial deployment by hand, or automatically retry.
+
+```bash
+(
+  set -eu
+  umask 077
+  export AI_CHEM_PY="$HOME/apps/python39/bin/python3.9"
+  export PYTHONPATH="$PWD/src:$HOME/apps/phase1_pyext"
+  read -r -p 'Job 40051 offline Controller config: ' SUBMIT_CONFIG
+  read -r -p 'Original d-shell submission draft: ' PILOT_CONFIG
+  read -r -p 'Original d-shell submission request: ' PILOT_REQUEST
+  export SUBMIT_CONFIG PILOT_CONFIG PILOT_REQUEST
+  retry="$HOME/AI-Chem-runtime/evidence/step1-3-d/open-d-pilot-after-40052"
+
+  "$AI_CHEM_PY" -B tools/boundary/pilot_retry.py reconcile
+  "$AI_CHEM_PY" -B -m json.tool "$retry/predecessor.json"
+
+  "$AI_CHEM_PY" -B tools/boundary/pilot_retry.py propose
+  "$AI_CHEM_PY" -B -m json.tool "$retry/retry-plan.json"
+  set -- "$retry"/authorization-v1/*.json
+  test "$#" -eq 1
+  test -f "$1"
+  sha256sum "$retry/mpi-release.json" "$retry/predecessor.json" "$1"
+  "$AI_CHEM_PY" -B -m json.tool "$1"
+)
+```
+
+Reconciliation uses fresh scheduler queries. Historical records go under a new private `historical/` directory and current job queries under `current-production/` for each collection. Job 40052's retained data is reread in place. The new root holds the reconciliation audits, predecessor digest record and successor artifacts. Existing audit files are never opened for writing.
+
+The v7 terminal marker is created under the Controller lock after validating release, draft, authorization, permanent fence, receipt, terminal absence, non-AR accounting, node observations and incomplete output. Its bytes are the ASCII SHA-256 of the original fence. The fence remains permanent. A scheduler-terminal rejection closes the visibility gap only. A mismatched marker, partial output drift or evidence that has rotated out of accounting blocks progress. Earlier hashes authenticate already pinned objects. For previously unpinned files, the first reconciliation records a local integrity baseline after consistency checks. It cannot prove the files were never altered before that point.
+
+### Review before stopping
+
+- Require job 40052, terminal true, acceptance REJECTED, MPI_TIMEOUT and FORCED cleanup. The expected record has 34 execs, 66 forks, VASP ranks 0–31, zero waits and one launcher mapping sample. The rank executions do not establish rank completion, complete mapping coverage, cleanup receipts or the supervisor's final OS status. Accounting zero cannot certify success. Job 39682 remains ACCOUNTING_DISAGREEMENT. Job 40051 remains accepted for the witness contract only.
+- Confirm the two DAV timing lines, NELM, partial hashes and empty restart files. Parameters are reported only when parsed from OUTCAR. A conflicting printed parameter blocks reconciliation. The time extrapolation is 1,625.3347 × 60 = 97,520.082 seconds, about 27.09 hours. Two iterations provide no upper bound on later SCF costs, convergence or finalization.
+- Verify release version 8 and a new token. Confirm the new cwd is the original calculation directory's sibling `open-d-pilot-after-40052`. Input files are independently materialized from the original verified payload using exclusive, hash-checked copies and the original provenance. Both packages pass the bundle validator. The scientific calculation key, input hashes and preparation manifest stay identical. The location-based bundle key, run token, deployment and fence path are distinct. No WAVECAR, CHGCAR or partial output enters the fresh bundle.
+- Compare the printed release, predecessor and proposal hashes with the plan fields and proposal filename. The plan digest covers the command and identity, predecessor digest, reference digest and resource policy. Verify `h_rt=48:00:00`, all.q@node134, mpi_32, 32 slots, explicit PATH and the unchanged role-specific libraries. Keep the original VASP binary, input parameters and parallelization.
+- The scheduler budget is 172,800 seconds. The monotonic supervisor deadline is 172,680 seconds from supervisor start including up to 225 seconds of initial runtime preflight. A 120-second reserve includes a bounded ten-second cleanup attempt. The backup alarm fires at 172,770 seconds from supervisor start. SGE startup uses additional allocation time. The static entry checks the release bytes, token, cwd and pinned supervisor. It has no separate scheduler timeout. The isolated supervisor validates the v8 policy before launching anything.
+- The proposal must say UNARMED, approval PENDING, scientific gate PENDING and dispatch_allowed false. The proposal itself has null approval. No live authorization or retry fence should exist. Stop here.
+
+A later operator decision would have to bind this exact new plan, token, predecessor, proposal digest, execution profile and 172,800-second budget. The previous approval is unusable. Any later submission requires a separate interactive confirmation, fresh locked history and duplicate checks, RQS and Dialect proofs and a fresh non-AR snapshot with observed slots plus unseen reservations plus 32 at most 320. The new permanent fence precedes the only possible dispatch. Ambiguity never permits an automatic retry.
+
+For v8, natural kernel waits and waits actually observed in the forced cleanup phase are separate. The trace retains the initial cleanup set, newly observed children, raw waits and remaining identities even when cleanup fails. Complete forced-phase receipts cover tracked tasks only. Forced cleanup always fails the normal acceptance contract. Normal collection still requires full lineage, mapping coverage, successful independent waits, runtime integrity before and after execution, unchanged inputs, output validation and SCF convergence. Numerical comparison and final scientific acceptance remain separate.
+
+---
+
+## Historical v7 preparation and review
 
 The retained v7 pilot uses token `c5c7e197f76142f2a1c27d481cbd829d`. Keep the original draft, archived build, private bundle, accepted MPI record and all fences. Skip the older preparation and cache recovery instructions below. Do not execute printed qsub arguments directly.
 
@@ -42,7 +109,7 @@ Check that the hash matches the printed proposal digest and filename. Expect nul
 
 **Stop here for this review.** No authorization or submission is requested.
 
-## Later operator-only transitions
+## Historical v7 operator-only transitions
 
 Only after a deliberate review, use the same environment variables in an interactive master terminal. The CLI form is `"$AI_CHEM_PY" -B tools/boundary/open_d_pilot.py OPERATION --plan-sha256 PLAN --token TOKEN --proposal-sha256 PROPOSAL_DIGEST`. Use the exact values above and the inspected proposal digest. Do not pipe confirmation or automate either step.
 

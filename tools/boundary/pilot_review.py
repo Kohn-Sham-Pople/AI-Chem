@@ -16,8 +16,8 @@ from ai_chem_input.submission import preflight
 from ai_chem_input.submission.models import checked
 from ai_chem_input.submission.sge import command, job_path_value
 
-TOKEN = 'c5c7e197f76142f2a1c27d481cbd829d'
-RELEASE = '1968dfb66a977c003ee8b00e69c8795d6bde1fd57b4eecb77e0dc2496d074015'
+TOKEN = node.PREVIOUS_TOKEN
+RELEASE = node.PREVIOUS_RELEASE
 PLAN = 'e6e01795b27f1e1b8c037f0acc13f3f1f8b5d6fa255b3cbdbe69842d5f6ca459'
 COMMAND = '01b9597cf538c2bba35bfeb6229b2e2f3a9667bad5ce7b58e5298b317937bf5f'
 
@@ -100,7 +100,7 @@ def execution(bundle, p, r):
             and ['-V'] in analysis['directives'] and '-V' not in spec.argv,'PILOT_SCRIPT_POLICY')
     # The standard command digest describes script mode. Bind the actual binary command instead.
     roles = site.role_paths()
-    return dict(kind='direct_entry_v7', script_sha256=site.SCRIPT, directives=analysis['directives'],
+    return dict(kind='direct_entry_v'+str(r['version']), script_sha256=site.SCRIPT, directives=analysis['directives'],
                 changes=sorted(set(analysis['changes']) | {'binary_direct_entry','explicit_bash','node134_only',
                     'joined_output_destination','non_rerunnable','explicit_walltime','role_library_environments',
                     'explicit_token_manifest_cell','scheduler_defaults_cleared'}),
@@ -112,7 +112,7 @@ def execution(bundle, p, r):
                 bash=['/bin/bash','./run.sh'], launcher=[site.MPI,'-np','32','-machinefile','$TMPDIR/machines',site.VASP],
                 original_script_byte_identical=True, original_launcher_and_vasp_unchanged=True,
                 invocation='-b y -shell n, static supervisor then explicit Bash',
-                entry=r['entry'], job_name='ac_'+r['token'], joined_output=str(node.ROOT/'joined.log'),
+                entry=r['entry'], job_name='ac_'+r['token'], joined_output=str(node.release_root(r)/'joined.log'),
                 allocation='all.q@node134 mpi_32 32 non-AR', rerunnable=False, export_all=False,
                 ordinary_equivalence='UNVERIFIED', history={
                     '39330/39331':'Full PATH differed by the job TMPDIR prefix. Validate the full ordered direct PATH.',
@@ -130,11 +130,18 @@ def proposal(profile, plan, bundle, r, report, refs, additional):
                 reference_comparison='UNRESOLVED', tolerances=None, approval=None, **site.STRICT)
 
 
-def confirm(operation, args):
-    require(args.plan_sha256 == PLAN and args.token == TOKEN and
-            re.fullmatch('[a-f0-9]{64}',args.proposal_sha256 or ''),'PILOT_CONFIRMATION')
+def confirm(operation, args, *, retry=False):
+    if retry:
+        require(re.fullmatch('[a-f0-9]{64}',args.plan_sha256 or '') and
+                re.fullmatch('[a-f0-9]{32}',args.token or '') and args.token != TOKEN,'PILOT_CONFIRMATION')
+    else:
+        require(args.plan_sha256 == PLAN and args.token == TOKEN,'PILOT_CONFIRMATION')
+    require(re.fullmatch('[a-f0-9]{64}',args.proposal_sha256 or ''),'PILOT_CONFIRMATION')
     require(sys.stdin.isatty() and sys.stdout.isatty(), 'PILOT_OPERATOR_TERMINAL')
     verb = 'APPROVE EXECUTION AND 3600s RESOURCE AND ONE LIVE PILOT' if operation == 'approve' else 'SUBMIT ONE VASP PILOT'
+    if retry:
+        verb = ('APPROVE ONE RETRY AFTER 40052 WITH 172800s BUDGET' if operation == 'approve'
+                else 'SUBMIT ONE VASP RETRY AFTER 40052')
     phrase = verb+' '+args.proposal_sha256
     require(input('Type exactly "'+phrase+'" to continue\n') == phrase,'PILOT_CONFIRMATION')
     if operation == 'approve':
@@ -147,10 +154,16 @@ def records(directory, proposal, approval):
     """Chain the two decisions into the standard single-job live authorization."""
     p = proposal['profile_template']
     require(approval['reviewer'] == p['expected_owner']['name'] and approval['note'].strip(),'PILOT_OPERATOR')
-    decision = dict(kind='open_d_direct_approval_v1', approval=approval, proposal_sha256=digest(proposal),
+    retry = proposal['kind'] == 'open_d_retry_40052'
+    if retry:
+        require(proposal['resource_policy'] == node.retry_budget() and proposal['identity']['token'] != TOKEN
+                and proposal['identity']['predecessor_sha256'] == proposal['predecessor_sha256'],
+                'PILOT_RETRY_APPROVAL')
+    kind = 'open_d_retry_40052_approval_v1' if retry else 'open_d_direct_approval_v1'
+    decision = dict(kind=kind, approval=approval, proposal_sha256=digest(proposal),
                     approved_execution_sha256=digest(proposal['effective_execution']),
                     approved_resource_sha256=digest(proposal['resource_policy']),
-                    plan_sha256=PLAN, identity=proposal['identity'], profile_template_sha256=digest(p))
+                    plan_sha256=proposal['plan_sha256'] if retry else PLAN, identity=proposal['identity'], profile_template_sha256=digest(p))
     pin = dict(path=str(directory/'decision.json'),sha256=digest(decision))
     live = dict(p,approval=approval,effective_execution_evidence=pin)
     auth = dict(schema_version=1, kind='live_authorization', mode='single_job_pilot',
@@ -177,6 +190,7 @@ def approve(directory, proposal, note, save):
 
 def authorized(directory, proposal):
     decision = loads(read_small(safe_path(directory/'decision.json')))
+    require(isinstance(decision,dict) and isinstance(decision.get('approval'),dict),'PILOT_APPROVAL_CHANGED')
     expected,auth,p = records(directory,proposal,decision['approval'])
     require(read_small(directory/'decision.json') == canonical(expected)
             and read_small(directory/'live-authorization.json') == canonical(auth),'PILOT_APPROVAL_CHANGED')

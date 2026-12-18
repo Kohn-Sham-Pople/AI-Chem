@@ -96,9 +96,12 @@ def node_view(release, observed, classes, historical):
                   witness_closure=rebind(release['witness_closure']),bash_closure=rebind(release['bash_closure']))
     require(result['bash_closure'] == release['bash_closure'],'MPI_NODE_HISTORY_BINDING')
     if production(release):
-        require(release['version'] == 7 and release['role_paths'] == site.role_paths()
+        require(release['version'] in (7,8) and release['role_paths'] == site.role_paths()
                 and release['accepted_node_pins'] and all(result['rank_map_pins'].get(k) == v
                 for k,v in release['accepted_node_pins'].items()),'PILOT_NODE_PINS')
+    if release.get('version') == 8:
+        require(production(release) and sha256(canonical(result['rank_map_pins'])) ==
+                release['predecessor_node_pins_sha256'],'PILOT_RETRY_NODE_PINS')
     if release.get('version') == 6:
         require(release['role_paths'] == site.role_paths(),'MPI_ROLE_POLICY')
         if release.get('prior_failure',{}).get('job') == '40050':

@@ -30,15 +30,50 @@ LIMIT = 64*1024*1024
 save = supervisor.save
 
 
+PREVIOUS_TOKEN = 'c5c7e197f76142f2a1c27d481cbd829d'
+PREVIOUS_RELEASE = '1968dfb66a977c003ee8b00e69c8795d6bde1fd57b4eecb77e0dc2496d074015'
+
+
+def retry_budget():
+    # The two measured iterations justify an experiment, never a runtime guarantee.
+    return dict(kind='timeout_retry_40052_v1',scheduler_seconds=172800,supervisor_seconds=172680,
+                cleanup_seconds=120,preflight_max_seconds=225,alarm_seconds=172770,
+                observed_seconds=['1500.9190','1625.3347'],nelm=60,extrapolated_seconds='97520.082',
+                sufficiency='UNVERIFIED')
+
+
+def release_root(r):
+    if r['version'] == 8:
+        return ROOT.with_name(field.PILOT_RETRY_LEG)
+    require(r['version'] == 7,'PILOT_RELEASE')
+    return ROOT
+
+
+def deadlines(r):
+    if r['version'] == 7:
+        require(r['walltime'] == '01:00:00' and r.get('margin_seconds',MARGIN) == MARGIN,'PILOT_RELEASE')
+        return 3480,3570,225
+    policy = r['resource_policy']
+    require(r['version'] == 8 and canonical(policy) == canonical(retry_budget())
+            and r['walltime'] == '48:00:00' and r['margin_seconds'] == policy['cleanup_seconds'] == MARGIN
+            and policy['supervisor_seconds'] + MARGIN == policy['scheduler_seconds']
+            and policy['alarm_seconds'] == policy['scheduler_seconds']-30,'PILOT_RETRY_BUDGET')
+    return policy['supervisor_seconds'],policy['alarm_seconds'],policy['preflight_max_seconds']
+
+
 def spec_for(r):
     token = r['token']
-    require(r['version'] == 7 and r['execution_scope'] == 'production' and
-            r['candidate_sha256'] == site.CANDIDATE and r['walltime'] == '01:00:00' and
-            r['entry']['path'] == str(ROOT/'bin/rehearsal-entry') and
-            r['evidence_root'] == str(ROOT) and r['leg'] == field.PILOT_LEG and
+    root = release_root(r)
+    deadlines(r)
+    if r['version'] == 8:
+        require(token != PREVIOUS_TOKEN and r['predecessor_release'] == PREVIOUS_RELEASE
+                and re.fullmatch('[a-f0-9]{64}',r['predecessor_sha256']),'PILOT_RETRY_SCOPE')
+    require(r['execution_scope'] == 'production' and r['candidate_sha256'] == site.CANDIDATE and
+            r['entry']['path'] == str(root/'bin/rehearsal-entry') and
+            r['evidence_root'] == str(root) and r['leg'] == (field.PILOT_RETRY_LEG if r['version'] == 8 else field.PILOT_LEG) and
             re.fullmatch('[a-f0-9]{32}',token) and token != TOKEN,'PILOT_RELEASE')
     args = ['-clear','-terse','-b','y','-shell','n','-r','n','-cwd','-hard','-q','all.q@node134',
-            '-pe','mpi_32','32','-N','ac_'+token,'-j','y','-o',str(ROOT/'joined.log'),
+            '-pe','mpi_32','32','-N','ac_'+token,'-j','y','-o',str(root/'joined.log'),
             '-v','AI_CHEM_RUN_TOKEN='+token+',AI_CHEM_MANIFEST_SHA256='+r['manifest_sha256']+
             ',PATH='+job_path_value(r)+',SGE_CELL='+r['runtime']['cell'],'-l','h_rt='+r['walltime'],
             r['entry']['path'],sha256(canonical(r)),token]
@@ -46,18 +81,23 @@ def spec_for(r):
 
 
 def plan_identity(r):
-    return dict(release_sha256=sha256(canonical(r)),command_digest=command_digest(spec_for(r)),
+    identity = dict(release_sha256=sha256(canonical(r)),command_digest=command_digest(spec_for(r)),
                 token=r['token'],calculation_key=r['calculation_key'],manifest_sha256=r['manifest_sha256'],
                 acceptance_sha256=r['acceptance_sha256'],draft_sha256=r['draft_sha256'])
+    if r['version'] == 8:
+        identity.update(predecessor_sha256=r['predecessor_sha256'],bundle_key=r['bundle_key'],
+                        resource_policy_sha256=sha256(canonical(r['resource_policy'])))
+    return identity
 
 
 def verify_fence(r,scope):
     spec = spec_for(r)
     identity = plan_identity(r)
-    draft = loads(site.checked_bytes(ROOT/'intent.draft.json',r['draft_sha256']))
+    root = release_root(r)
+    draft = loads(site.checked_bytes(root/'intent.draft.json',r['draft_sha256']))
     acceptance = loads(site.checked_bytes(ROOT/'accepted-40051.json',r['acceptance_sha256']))
     path = safe_path(r['fence'])
-    require(path.name == 'node134-field-v1-'+field.PILOT_LEG+'.fence' and
+    require(path.name == 'node134-field-v1-'+r['leg']+'.fence' and
             acceptance['release_sha256'] == RELEASE and acceptance['job'] == JOB and
             acceptance['token'] == TOKEN and acceptance['acceptance'] == 'ACCEPTED_MPI_REHEARSAL' and
             acceptance['node_pins'] == r['accepted_node_pins'] and
@@ -70,18 +110,45 @@ def verify_fence(r,scope):
     review = dict(identity,reference_sha256=fence['reference_sha256'],walltime=fence['walltime'])
     require(scope['job'] not in acceptance['jobs'] and scope['token'] == r['token']
             and scope['entry'] == list(spec.argv[-3:]) and fence['argv'] == list(spec.argv)
-            and fence['root'] == str(ROOT) and all(fence[k] == v for k,v in identity.items())
+            and fence['root'] == str(root) and all(fence[k] == v for k,v in identity.items())
             and all(re.fullmatch('[0-9a-f]{64}',fence[k]) for k in
                     ('live_profile_sha256','live_authorization_sha256','effective_execution_sha256'))
             and fence['approved_plan_sha256'] == sha256(canonical(review))
             and all(fence[k] == r[k] for k in ('rqs_sha256','dialect_sha256'))
-            and read_small(ROOT/(field.PILOT_LEG+'.id')) == scope['job'].encode(),'PILOT_FENCE')
+            and read_small(root/(r['leg']+'.id')) == scope['job'].encode(),'PILOT_FENCE')
     site.check_fence_admission(fence)
+    if r['version'] == 8:
+        prior = loads(site.checked_bytes(root/'predecessor.json',r['predecessor_sha256']))
+        previous = path.with_name('node134-field-v1-'+field.PILOT_LEG+'.fence')
+        site.checked_bytes(previous,prior['fence_sha256'])
+        require(prior['job'] == '40052' and prior['terminal'] is True and prior['acceptance'] == 'REJECTED'
+                and prior['release_sha256'] == PREVIOUS_RELEASE and prior['token'] == PREVIOUS_TOKEN
+                and read_small(previous.with_suffix('.terminal')) == prior['fence_sha256'].encode()
+                and scope['job'] != prior['job'] and fence['walltime'] == r['resource_policy']
+                and prior['supervisor_failure'] == 'MPI_TIMEOUT' and prior['waits'] == 0
+                and prior['node_pins_sha256'] == r['predecessor_node_pins_sha256']
+                and prior['cleanup'] == 'FORCED' and draft['resource_policy'] == r['resource_policy']
+                and draft['predecessor_sha256'] == r['predecessor_sha256'],'PILOT_RETRY_PREDECESSOR')
+        directory = root/'authorization-v1'
+        decision = loads(site.checked_bytes(directory/'decision.json',fence['effective_execution_sha256']))
+        site.checked_bytes(directory/'live-authorization.json',fence['live_authorization_sha256'])
+        require(re.fullmatch('[a-f0-9]{64}',fence['proposal_sha256']),'PILOT_RETRY_APPROVAL')
+        proposal = loads(site.checked_bytes(directory/(fence['proposal_sha256']+'.json'),fence['proposal_sha256']))
+        require(proposal['identity'] == identity and proposal['resource_policy'] == r['resource_policy']
+                and proposal['plan_sha256'] == fence['approved_plan_sha256']
+                and decision['identity'] == identity and decision['kind'] == 'open_d_retry_40052_approval_v1'
+                and decision['plan_sha256'] == fence['approved_plan_sha256']
+                and decision['approved_resource_sha256'] == identity['resource_policy_sha256']
+                and decision['proposal_sha256'] == fence['proposal_sha256'],'PILOT_RETRY_APPROVAL')
+
 
 
 def inputs(r,fresh):
     cwd = safe_path(r['scratch_cwd'])
     plan = site.candidate(r['candidate'])
+    if r['version'] == 8:
+        require(cwd == Path(plan['cwd']).with_name(field.PILOT_RETRY_LEG),'PILOT_RETRY_CWD')
+        plan = dict(plan,cwd=str(cwd))
     require(plan['cwd'] == str(cwd) and plan['manifest_sha256'] == r['manifest_sha256']
             and plan['calculation_key'] == r['calculation_key'],'PILOT_IDENTITY')
     manifest = loads(site.checked_bytes(cwd/'provenance/manifest.json',r['manifest_sha256']))
@@ -119,8 +186,7 @@ def key(e):
     return e['pid'],e['start_ticks']
 
 
-def termination(trace,scope):
-    require(trace['cleanup'] == 'REAPED' and trace['allocation'] == scope,'PILOT_CLEANUP')
+def lineage(trace,scope):
     events = trace['execs']
     require([exec_role(e,scope) for e in events] == ['bash','launcher']+['vasp']*32 and
             key(events[0]) == key(trace['root']),'PILOT_PROCESS_SET')
@@ -140,6 +206,15 @@ def termination(trace,scope):
         while current in parents and current != launch:
             current = parents[current]
         require(current == launch,'PILOT_LINEAGE')
+    return tree
+
+
+def termination(trace,scope):
+    require(trace['cleanup'] == 'REAPED' and 'forced_cleanup' not in trace
+            and trace['allocation'] == scope,'PILOT_CLEANUP')
+    tree = lineage(trace,scope)
+    events = trace['execs']
+    launch = key(events[1])
     require(len(trace['waits']) == len(tree) and {key(w) for w in trace['waits']} == tree and
             all(type(w['raw']) is int and w['raw'] == 0 for w in trace['waits']),'PILOT_WAIT_STATUS')
     supervisor.verify_map_coverage(trace)
@@ -162,8 +237,10 @@ def run(r,root,deadline):
     context = dict(plan_identity(r),allocation=scope,supervisor=mpi_trace.identity(os.getpid()),cwd=cwd)
     save(root/'pilot-start.json',context)
     report = dict(issues=[])
+    preflight_deadline = min(time.monotonic()+deadlines(r)[2],deadline)
     try:
-        view = runtime.preflight(r,scope,min(time.monotonic()+225,deadline),report,supervisor.check_user_component_paths)
+        view = runtime.preflight(r,scope,preflight_deadline,report,supervisor.check_user_component_paths)
+        require(r['version'] == 7 or time.monotonic() < preflight_deadline,'MPI_PREFLIGHT_TIME')
     finally:
         save(root/'node-runtime.json',report)
     before = report['runtime_files']
@@ -191,7 +268,8 @@ def run(r,root,deadline):
     require(site.allocation(plan,r['token']) == scope and integrity.measure(view['runtime_files'],node_ownership=True)
             == before and time.monotonic() < deadline,'PILOT_RUNTIME_CHANGED')
     try:
-        mpi_trace.observe(['/bin/bash','./run.sh'],bash,deadline,trace,check_exec,validate_maps=sample)
+        mpi_trace.observe(['/bin/bash','./run.sh'],bash,deadline,trace,check_exec,validate_maps=sample,
+                          retain_cleanup=r['version'] == 8)
         ranks,launcher = termination(trace,scope)
         trace['verified_maps'] = integrity.verify_loaded(trace['maps'],view,production=True)
         trace['integrity'] = integrity.production_integrity(view,before,ranks,launcher)
@@ -220,10 +298,12 @@ ARTIFACTS = ('pilot-start.json','node-runtime.json','pilot.wait.json','pilot-aft
 
 def main():
     started = time.monotonic()
-    root = private_dir(ROOT)
     digest,token = sys.argv[1:]
+    # The native executable already pinned the manifest path and checked its digest.
+    root = private_dir(Path(__file__).resolve().parents[2])
     r = loads(site.checked_bytes(root/'mpi-release.json',digest))
-    require(r['token'] == token and str(Path.cwd()) == r['scratch_cwd'],'PILOT_ENTRY')
+    spec_for(r)
+    require(root == release_root(r) and r['token'] == token and str(Path.cwd()) == r['scratch_cwd'],'PILOT_ENTRY')
     boundary.verify_pin(r['entry'],owners=(0,1078))
     observed = {k[4:]:v for k,v in os.environ.items() if k.startswith('OBS_')}
     os.environ.clear()
@@ -232,14 +312,20 @@ def main():
         raise InterruptedError(signo)
     for signo in (signal.SIGTERM,signal.SIGINT,signal.SIGALRM):
         signal.signal(signo,interrupt)
-    signal.alarm(3600-30)
+    duration,alarm,_ = deadlines(r)
+    if r['version'] == 7:
+        signal.alarm(alarm)
+    else:
+        remaining = started+alarm-time.monotonic()
+        require(remaining > 0,'PILOT_START_DEADLINE')
+        signal.setitimer(signal.ITIMER_REAL,remaining)
     for _ in range(100):
-        if (root/(field.PILOT_LEG+'.id')).is_file():
+        if (root/(r['leg']+'.id')).is_file():
             break
         time.sleep(.1)
     save(root/'pilot-entered.json',dict(token=token,release_sha256=digest))
     try:
-        run(r,root,started+3600-MARGIN)
+        run(r,root,started+duration)
     except BaseException as exc:
         save(root/'pilot-failure.json',dict(issue=str(exc),kind=type(exc).__name__,**site.STRICT))
         raise

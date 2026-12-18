@@ -173,10 +173,10 @@ def check_build(root,plan,policy,old,token):
     return built,expected,scopes
 
 
-def require_unarmed(root,profile):
-    require(not os.path.lexists(field.fence_path(profile,LEG)),'FIELD_ALREADY_ARMED')
-    forbidden = ('joined.log','node-runtime.json',LEG+'.id')
-    require(not any(p.name in forbidden or p.name.startswith(('pilot-',LEG+'.qsub.'))
+def require_unarmed(root,profile,leg=LEG):
+    require(not os.path.lexists(field.fence_path(profile,leg)),'FIELD_ALREADY_ARMED')
+    forbidden = ('joined.log','node-runtime.json',leg+'.id')
+    require(not any(p.name in forbidden or p.name.startswith(('pilot-',leg+'.qsub.'))
                     for p in root.iterdir()),'PILOT_PRIOR_ATTEMPT')
 
 
@@ -250,8 +250,8 @@ def budget(plan,refs):
                 'UNRESOLVED' if not times else 'INSUFFICIENT' if max(times)>=seconds else 'REVIEW_REQUIRED')
 
 
-def available(profile,plan,bundle):
-    require_unarmed(ROOT,profile)
+def available(profile,plan,bundle,*,root=None,leg=LEG):
+    require_unarmed(root or ROOT,profile,leg)
     store = f.SubmissionStore(profile)
     store.guard()
     lookup = SimpleNamespace(request_json=canonical(plan['request']),calculation_key=plan['calculation_key'],
@@ -289,26 +289,80 @@ def prepare(profile,plan,bundle,refs,policy,accepted,old,audit):
     return report
 
 
-def collect(profile,r,plan,species,audit):
-    job = read_small(ROOT/(LEG+'.id')).decode()
-    require(job.isdecimal() and read_small(ROOT/(LEG+'.qsub.stdout')).strip() == job.encode()
-            and not read_small(ROOT/(LEG+'.qsub.stderr')).strip(),'PILOT_JOB')
+def scheduler_checks(profile,r,audit):
+    root,leg = node.release_root(r),r['leg']
+    audit = private_dir(audit/'current-production')
+    job = read_small(root/(leg+'.id')).decode()
+    require(job.isdecimal() and read_small(root/(leg+'.qsub.stdout')).strip() == job.encode()
+            and not read_small(root/(leg+'.qsub.stderr')).strip(),'PILOT_JOB')
     diag.verify_absent(profile,audit,job,r['token'])
     acct = diag.accounting(diag.query(profile,audit,'qacct',['-j',job],'qacct'),profile,job,r['token'])
+    return job,acct,audit
+
+
+def trace_context(r,job):
+    root = node.release_root(r)
+    raw = read_small(root/'pilot.wait.json',node.LIMIT)
+    trace_digest = sha256(raw)
+    trace = loads(raw)
+    scope = trace['allocation']
+    node.verify_fence(r,scope)
+    require(scope['job'] == job and all(trace[k] == v for k,v in node.plan_identity(r).items()),'PILOT_TRACE')
+    start = loads(read_small(root/'pilot-start.json'))
+    require(start.keys() == node.plan_identity(r).keys() | {'supervisor','cwd','allocation'}
+            and all(trace[k] == v for k,v in start.items()),'PILOT_TRACE')
+    return trace,start,scope,trace_digest
+
+
+def runtime_checks(r,trace,scope):
+    root = node.release_root(r)
+    report = loads(read_small(root/'node-runtime.json',node.LIMIT))
+    view = runtime.replay(r,report,scope)
+    after = loads(read_small(root/'pilot-after.json',node.LIMIT))
+    require(all(after[k] == report[k] for k in ('runtime_files','mca','candidate_search'))
+            and after['cwd'] == trace['cwd'] and trace['cwd']['metadata'] == r['cwd_metadata'],'PILOT_POST')
+    supervisor.verify_trace_cwd(trace['maps']+trace['execs'],trace['cwd'])
+    return view
+
+
+def cleanup_summary(trace):
+    """Keep forced-phase waits separate, even when all known tasks were reaped."""
+    forced = trace.get('forced_cleanup')
+    summary = dict(mode=trace['cleanup'],natural_waits=len(trace['waits']),forced_phase=forced)
+    if forced is None:
+        return summary
+    summary['observation_failure'] = trace.get('observation_failure')
+    expected = [node.key(trace['root'])]+[node.key(f['child']) for f in trace['forks']]
+    natural = [node.key(w) for w in trace['waits']]
+    initial = [node.key(w) for w in forced['initial']]
+    tasks = initial+[node.key(f['child']) for f in forced['forks']]
+    final = [node.key(w) for w in forced['waits']]
+    remaining = [node.key(w) for w in forced['remaining']]
+    complete = (trace['cleanup'] == 'FORCED' and forced['complete'] is True and not remaining
+                and len(expected) == len(set(expected)) == len(natural)+len(initial)
+                and set(expected) == set(natural+initial)
+                and len(tasks) == len(set(tasks)) == len(final) and set(tasks) == set(final)
+                and all(type(w['raw']) is int and 0 <= w['raw'] <= 65535 and
+                        (os.WIFEXITED(w['raw']) or os.WIFSIGNALED(w['raw']))
+                        for w in trace['waits']+forced['waits']))
+    summary['forced_receipts'] = 'COMPLETE_FOR_TRACKED_TASKS' if complete else 'INCOMPLETE'
+    return summary
+
+
+def collect(profile,r,plan,species,audit):
+    root = node.release_root(r)
+    job,acct,audit = scheduler_checks(profile,r,audit)
     scheduler = dict(terminal=True,failed=int(acct['failed']),exit_status=int(acct['exit_status']))
     process = dict(status='UNRESOLVED')
     trace_digest = None
     issues = []
+    cleanup = None
+    failure = None
     try:
-        raw = read_small(ROOT/'pilot.wait.json',node.LIMIT)
-        trace_digest = sha256(raw)
-        trace = loads(raw)
-        scope = trace['allocation']
-        node.verify_fence(r,scope)
-        require(scope['job'] == job and all(trace[k] == v for k,v in node.plan_identity(r).items()),'PILOT_TRACE')
-        start = loads(read_small(ROOT/'pilot-start.json'))
-        require(start.keys() == node.plan_identity(r).keys() | {'supervisor','cwd','allocation'}
-                and all(trace[k] == v for k,v in start.items()),'PILOT_TRACE')
+        trace,start,scope,trace_digest = trace_context(r,job)
+        cleanup = cleanup_summary(trace)
+        if os.path.lexists(root/'pilot-failure.json'):
+            failure = loads(read_small(root/'pilot-failure.json'))['issue']
         require(trace['cleanup'] == 'REAPED','PILOT_CLEANUP')
         root_wait = [w['raw'] for w in trace['waits'] if node.key(w) == node.key(trace['root'])]
         if len(root_wait) == 1 and type(root_wait[0]) is int and 0 < root_wait[0] <= 65535:
@@ -318,22 +372,17 @@ def collect(profile,r,plan,species,audit):
             elif os.WIFSIGNALED(word):
                 process = dict(status='SIGNALED',value=os.WTERMSIG(word),scope='Bash boundary')
         node.termination(trace,scope)
-        result = loads(read_small(ROOT/'pilot-result.json'))
-        require(not os.path.lexists(ROOT/'pilot-failure.json') and
+        result = loads(read_small(root/'pilot-result.json'))
+        require(not os.path.lexists(root/'pilot-failure.json') and
                 all(result[k] == v for k,v in start.items()) and
-                result['evidence'] == {name:inspect(ROOT/name)['sha256'] for name in node.ARTIFACTS},'PILOT_EVIDENCE')
-        report = loads(read_small(ROOT/'node-runtime.json',node.LIMIT))
-        view = runtime.replay(r,report,scope)
-        after = loads(read_small(ROOT/'pilot-after.json',node.LIMIT))
-        require(all(after[k] == report[k] for k in ('runtime_files','mca','candidate_search'))
-                and after['cwd'] == trace['cwd'] and trace['cwd']['metadata'] == r['cwd_metadata'],'PILOT_POST')
-        supervisor.verify_trace_cwd(trace['maps']+trace['execs'],trace['cwd'])
+                result['evidence'] == {name:inspect(root/name)['sha256'] for name in node.ARTIFACTS},'PILOT_EVIDENCE')
+        view = runtime_checks(r,trace,scope)
         integrity.verify_loaded(trace['maps'],view,production=True,node_verified=trace['verified_maps'])
         process = dict(status='EXITED',value=0,scope='Bash, launcher, 32 VASP ranks and traced children')
         node.inputs(r,False)
         measures = science.science_measurements(Path(plan['cwd']),plan,species)
         require(result['outputs'] == measures['outputs'],'PILOT_OUTPUT_DRIFT')
-        science.reject_fatal(read_small(ROOT/'joined.log',128*1024*1024).decode('ascii','replace'))
+        science.reject_fatal(read_small(root/'joined.log',128*1024*1024).decode('ascii','replace'))
         immutable(audit/'scientific-measurements.json',dict(node.plan_identity(r),job=job,**measures))
     except (InputError,OSError,ValueError,KeyError,IndexError,TypeError,AttributeError) as exc:
         code = getattr(exc,'code',type(exc).__name__)
@@ -342,6 +391,10 @@ def collect(profile,r,plan,species,audit):
         else:
             process['issue'] = code
     disposition = science.disposition(scheduler,process,issues)
+    disposition.update(cleanup=cleanup,supervisor_failure=failure)
+    if failure == 'MPI_TIMEOUT' or (cleanup and (cleanup.get('observation_failure') or {}).get('issue') == 'MPI_TIMEOUT'):
+        disposition['findings'].append('MPI_TIMEOUT')
+        disposition['acceptance'] = 'REJECTED'
     disposition['output_and_scf'] = ('FAILED' if issues else 'VERIFIED' if
         process['status'] == 'EXITED' and process['value'] == 0 else 'UNRESOLVED')
     disposition.update(job=job,trace_sha256=trace_digest,identity=node.plan_identity(r),supervisor_exit='NOT_INDEPENDENTLY_OBSERVED',
