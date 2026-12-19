@@ -6,7 +6,9 @@ SGE reported failed 0 and exit_status 0 after 61,901 s. The field observations i
 
 Use ordinary account access from the existing checkout on the master. These commands use the original configs and data. No diagnostic allocation, VASP execution, live authorization or submission is part of the procedure. Stop on any error. Never edit a retained record, delete a fence, substitute a master system hash or retry a partial deployment.
 
-### A. Update, then B. Reconcile, C. Review outputs and D. Inventory kernels
+### Resume C and D after the VASP 5.4.4 compatibility update
+
+Job 40058 reconciliation has already completed. Preserve the existing predecessor, terminal marker, permanent fence and failed LASPH review. Only run the offline scientific review and master inventory here. Both steps require the sealed predecessor digest below.
 
 Paste the entire block in Bash. Enter the verified commit from the release message and the original absolute paths when prompted. Do not use a new candidate or a live-enabled profile.
 
@@ -29,13 +31,21 @@ Paste the entire block in Bash. Enter the verified commit from the release messa
   export SUBMIT_CONFIG PILOT_CONFIG PILOT_REQUEST
   tool=tools/boundary/pilot_recovery.py
   root="$HOME/AI-Chem-runtime/evidence/step1-3-d/open-d-pilot-after-40058"
-  "$AI_CHEM_PY" -B "$tool" reconcile
+  predecessor=e6930204042317257cf70ed0d8d63c4d764ece7249a67c70492f5ffc86f72a98
+  printf '%s  %s\n' "$predecessor" "$root/predecessor.json" | sha256sum -c -
   "$AI_CHEM_PY" -B "$tool" review
   "$AI_CHEM_PY" -B "$tool" inventory
-  sha256sum "$root/predecessor.json" "$root/scientific-review.json" "$root/mkl-inventory.json"
+  printf '%s  %s\n' "$predecessor" "$root/predecessor.json" | sha256sum -c -
+  sha256sum "$root/scientific-review.json" "$root/mkl-inventory.json"
   "$AI_CHEM_PY" -B -m json.tool "$root/mkl-inventory.json" | less
 )
 ```
+
+**Stop after inventory.** Preserve any new incompatibility report. Do not advance to the separate proposal stage below.
+
+In `scientific-review.json`, check `measurements.lasph.count` and the raw logical records. The two LASPH entries must agree with each other, the input and any effective or OUTCAR values. The original INCAR still forbids duplicate assignments. EMIN and EMAX use exact finite decimal equality. PREC accepts case differences within Low, Medium, High, Normal, Accurate and Single.
+
+For this run expect `measurements.parallelization.npar_xml_incar` to be null and `npar_verification` to be `EFFECTIVE_RUNTIME`. A single source (OUTCAR or the bound joined log) must show 32 ranks, one k-point group of 32, and four band groups of eight. All available parallelization reports must agree, including XML parameters. Incomplete evidence blocks review. These observations do not change the forced termination finding.
 
 **B.** Under the Controller lock the master checks the prior scheduler history, accepted 40051 witness and rejected 40052 timeout. It replays the deployed v8 bytes using the original release digest, verifies the draft, plan, proposal, decisions, single-use fence and receipt, checks both archived and fresh owner-wide absence, detail and non-AR accounting, then replays allocation, preflight, trace, forced waits, post-checks and failure. It verifies the archived collector's actual HELD disposition and preserves it. The new rejection record binds output hashes and sizes as a first local baseline for previously unpinned files. The v8 terminal marker contains the exact ASCII digest of the permanent fence. It closes the scheduler reservation only. The master adds records in the new v9 directory. Neither earlier calculation directory is repurposed.
 

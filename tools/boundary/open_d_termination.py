@@ -204,12 +204,86 @@ def main():
 
 
 # Production analysis runs only on local, sealed files. No text from POTCAR is exported.
-def science_measurements(root,plan,species_hint):
-    from ai_chem_input.incar import array, boolean, number, parse_incar
-    from ai_chem_input.poscar import parse_poscar
+def output_equal(name,requested,observed):
+    """VASP print conventions belong here, outside the input/protocol validator."""
+    from ai_chem_input.incar import number
     from ai_chem_input.validators import semantic_equal
+
+    if name in ('EMIN','EMAX'):
+        return number(requested)==number(observed)
+    if name=='PREC':
+        supported = {'low','medium','high','normal','accurate','single'}
+        return requested.lower() in supported and requested.lower()==observed.lower()
+    return semantic_equal(name,requested,observed)
+
+
+# Require one complete distribution from a single output. Cross-check every
+# repeated or partial report in either source against the same 32-rank layout.
+DISTRIBUTION = dict(total_ranks=32,ranks_per_kpoint=32,kpoint_groups=1,ranks_per_band=8,band_groups=4)
+DISTRIBUTION_LINES = (
+    (r'running\s+on\b',r'running\s+on\s+(\d+)\s+total\s+cores?',('total_ranks',)),
+    (r'distrk\s*:',r'distrk\s*:\s*each\s+k-point\s+on\s+(\d+)\s+cores?\s*,\s*(\d+)\s+groups?',
+     ('ranks_per_kpoint','kpoint_groups')),
+    (r'distr\s*:',r'distr\s*:\s*one\s+band\s+on\s+(\d+)\s+cores?\s*,\s*(\d+)\s+groups?',
+     ('ranks_per_band','band_groups')),
+)
+
+
+def parallel_review(tags,data,outputs):
+    from ai_chem_input.incar import number
     import pilot_xml
 
+    seen = {}
+    assignments = {}
+    keys_pattern = '|'.join(sorted(pilot_xml.PARALLEL))
+    assignment = re.compile(r'\b('+keys_pattern+r')[ \t]*=[ \t]*([^ \t,;\r\n]*)',re.I)
+    parameter_line = re.compile(r'^[ \t]*(?:'+keys_pattern+r')[ \t]*=[^\n]*',re.I|re.M)
+    for source,text in outputs.items():
+        observed = {}
+        # Match actual distribution headers and parameter assignments, not
+        # boxed VASP tuning advice containing examples such as NCORE = 2.
+        for header,pattern,keys in DISTRIBUTION_LINES:
+            for row in re.finditer(r'^[ \t]*(?:'+header+r')[^\n]*',text,re.M|re.I):
+                match = re.fullmatch(pattern,row[0].strip(),re.I)
+                require(match,'PILOT_DISTRIBUTION_FORMAT',source+'/'+keys[0])
+                for key,value in zip(keys,match.groups()):
+                    require(number(value)==DISTRIBUTION[key],'PILOT_DISTRIBUTION',source+'/'+key)
+                    observed[key] = int(value)
+        if observed:
+            seen[source] = observed
+        for line in parameter_line.finditer(text):
+            for row in assignment.finditer(line[0]):
+                key = row[1].upper()
+                prior = assignments.setdefault(source,{}).setdefault(key,row[2])
+                require(number(prior)==number(row[2]),'PILOT_PARALLEL_CONFLICT',source+'/'+key)
+    complete = [source for source,layout in seen.items() if layout==DISTRIBUTION]
+    require(complete,'PILOT_DISTRIBUTION_MISSING')
+    layout = seen[complete[0]]
+    expected = dict(NPAR=layout['band_groups'],NCORE=layout['ranks_per_band'],KPAR=layout['kpoint_groups'],
+                    NCORES_PER_BAND=layout['ranks_per_band'],NCORES_PER_KPOINT=layout['ranks_per_kpoint'])
+    require(expected['NPAR']*expected['NCORE']==layout['ranks_per_kpoint'] and
+            layout['ranks_per_kpoint']*expected['KPAR']==layout['total_ranks'],'PILOT_PARALLEL_LAYOUT')
+    sources = {'INCAR':tags,'xml_incar':data['incar'],**assignments}
+    for source,values in sources.items():
+        for key in values.keys() & pilot_xml.PARALLEL:
+            require(number(values[key])==expected[key],'PILOT_PARALLEL_CONFLICT',source+'/'+key)
+    for key in data['effective'].keys() & pilot_xml.PARALLEL:
+        require(all(number(v)==expected[key] for v in data['effective'][key]),
+                'PILOT_PARALLEL_CONFLICT','xml_parameters/'+key)
+    return dict(npar_verification='EFFECTIVE_RUNTIME',npar_xml_incar=data['incar'].get('NPAR'),
+                distribution=seen,complete_sources=complete,assignments=assignments,
+                npar=expected['NPAR'],ncore=expected['NCORE'],kpar=expected['KPAR'])
+
+
+def science_measurements(root,plan,species_hint,joined=None):
+    from ai_chem_input.incar import array, boolean, number, parse_incar
+    from ai_chem_input.poscar import parse_poscar
+    import pilot_xml
+
+    runtime = {}
+    if joined is not None:
+        runtime['joined.log'] = joined.decode('ascii','replace')
+        reject_fatal(runtime['joined.log'])
     root = safe_path(root)
     for name,pin_data in plan['inputs'].items():
         inspect(root/name,expected=pin_data)
@@ -230,12 +304,14 @@ def science_measurements(root,plan,species_hint):
     require(data['species'] == expected,'PILOT_SPECIES')
     echoes = data['incar']
     for name,value in tags.items():
+        if name=='NPAR' and name not in echoes:
+            continue  # Mandatory runtime verification below, even if an echo exists.
         if name != 'SYSTEM':
-            require(name in echoes and semantic_equal(name,value,echoes[name]),'PILOT_INCAR_ECHO',name)
+            require(name in echoes and output_equal(name,value,echoes[name]),'PILOT_INCAR_ECHO',name)
     require(data['effective'].get('EDIFF'),'PILOT_EFFECTIVE_EDIFF')
     for name,values in data['effective'].items():
         if name in tags:
-            require(all(semantic_equal(name,tags[name],v) for v in values),'PILOT_EFFECTIVE_METHOD',name)
+            require(all(output_equal(name,tags[name],v) for v in values),'PILOT_EFFECTIVE_METHOD',name)
     energies = data['energies']
     forces = data['forces']
     require(len(forces) == len(atoms) and all(len(row)==3 for row in forces),'PILOT_FORCES')
@@ -243,6 +319,17 @@ def science_measurements(root,plan,species_hint):
     out = read_small(root/'OUTCAR',256*1024*1024)
     osz = read_small(root/'OSZICAR',32*1024*1024)
     text = out.decode('ascii','replace')
+    evidence = {}
+    if data['lasph']:
+        values = re.findall(r'^[ \t]*LASPH[ \t]*=[ \t]*([^ \t,;\r\n]*)',text,re.I|re.M)
+        logical = data['lasph'][0]['logical']
+        require(all(boolean(v)==logical for v in values+data['effective'].get('LASPH',[])),
+                'PILOT_LASPH_CONFLICT')
+        evidence['lasph'] = dict(count=len(data['lasph']),records=data['lasph'],outcar=values)
+    if 'NPAR' in tags:
+        evidence['parallelization'] = parallel_review(tags,data,{'OUTCAR':text,**runtime})
+        if joined is not None:
+            evidence['joined_sha256'] = sha256(joined)
     steps = osz.decode('ascii','replace').strip().splitlines()
     reject_fatal(text+'\n'+'\n'.join(steps))
     require(re.search(r'\bvasp\.5\.4\.4\b',text,re.I) and
@@ -281,7 +368,7 @@ def science_measurements(root,plan,species_hint):
                 final_iteration_energy_eV=final[2],force_vectors_eV_per_A=forces,
                 energies_eV=energies,max_abs_force_component_eV_per_A=str(force_max),
                 magnetization=moments,elapsed_seconds=elapsed[0],iterations=int(final[1]),
-                scf_delta_e=final[3],scf_delta_eps=final[4],species=atoms)
+                scf_delta_e=final[3],scf_delta_eps=final[4],species=atoms,**evidence)
 
 
 def reject_fatal(text):

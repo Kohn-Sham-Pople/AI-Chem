@@ -26,6 +26,7 @@ from ai_chem_input.submission.handoff import mapped_files
 from ai_chem_input.submission.identity import derive_bundle_key
 
 JOB = '40058'
+SEALED_PREDECESSOR = 'e6930204042317257cf70ed0d8d63c4d764ece7249a67c70492f5ffc86f72a98'
 LEG = field.PILOT_RECOVERY_LEG
 ROOT = node.ROOT.with_name(LEG)
 ISSUE = 'MPI_UNKNOWN_MAPPING:'+site.MKL+runtime.AVX2
@@ -177,6 +178,7 @@ def seal(profile,result,create):
 
 
 def review_outputs(result,plan,species,*,publish):
+    require(digest(result)==SEALED_PREDECESSOR,'RECOVERY_PREDECESSOR_CHANGED')
     cwd = Path(result['cwd'])
     require(result['execution_acceptance']=='REJECTED' and output_files(cwd)==result['files'],'RECOVERY_OUTPUT_CHANGED')
     data = dict(job=JOB,predecessor_sha256=digest(result),execution_acceptance='REJECTED',
@@ -185,8 +187,7 @@ def review_outputs(result,plan,species,*,publish):
     try:
         joined = read_small(retry.ROOT/'joined.log',128*1024*1024)
         require(sha256(joined)==result['artifacts']['joined.log']['sha256'],'RECOVERY_JOINED_CHANGED')
-        pilot.science.reject_fatal(joined.decode('ascii','replace'))
-        measures = pilot.science.science_measurements(cwd,plan,species)
+        measures = pilot.science.science_measurements(cwd,plan,species,joined)
         require(measures['final_algorithm']=='DAV' and measures['iterations']==27 and Decimal(measures['elapsed_seconds'])==Decimal('61893.381')
                 and Decimal(measures['final_iteration_energy_eV'])==Decimal('-430.082895180')
                 and Decimal(measures['scf_delta_e'])==Decimal('-0.50537E-06')

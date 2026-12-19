@@ -383,9 +383,9 @@ def collect(profile,r,plan,species,audit):
         integrity.verify_loaded(trace['maps'],view,production=True,node_verified=trace['verified_maps'])
         process = dict(status='EXITED',value=0,scope='Bash, launcher, 32 VASP ranks and traced children')
         node.inputs(r,False)
-        measures = science.science_measurements(Path(plan['cwd']),plan,species)
+        joined = read_small(root/'joined.log',128*1024*1024)
+        measures = science.science_measurements(Path(plan['cwd']),plan,species,joined)
         require(result['outputs'] == measures['outputs'],'PILOT_OUTPUT_DRIFT')
-        science.reject_fatal(read_small(root/'joined.log',128*1024*1024).decode('ascii','replace'))
         immutable(audit/'scientific-measurements.json',dict(node.plan_identity(r),job=job,**measures))
     except (InputError,OSError,ValueError,KeyError,IndexError,TypeError,AttributeError) as exc:
         code = getattr(exc,'code',type(exc).__name__)

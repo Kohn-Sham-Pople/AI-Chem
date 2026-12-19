@@ -342,11 +342,15 @@ def rejected(interrupted,monkeypatch):
     return c
 
 
-def test_locked_v8_rejection_and_scoped_successor(rejected):
+def test_locked_v8_rejection_and_scoped_successor(rejected,monkeypatch):
     c = rejected
     before = {x:inspect(x) for root in (c.root,c.new,c.cwd,c.v8cwd) for x in root.rglob('*') if x.is_file()}
     fences = {x:inspect(x) for x in (c.fence,c.next_fence)}
     report = c.recover('reconcile')
+    predecessor = Path(report['record'])
+    sealed = predecessor.read_bytes()
+    assert sha256(sealed)==report['sha256']
+    monkeypatch.setattr(c.rec,'SEALED_PREDECESSOR',report['sha256'])
     assert report['forced_receipts']=='COMPLETE_FOR_TRACKED_TASKS'
     assert report['execution_acceptance']=='REJECTED' and report['normal_termination']=='NOT_ESTABLISHED'
     assert c.next_fence.with_suffix('.terminal').read_text()==fences[c.next_fence]['sha256']
@@ -358,6 +362,7 @@ def test_locked_v8_rejection_and_scoped_successor(rejected):
     assert science['scientific_output_validity']=='VERIFIED' and science['execution_acceptance']=='REJECTED'
     assert science['final_scientific_acceptance']=='PENDING'
     key = c.recover('inventory')['inventory_sha256']
+    assert predecessor.read_bytes()==sealed and science['predecessor_sha256']==sha256(sealed)
     assert not c.fake.calls
     with pytest.raises(InputError,match='RECOVERY_KERNEL_REVIEW'):
         c.recover('propose',inventory_sha256='0'*64)
@@ -428,7 +433,7 @@ def test_inconsistent_v8_evidence_never_seals(rejected,monkeypatch,fault,code):
 
 def test_offline_parser_issue_blocks_proposal(rejected,monkeypatch):
     c = rejected
-    c.recover('reconcile')
+    monkeypatch.setattr(c.rec,'SEALED_PREDECESSOR',c.recover('reconcile')['sha256'])
     def failed(*args):
         raise InputError('PILOT_SCF')
     monkeypatch.setattr(c.pilot.science,'science_measurements',failed)
@@ -486,3 +491,16 @@ def test_vasp_544_oszicar_with_27_steps_and_late_projections(pilot,outputs):
     result = pilot.science.science_measurements(outputs.root,outputs.plan,None)
     assert result['iterations']==27 and result['magnetization']==['8.0000'] and result['xml_complete']
     assert result['scf_converged'] and result['outputs']['vasprun.xml']==inspect(path)
+
+
+def test_sealed_predecessor_drift_blocks_offline_review(rejected,monkeypatch):
+    c = rejected
+    report = c.recover('reconcile')
+    monkeypatch.setattr(c.rec,'SEALED_PREDECESSOR',report['sha256'])
+    path = Path(report['record'])
+    write(path,dict(loads(path.read_bytes()),forced_waits=66))
+    for op in ('review','inventory'):
+        with pytest.raises(InputError,match='RECOVERY_PREDECESSOR_CHANGED'):
+            c.recover(op)
+    assert not (c.v9/'scientific-review.json').exists()
+    assert not (c.v9/'mkl-inventory.json').exists()

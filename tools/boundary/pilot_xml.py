@@ -5,14 +5,16 @@ import os
 from xml.parsers import expat
 
 from ai_chem_input.errors import InputError, require
-from ai_chem_input.incar import number
+from ai_chem_input.incar import boolean, number
 from ai_chem_input.paths import open_read, pin
 
 # One fixed 80-ion static workload. Allow roughly 3x the measured 337 MiB.
 MAX_BYTES = 1024**3
 BLOCK = 64*1024
 REQUIRED = {'e_fr_energy','e_0_energy','e_wo_entrp'}
-METHOD = {'EDIFF','ISPIN','LSORBIT','LNONCOLLINEAR','LDAU','LDAUTYPE','ENCUT','NSW'}
+PARALLEL = {'NPAR','NCORE','KPAR','NCORES_PER_BAND','NCORES_PER_KPOINT'}
+METHOD = {'EDIFF','ISPIN','LSORBIT','LNONCOLLINEAR','LDAU','LDAUTYPE','ENCUT','NSW',
+          'LASPH','EMIN','EMAX','PREC'} | PARALLEL
 
 
 def consistent(label, *printed):
@@ -35,9 +37,9 @@ def consistent(label, *printed):
 def parse(path):
     parser = expat.ParserCreate()
     stack, names, seen, vocabulary = [], [], set(), set()
-    data = dict(species=[],incar={},effective={},energies={},steps=[],forces=[])
+    data = dict(species=[],incar={},effective={},energies={},steps=[],forces=[],lasph=[])
     cells = []
-    text = None
+    text = field_type = None
     size = retained = 0
     digest = hashlib.sha256()
 
@@ -46,12 +48,14 @@ def parse(path):
         seen.add(key)
 
     def start(tag,attrs):
-        nonlocal text
+        nonlocal text,field_type
         require(text is None and len(stack) < 48 and len(attrs) <= 32 and len(tag) <= 64
                 and ':' not in tag and 'xmlns' not in attrs,'PILOT_XML_STRUCTURE')
         vocabulary.update([tag,*attrs])
         require(len(vocabulary) <= 512,'PILOT_XML_VOCABULARY')
         name = attrs.get('name','').strip()
+        if len(stack)>1 and stack[1]=='parameters':
+            name = name.upper()
         stack.append(tag)
         names.append(name)
         p = tuple(stack)
@@ -85,6 +89,9 @@ def parse(path):
             require(tag == 'v','PILOT_FORCES')
         else:
             return
+        field_type = attrs.get('type')
+        if name.upper() == 'LASPH' and p[1] in ('incar','parameters'):
+            require(tag=='i' and field_type in (None,'logical'),'PILOT_LASPH_TYPE')
         text = []
 
     def chars(value):
@@ -98,7 +105,8 @@ def parse(path):
         nonlocal text,retained
         p = tuple(stack)
         if text is not None:
-            value = ''.join(text).strip()
+            raw = ''.join(text)
+            value = raw.strip()
             text = None
             name = names[-1]
             retained += len(name)+64
@@ -107,8 +115,17 @@ def parse(path):
                 data['version'] = value
             elif p[1] == 'incar':
                 key = name.upper()
-                require(key not in data['incar'],'PILOT_INCAR_DUPLICATE',key)
-                data['incar'][key] = value
+                if key == 'LASPH':
+                    # VASP 5.4.4 can serialize this logical scalar more than once.
+                    logical = boolean(value)
+                    records = data['lasph']
+                    if records:
+                        require(records[0]['type']==field_type=='logical','PILOT_LASPH_TYPE')
+                        require(logical==records[0]['logical'],'PILOT_LASPH_CONFLICT')
+                    records.append(dict(type=field_type,raw=raw,logical=logical))
+                else:
+                    require(key not in data['incar'],'PILOT_INCAR_DUPLICATE',key)
+                data['incar'].setdefault(key,value)
             elif p[1] == 'parameters':
                 data['effective'].setdefault(name,[]).append(value)
             elif p[1] == 'atominfo':
