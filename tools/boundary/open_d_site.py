@@ -926,7 +926,7 @@ def rank_evidence(plan, review, captures, token, *, node_map_pins=None):
                 independent_termination='SEPARATE_WAIT_RECEIPTS_REQUIRED',**STRICT)
 
 
-def reconcile(profile,root,*,recovery=False,collect=False,cwd_recovery=False,runtime_recovery=False,search_recovery=False,rank_recovery=False,pilot=False,retry=False):
+def reconcile(profile,root,*,recovery=False,collect=False,cwd_recovery=False,runtime_recovery=False,search_recovery=False,rank_recovery=False,pilot=False,retry=False,after_40058=False):
     """Caller holds the shared lock. A terminal scheduler job retains its acceptance decision."""
     from ai_chem_input.paths import private_dir
     from ai_chem_input.submission import field
@@ -936,7 +936,7 @@ def reconcile(profile,root,*,recovery=False,collect=False,cwd_recovery=False,run
     for enabled,leg in ((recovery,field.MPI_RECOVERY_LEG),(cwd_recovery,field.MPI_CWD_RECOVERY_LEG),
                         (runtime_recovery,field.MPI_RUNTIME_RECOVERY_LEG),(search_recovery,field.MPI_SEARCH_RECOVERY_LEG),
                         (rank_recovery,field.MPI_RANK_RECOVERY_LEG),
-                        (pilot,field.PILOT_LEG),(retry,field.PILOT_RETRY_LEG)):
+                        (pilot,field.PILOT_LEG),(retry,field.PILOT_RETRY_LEG),(after_40058,field.PILOT_RECOVERY_LEG)):
         if enabled:
             prior_mpi_legs.add(active_leg)
             active_leg = leg

@@ -130,7 +130,7 @@ def proposal(profile, plan, bundle, r, report, refs, additional):
                 reference_comparison='UNRESOLVED', tolerances=None, approval=None, **site.STRICT)
 
 
-def confirm(operation, args, *, retry=False):
+def confirm(operation, args, *, retry=False, recovery=False):
     if retry:
         require(re.fullmatch('[a-f0-9]{64}',args.plan_sha256 or '') and
                 re.fullmatch('[a-f0-9]{32}',args.token or '') and args.token != TOKEN,'PILOT_CONFIRMATION')
@@ -142,6 +142,8 @@ def confirm(operation, args, *, retry=False):
     if retry:
         verb = ('APPROVE ONE RETRY AFTER 40052 WITH 172800s BUDGET' if operation == 'approve'
                 else 'SUBMIT ONE VASP RETRY AFTER 40052')
+    if recovery:
+        verb = verb.replace('40052','40058')
     phrase = verb+' '+args.proposal_sha256
     require(input('Type exactly "'+phrase+'" to continue\n') == phrase,'PILOT_CONFIRMATION')
     if operation == 'approve':
@@ -154,12 +156,23 @@ def records(directory, proposal, approval):
     """Chain the two decisions into the standard single-job live authorization."""
     p = proposal['profile_template']
     require(approval['reviewer'] == p['expected_owner']['name'] and approval['note'].strip(),'PILOT_OPERATOR')
-    retry = proposal['kind'] == 'open_d_retry_40052'
+    recovery = proposal['kind']=='open_d_recovery_40058'
+    retry = recovery or proposal['kind'] == 'open_d_retry_40052'
+    if recovery:
+        identity = proposal['identity']
+        require(proposal['predecessor_job']=='40058' and proposal['predecessor_token']==node.V8_TOKEN
+                and proposal['predecessor_release']==node.V8_RELEASE and identity['token']!=node.V8_TOKEN
+                and proposal['effective_execution']['kind']=='direct_entry_v9'
+                and all(re.fullmatch('[a-f0-9]{64}',identity[k]) for k in
+                        ('inventory_sha256','scientific_review_sha256'))
+                and directory.parent==node.ROOT.with_name('open-d-pilot-after-40058'),'PILOT_V9_APPROVAL')
     if retry:
         require(proposal['resource_policy'] == node.retry_budget() and proposal['identity']['token'] != TOKEN
                 and proposal['identity']['predecessor_sha256'] == proposal['predecessor_sha256'],
                 'PILOT_RETRY_APPROVAL')
     kind = 'open_d_retry_40052_approval_v1' if retry else 'open_d_direct_approval_v1'
+    if recovery:
+        kind = 'open_d_recovery_40058_approval_v1'
     decision = dict(kind=kind, approval=approval, proposal_sha256=digest(proposal),
                     approved_execution_sha256=digest(proposal['effective_execution']),
                     approved_resource_sha256=digest(proposal['resource_policy']),

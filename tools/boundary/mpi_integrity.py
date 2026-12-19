@@ -316,12 +316,20 @@ def mapping_pins(review,production=False):
     return pins
 
 
+def image_pins(review,exe,production):
+    pins = mapping_pins(review,production)
+    if production and exe == site.VASP and review.get('version') == 9:
+        require(not pins.keys() & review['late_pins'].keys(),'PILOT_KERNEL_STARTUP_OVERLAP')
+        pins.update(review['late_pins'])
+    return pins
+
+
 def verify_loaded(result,review,production=False,*,node_verified=None):
     """Check the observed executable and its selected startup DSOs, plus every late executable map."""
-    expected = mapping_pins(review,production)
     verified = {}
     by_path = {}
     for event in result:
+        expected = image_pins(review,event['exe'],production)
         raw = event['maps'].encode('ascii')
         if node_verified is None:
             actual = verify_maps(raw,expected,verified)
@@ -347,6 +355,10 @@ def verify_loaded(result,review,production=False,*,node_verified=None):
             closure = review['bash_closure']
         else:
             require(False,'MPI_UNEXPECTED_EXEC')
+        if production and review.get('version')==9:
+            for path in actual.keys() & review['late_pins'].keys():
+                for pin in review['late_closures'][path].values():
+                    require(pin['path'] in actual,'PILOT_KERNEL_CLOSURE',path)
         missing = sorted(pin['path'] for pin in closure.values() if pin['path'] not in actual)
         require(not missing,'MPI_RUNTIME_CLOSURE',f'operand={executable} missing={missing}')
     if node_verified is not None:

@@ -1,0 +1,163 @@
+"""Streaming VASP 5.4.4 static output reader. Keep only bounded scientific fields."""
+from decimal import Decimal, localcontext
+import hashlib
+import os
+from xml.parsers import expat
+
+from ai_chem_input.errors import InputError, require
+from ai_chem_input.incar import number
+from ai_chem_input.paths import open_read, pin
+
+# One fixed 80-ion static workload. Allow roughly 3x the measured 337 MiB.
+MAX_BYTES = 1024**3
+BLOCK = 64*1024
+REQUIRED = {'e_fr_energy','e_0_energy','e_wo_entrp'}
+METHOD = {'EDIFF','ISPIN','LSORBIT','LNONCOLLINEAR','LDAU','LDAUTYPE','ENCUT','NSW'}
+
+
+def consistent(label, *printed):
+    """Require a common rounding interval at the last *printed* decimal places."""
+    values = [number(v) for v in printed]
+    if len(set(values)) == 1:
+        return
+    with localcontext() as ctx:
+        ctx.prec = 100
+        intervals = []
+        for value in values:
+            q = value.as_tuple().exponent
+            require(-40 <= q <= 0 and len(value.as_tuple().digits) <= 48,'PILOT_ENERGY_FORMAT')
+            half = Decimal(5).scaleb(q-1)
+            intervals.append((value-half,value+half))
+        # A collision at only one ambiguous tie does not demonstrate agreement.
+        require(max(a for a,b in intervals) < min(b for a,b in intervals),label,repr(printed))
+
+
+def parse(path):
+    parser = expat.ParserCreate()
+    stack, names, seen, vocabulary = [], [], set(), set()
+    data = dict(species=[],incar={},effective={},energies={},steps=[],forces=[])
+    cells = []
+    text = None
+    size = retained = 0
+    digest = hashlib.sha256()
+
+    def unique(key):
+        require(key not in seen,'PILOT_XML_DUPLICATE',key)
+        seen.add(key)
+
+    def start(tag,attrs):
+        nonlocal text
+        require(text is None and len(stack) < 48 and len(attrs) <= 32 and len(tag) <= 64
+                and ':' not in tag and 'xmlns' not in attrs,'PILOT_XML_STRUCTURE')
+        vocabulary.update([tag,*attrs])
+        require(len(vocabulary) <= 512,'PILOT_XML_VOCABULARY')
+        name = attrs.get('name','').strip()
+        stack.append(tag)
+        names.append(name)
+        p = tuple(stack)
+        if len(p) == 1:
+            require(tag == 'modeling','OPEN_D_XML_ROOT')
+        if tag in ('modeling','generator','incar','parameters','atominfo','calculation'):
+            require(len(p) == (1 if tag == 'modeling' else 2),'PILOT_XML_STRUCTURE')
+            unique(tag)
+        if tag == 'scstep':
+            require(p == ('modeling','calculation','scstep') and len(data['steps']) < 60,'PILOT_SCF')
+            data['steps'].append({})
+        if tag == 'energy' and p[1:2] == ('calculation',):
+            require(p[2:] in (('energy',),('scstep','energy')),'PILOT_XML_STRUCTURE')
+            unique('energy'+(str(len(data['steps'])) if len(p)==4 else ''))
+        if tag == 'varray' and name == 'forces':
+            require(p[1:] == ('calculation','varray'),'PILOT_FORCES')
+            unique('forces')
+        if p[1:] == ('atominfo','array') and name == 'atoms':
+            unique('atoms')
+        if p[1:] == ('generator','i') and name == 'version':
+            unique('version')
+        elif p[1:-1] == ('incar',):
+            require(tag in ('i','v') and name,'PILOT_INCAR_ECHO')
+        elif p[1:2] == ('parameters',) and name in METHOD:
+            require(tag in ('i','v'),'PILOT_EFFECTIVE_METHOD',name)
+        elif p[1:-1] == ('atominfo','array','set','rc') and names[2] == 'atoms':
+            require(tag == 'c','PILOT_SPECIES')
+        elif p[1:-1] in (('calculation','energy'),('calculation','scstep','energy')):
+            require(tag == 'i' and name,'PILOT_ENERGY')
+        elif p[1:-1] == ('calculation','varray') and names[2] == 'forces':
+            require(tag == 'v','PILOT_FORCES')
+        else:
+            return
+        text = []
+
+    def chars(value):
+        nonlocal retained
+        if text is not None:
+            retained += len(value)
+            require(retained <= 2**20 and len(text) < 1024,'PILOT_XML_FIELDS')
+            text.append(value)
+
+    def end(tag):
+        nonlocal text,retained
+        p = tuple(stack)
+        if text is not None:
+            value = ''.join(text).strip()
+            text = None
+            name = names[-1]
+            retained += len(name)+64
+            require(retained <= 2**20,'PILOT_XML_FIELDS')
+            if p[1] == 'generator':
+                data['version'] = value
+            elif p[1] == 'incar':
+                key = name.upper()
+                require(key not in data['incar'],'PILOT_INCAR_DUPLICATE',key)
+                data['incar'][key] = value
+            elif p[1] == 'parameters':
+                data['effective'].setdefault(name,[]).append(value)
+            elif p[1] == 'atominfo':
+                cells.append(value)
+            elif tag == 'v':
+                data['forces'].append(value.split())
+            else:
+                energies = data['steps'][-1] if p[2]=='scstep' else data['energies']
+                require(name not in energies,'PILOT_DUPLICATE_ENERGY',name)
+                number(value)
+                energies[name] = value
+        if p[1:] == ('atominfo','array','set','rc') and names[2] == 'atoms':
+            require(len(cells)==2,'PILOT_SPECIES')
+            data['species'].append(tuple(cells))
+            cells.clear()
+        stack.pop()
+        names.pop()
+
+    def reject(*args):
+        raise InputError('OPEN_D_XML_DOCTYPE')
+
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.CharacterDataHandler = chars
+    parser.StartDoctypeDeclHandler = parser.EntityDeclHandler = parser.ExternalEntityRefHandler = reject
+    parser.ProcessingInstructionHandler = parser.StartCdataSectionHandler = reject
+    with open_read(path) as stream:
+        def stamp(st):
+            return pin(st),st.st_ctime_ns
+        before = stamp(os.fstat(stream.fileno()))
+        require(before[0][2] <= MAX_BYTES,'SOURCE_LIMIT')
+        while True:
+            block = stream.read(BLOCK)
+            size += len(block)
+            require(size <= MAX_BYTES,'SOURCE_LIMIT')
+            digest.update(block)
+            try:
+                parser.Parse(block,not block)
+            except expat.ExpatError as exc:
+                raise InputError('OPEN_D_XML_MALFORMED',str(exc)) from None
+            # Also bound unfinished tokens/comments retained inside legacy Expat.
+            require(size-parser.CurrentByteIndex <= 4*BLOCK,'PILOT_XML_TOKEN')
+            if not block:
+                break
+        require(size == before[0][2] and before == stamp(os.fstat(stream.fileno())) ==
+                stamp(os.stat(path,follow_symlinks=False)),'SOURCE_CHANGED')
+    require(data.get('version')=='5.4.4','PILOT_VERSION')
+    require('calculation' in seen and data['steps'],'PILOT_STATIC')
+    require(REQUIRED <= data['energies'].keys() and all(REQUIRED <= e.keys() for e in data['steps']),
+            'PILOT_ENERGY')
+    data['pin'] = dict(size_bytes=size,sha256=digest.hexdigest())
+    return data

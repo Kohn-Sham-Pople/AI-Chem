@@ -28,6 +28,24 @@ def identity(pid):
     return dict(pid=pid,start_ticks=int(fields[19]))
 
 
+def read_maps(proc):
+    with (proc/'maps').open('rb') as f:
+        raw = f.read(1024*1024+1)
+    require(0 < len(raw) <= 1024*1024 and raw.endswith(b'\n'),'PILOT_MAP_READ')
+    return raw
+
+
+def live_maps(task,exe):
+    proc = Path('/proc')/str(task['pid'])
+    def check():
+        require(identity(task['pid']) == task and os.readlink(proc/'exe') == exe,
+                'PILOT_SAMPLE_RACE',str(task['pid']))
+    check()
+    raw = read_maps(proc)
+    check()
+    return raw
+
+
 def process(pid,full=False):
     proc = Path('/proc')/str(pid)
     record = dict(identity(pid),exe=os.readlink(proc/'exe'),cwd=os.readlink(proc/'cwd'),
@@ -39,7 +57,7 @@ def process(pid,full=False):
     record['mpi_rank'] = [os.fsdecode(v.split(b'=',1)[1]) for v in initial if v.startswith(b'OMPI_COMM_WORLD_RANK=')]
     record['mpi_size'] = [os.fsdecode(v.split(b'=',1)[1]) for v in initial if v.startswith(b'OMPI_COMM_WORLD_SIZE=')]
     if full:
-        record['maps'] = (proc/'maps').read_text()
+        record['maps'] = read_maps(proc).decode('ascii')
         record['signals'] = [line for line in (proc/'status').read_text().splitlines() if line.startswith('Sig')]
         record['fds'] = {str(i):os.readlink(proc/'fd'/str(i)) for i in range(3) if (proc/'fd'/str(i)).is_symlink()}
     return record
@@ -104,7 +122,7 @@ def register_child(active,parent):
     return pid
 
 
-def observe(argv,env,deadline,record,validate_exec,ready=None,*,validate_maps=None,retain_cleanup=False):
+def observe(argv,env,deadline,record,validate_exec,ready=None,*,validate_maps=None,retain_cleanup=False,sampler=None):
     """Run in a single-threaded observer with no unrelated children."""
     root = child(argv,env)
     active = {root:identity(root)}
@@ -113,8 +131,12 @@ def observe(argv,env,deadline,record,validate_exec,ready=None,*,validate_maps=No
     stopped = None
     record.update(root=active[root],execs=[],forks=[],waits=[],maps=[],signals=[],cleanup='PENDING')
 
-    def sample(pid):
+    def sample(pid,final=False):
         evidence = process(pid,full=True)
+        if sampler is not None:
+            evidence['phase'] = 'exit' if final else 'launch'
+            require(identity(pid)==active[pid] and evidence['start_ticks']==active[pid]['start_ticks'],
+                    'PILOT_SAMPLE_RACE')
         record['maps'].append(evidence)
         if validate_maps is not None:
             validate_maps(evidence)
@@ -157,13 +179,17 @@ def observe(argv,env,deadline,record,validate_exec,ready=None,*,validate_maps=No
                             sample(launcher)
                 elif event == EXIT:
                     # Stop before mm teardown. Thread exits may share the same image.
-                    sample(pid)
+                    sample(pid,final=True)
+                    if sampler is not None:
+                        sampler.finished(active[pid])
                 else:
                     require(event == 0 and signo != signal.SIGSTOP,'MPI_TRACE_EVENT')
                     deliver = signo
                     record['signals'].append(dict(active[pid],signal=signo))
                 trace(CONT,pid,deliver)
                 stopped = None
+            if sampler is not None:
+                sampler.tick(active)
             if ready and not sent:
                 targets = ready(record,active)
                 if targets:

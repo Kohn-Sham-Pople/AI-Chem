@@ -208,7 +208,7 @@ def science_measurements(root,plan,species_hint):
     from ai_chem_input.incar import array, boolean, number, parse_incar
     from ai_chem_input.poscar import parse_poscar
     from ai_chem_input.validators import semantic_equal
-    import xml.etree.ElementTree as ET
+    import pilot_xml
 
     root = safe_path(root)
     for name,pin_data in plan['inputs'].items():
@@ -225,42 +225,19 @@ def science_measurements(root,plan,species_hint):
     dimensions = 3 if noncollinear else 1
     require(len(array(tags['MAGMOM'])) == len(atoms)*dimensions,'PILOT_MAGMOM')
     xml = root/'vasprun.xml'
-    xml_pin,issue = inspect_vasprun(xml)
-    require(not issue,issue or 'PILOT_XML')
-    # Bound the in-memory parse. An oversized file stays unresolved.
-    raw = read_small(xml,256*1024*1024)
-    require(sha256(raw) == xml_pin['sha256'] and b'<!DOCTYPE' not in raw,'PILOT_XML_CHANGED')
-    tree = ET.fromstring(raw)
-    require(tree.findtext("./generator/i[@name='version']",'').strip() == '5.4.4','PILOT_VERSION')
-    species = [tuple((c.text or '').strip() for c in rc.findall('c'))
-               for rc in tree.findall("./atominfo/array[@name='atoms']/set/rc")]
-    require(species == expected,'PILOT_SPECIES')
-    echoes = {}
-    for elem in tree.findall('./incar/*'):
-        name = elem.get('name','').strip().upper()
-        require(name and name not in echoes,'PILOT_INCAR_DUPLICATE')
-        echoes[name] = (elem.text or '').strip()
+    data = pilot_xml.parse(xml)
+    xml_pin = data['pin']
+    require(data['species'] == expected,'PILOT_SPECIES')
+    echoes = data['incar']
     for name,value in tags.items():
         if name != 'SYSTEM':
             require(name in echoes and semantic_equal(name,value,echoes[name]),'PILOT_INCAR_ECHO',name)
-    for name in ('EDIFF','ISPIN','LSORBIT','LNONCOLLINEAR','LDAU','LDAUTYPE','ENCUT','NSW'):
-        entries = tree.findall("./parameters//*[@name='%s']"%name)
-        if name == 'EDIFF':
-            require(entries,'PILOT_EFFECTIVE_EDIFF')
-        for elem in entries:
-            if name in tags:
-                require(semantic_equal(name,tags[name],elem.text.strip()),'PILOT_EFFECTIVE_METHOD',name)
-    calculations = tree.findall('calculation')
-    require(len(calculations) == 1,'PILOT_STATIC')
-    calc = calculations[0]
-    energies = {}
-    for elem in calc.findall('./energy/i'):
-        require(elem.get('name') not in energies,'PILOT_DUPLICATE_ENERGY')
-        energies[elem.get('name')] = str(number(elem.text.strip()))
-    require({'e_fr_energy','e_0_energy','e_wo_entrp'} <= energies.keys(),'PILOT_ENERGY')
-    for elem in calc.findall('./scstep/energy/i'):
-        number(elem.text.strip())
-    forces = [v.text.split() for v in calc.findall("./varray[@name='forces']/v")]
+    require(data['effective'].get('EDIFF'),'PILOT_EFFECTIVE_EDIFF')
+    for name,values in data['effective'].items():
+        if name in tags:
+            require(all(semantic_equal(name,tags[name],v) for v in values),'PILOT_EFFECTIVE_METHOD',name)
+    energies = data['energies']
+    forces = data['forces']
     require(len(forces) == len(atoms) and all(len(row)==3 for row in forces),'PILOT_FORCES')
     force_max = max(abs(number(v)) for row in forces for v in row)
     out = read_small(root/'OUTCAR',256*1024*1024)
@@ -274,11 +251,13 @@ def science_measurements(root,plan,species_hint):
     elapsed = re.findall(r'Elapsed time \(sec\):\s*(\S+)',text)
     require(len(elapsed)==1 and number(elapsed[0]) > 0,'PILOT_ELAPSED')
     totals = re.findall(r'free\s+energy\s+TOTEN\s*=\s*(\S+)',text)
-    require(totals and number(totals[-1]) == number(energies['e_fr_energy']),'PILOT_TOTAL_ENERGY')
+    require(totals,'PILOT_TOTAL_ENERGY')
     require(re.search(r'aborting loop because EDIFF is reached',text,re.I)
             and len(steps)>=2 and re.match(r'^\s*1\s+F=',steps[-1]),'PILOT_SCF')
     final = re.fullmatch(r'\s*[A-Z0-9_-]+:\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+.*',steps[-2])
-    require(final and int(final[1]) == len(calc.findall('scstep')) > 0
+    iterations = re.findall(r'^\s*[A-Z0-9_-]+:\s+(\d+)\s+',osz.decode('ascii','replace'),re.M)
+    require(list(map(int,iterations))==list(range(1,len(data['steps'])+1)),'PILOT_SCF_SEQUENCE')
+    require(final and int(final[1]) == len(data['steps']) > 0
             and abs(number(final[3])) < number(tags['EDIFF']) and abs(number(final[4])) < number(tags['EDIFF']),
             'PILOT_SCF')
     number(final[2])
@@ -286,12 +265,20 @@ def science_measurements(root,plan,species_hint):
     require(summary,'PILOT_MAGNETISM')
     for v in summary.groups()[:3]:
         number(v)
+    pilot_xml.consistent('PILOT_TOTAL_ENERGY',totals[-1],energies['e_fr_energy'],summary[1],
+                         data['steps'][-1]['e_fr_energy'],final[2])
+    pilot_xml.consistent('PILOT_ZERO_ENERGY',energies['e_0_energy'],summary[2])
     moments = [str(number(v)) for v in summary[4].split()]
     require(len(moments)==dimensions,'PILOT_MAGNETISM')
     for name,pin_data in plan['inputs'].items():
         inspect(root/name,expected=pin_data)
     return dict(outputs={'vasprun.xml':xml_pin,'OUTCAR':dict(sha256=sha256(out),size_bytes=len(out)),
                          'OSZICAR':dict(sha256=sha256(osz),size_bytes=len(osz))},
+                xml_complete=True,vasp_version=data['version'],incar_consistent=True,
+                effective_echoes=data['effective'],scf_converged=True,final_scf_eV=data['steps'][-1],
+                final_algorithm=steps[-2].split(':')[0].strip(),
+                printed_energies_eV=dict(outcar=totals[-1],oszicar_free=summary[1],oszicar_zero=summary[2]),
+                final_iteration_energy_eV=final[2],force_vectors_eV_per_A=forces,
                 energies_eV=energies,max_abs_force_component_eV_per_A=str(force_max),
                 magnetization=moments,elapsed_seconds=elapsed[0],iterations=int(final[1]),
                 scf_delta_e=final[3],scf_delta_eps=final[4],species=atoms)

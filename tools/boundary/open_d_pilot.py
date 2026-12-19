@@ -321,6 +321,9 @@ def runtime_checks(r,trace,scope):
     after = loads(read_small(root/'pilot-after.json',node.LIMIT))
     require(all(after[k] == report[k] for k in ('runtime_files','mca','candidate_search'))
             and after['cwd'] == trace['cwd'] and trace['cwd']['metadata'] == r['cwd_metadata'],'PILOT_POST')
+    if r['version']==9:
+        require(after['late_load']==report['late_load'],'PILOT_KERNEL_CHANGED')
+        node.verify_samples(trace,view,report)
     supervisor.verify_trace_cwd(trace['maps']+trace['execs'],trace['cwd'])
     return view
 

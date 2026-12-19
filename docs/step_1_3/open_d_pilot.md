@@ -1,6 +1,92 @@
-# CaCu(SeO3)2 production timeout recovery on node134
+# CaCu(SeO3)2 production recovery on node134
 
-## Current procedure for Job 40052
+## Job 40058 and the v9 stopping point
+
+SGE reported failed 0 and exit_status 0 after 61,901 s. The field observations include 27 DAV iterations, the EDIFF message and a final timing section at 61,893.381 s. The first VASP map examined at exit contained an unpinned AVX2 object. There were zero natural waits and 67 forced waits with raw status 9. Complete forced receipts cover the tracked tasks only. Normal termination, complete rank mapping coverage and the supervisor's final OS exit remain unestablished. Execution is REJECTED. Final scientific acceptance remains PENDING even if the offline output is valid.
+
+Use ordinary account access from the existing checkout on the master. These commands use the original configs and data. No diagnostic allocation, VASP execution, live authorization or submission is part of the procedure. Stop on any error. Never edit a retained record, delete a fence, substitute a master system hash or retry a partial deployment.
+
+### A. Update, then B. Reconcile, C. Review outputs and D. Inventory kernels
+
+Paste the entire block in Bash. Enter the verified commit from the release message and the original absolute paths when prompted. Do not use a new candidate or a live-enabled profile.
+
+```bash
+(
+  set -eu
+  umask 077
+  test "$(git symbolic-ref HEAD)" = refs/heads/codex/step1-3-submission
+  test -z "$(git status --porcelain)"
+  read -r -p 'Reviewed recovery commit SHA: ' expected
+  git fetch origin codex/step1-3-submission
+  test "$(git rev-parse FETCH_HEAD)" = "$expected"
+  git merge --ff-only FETCH_HEAD
+  test "$(git rev-parse HEAD)" = "$expected"
+  export AI_CHEM_PY="$HOME/apps/python39/bin/python3.9"
+  export PYTHONPATH="$PWD/src:$HOME/apps/phase1_pyext"
+  read -r -p 'Job 40051 offline Controller config: ' SUBMIT_CONFIG
+  read -r -p 'Original d-shell submission draft: ' PILOT_CONFIG
+  read -r -p 'Original d-shell submission request: ' PILOT_REQUEST
+  export SUBMIT_CONFIG PILOT_CONFIG PILOT_REQUEST
+  tool=tools/boundary/pilot_recovery.py
+  root="$HOME/AI-Chem-runtime/evidence/step1-3-d/open-d-pilot-after-40058"
+  "$AI_CHEM_PY" -B "$tool" reconcile
+  "$AI_CHEM_PY" -B "$tool" review
+  "$AI_CHEM_PY" -B "$tool" inventory
+  sha256sum "$root/predecessor.json" "$root/scientific-review.json" "$root/mkl-inventory.json"
+  "$AI_CHEM_PY" -B -m json.tool "$root/mkl-inventory.json" | less
+)
+```
+
+**B.** Under the Controller lock the master checks the prior scheduler history, accepted 40051 witness and rejected 40052 timeout. It replays the deployed v8 bytes using the original release digest, verifies the draft, plan, proposal, decisions, single-use fence and receipt, checks both archived and fresh owner-wide absence, detail and non-AR accounting, then replays allocation, preflight, trace, forced waits, post-checks and failure. It verifies the archived collector's actual HELD disposition and preserves it. The new rejection record binds output hashes and sizes as a first local baseline for previously unpinned files. The v8 terminal marker contains the exact ASCII digest of the permanent fence. It closes the scheduler reservation only. The master adds records in the new v9 directory. Neither earlier calculation directory is repurposed.
+
+**C.** Review reads the retained `$HOME/AI-Chem-runtime/output/ac13_d_fm01/open-d-pilot-after-40052` through its pinned v8 identity. No scheduler queries or successful process receipt are needed for this step. Inspect the immutable `scientific-review.json` and look for VERIFIED output validity, REJECTED execution and PENDING final acceptance. Check species, EDIFF, effective parameters, energy convention and echoes, forces, magnetization, hashes, elapsed time and 27 steps. A failure writes a private `output-review-*/incompatibility.json` for parser or scientific check errors. A hash or identity failure can stop earlier. Resolve the exact discrepancy using retained files before continuing. Never tune a reproducibility threshold against this run.
+
+The VASP 5.4.4 reader hashes one descriptor in 64 KiB blocks, checks identity through EOF and discards unneeded projection and eigenvalue content during parsing. The 1 GiB storage bound accommodates about three times the observed XML size. Other bounds include 48 levels, 60 SCF steps for this NELM, 1 MiB of retained field text and metadata, restricted element and attribute vocabulary, and 256 KiB of unfinished XML token data between feeds. DTDs and external or declared entities are forbidden. For independent printouts of the same energy, the reported least decimal place, including any scientific exponent, defines a half-unit rounding interval. Different printouts must share an interval with positive width. This test does not compare different physical quantities or define a cross-run tolerance. EDIFF still applies to both final electronic changes. These files can at most provide a provisional comparison with limited provenance.
+
+**D.** The Intel 2013 SP1 interface, core and threading libraries can select separate CPU-specific computational or vector math objects after startup. A startup DT_NEEDED walk alone missed the AVX2 image observed in 40058. This is consistent with late dispatch. The snapshot does not identify the precise caller, selection time or every variant in use.
+
+- Review every proposed record, including the explicit computational and VML variant names, applicable VASP role, canonical spelling, symlinks and aliases, search locations and cache, ownership, effective writability, mode, x86-64 ELF identity, digest and recursive dependencies. Inspect excluded names for any additional relevant dispatch family before proceeding. Unknown names confer no execution rights. A needed but unsupported variant requires a separate source review.
+- The master AVX2 candidate must be root:root 0755, 26,377,475 bytes, SHA-256 `9dd1bbf9f6ab53591531abff16b562ab4a558b0a5332d6c5bb1b86e2685846a1`, with DT_NEEDED libdl.so.2. Its historical bytes on node134 remain unknown. The node must independently verify each proposed kernel and search alias before execution and repeat the same checks afterward. Existing node pins stay fixed, and system dependency closures use node measurements. Each optional kernel may remain unmapped. A mapped one is allowed only in a VASP image with matching identity, digest and required dependencies.
+- Search for ambiguous aliases, noncanonical names, unreviewed paths and changed hashes. Any unexpected executable map or changed file stops acceptance. No change to LD_LIBRARY_PATH, CPU dispatch, MPI configuration or user installations is implied. Numeric owner checks and snapshots cannot eliminate same-UID, privileged replacement or between-sample risks.
+
+### E. Prepare one unarmed v9 proposal only
+
+Proceed only after inspecting the review and kernel report. Paste the inventory digest manually. This acknowledges the inventory used to construct a plan. It grants no live permission.
+
+```bash
+(
+  set -eu
+  umask 077
+  test "$(git symbolic-ref HEAD)" = refs/heads/codex/step1-3-submission
+  test -z "$(git status --porcelain)"
+  read -r -p 'Reviewed recovery commit SHA: ' expected
+  test "$(git rev-parse HEAD)" = "$expected"
+  export AI_CHEM_PY="$HOME/apps/python39/bin/python3.9"
+  export PYTHONPATH="$PWD/src:$HOME/apps/phase1_pyext"
+  read -r -p 'Job 40051 offline Controller config: ' SUBMIT_CONFIG
+  read -r -p 'Original d-shell submission draft: ' PILOT_CONFIG
+  read -r -p 'Original d-shell submission request: ' PILOT_REQUEST
+  export SUBMIT_CONFIG PILOT_CONFIG PILOT_REQUEST
+  root="$HOME/AI-Chem-runtime/evidence/step1-3-d/open-d-pilot-after-40058"
+  read -r -p 'Reviewed mkl-inventory.json SHA256: ' inventory
+  "$AI_CHEM_PY" -B tools/boundary/pilot_recovery.py propose --inventory-sha256 "$inventory"
+  sha256sum "$root/mpi-release.json" "$root/retry-plan.json"
+  set -- "$root"/authorization-v1/*.json
+  test "$#" -eq 1
+  sha256sum "$1"
+  "$AI_CHEM_PY" -B -m json.tool "$1"
+)
+```
+
+Expect a fresh token, separate bundle key, unchanged calculation key, immutable inputs and original provenance, no CHGCAR or WAVECAR, a new static entry and v9 release, new proposal, UNARMED fence, null approval, dispatch_allowed false and scientific gate PENDING. The master uses the existing private static library directory under `$HOME/apps/glibc-static-2.12-1.209.el6/usr/lib64`. The proposal binds the job history, SCF review and kernel inventory digests. The existing RQS, Dialect, non-AR, Controller duplicate protection and observed plus unseen plus 32 ≤ 320 checks remain mandatory at planning and any subsequent separately authorized dispatch. Other account submission paths must stay quiescent during dispatch. Permanent fencing remains one-use even after ambiguous responses.
+
+**Stop here.** Do not execute the proposed argv. The 48-hour experiment remains unproven for a future run. It retains the 172,680-second supervisor budget including 225 seconds for preflight, 120-second reserve, 10-second forced cleanup and backup alarm at 172,770 seconds. The v9 observer checks PID and start ticks around each live map read. The first rank samples are due about 0.25, 5 and 60 seconds after exec, then every 300 seconds. Only one rank is sampled per poll. Startup dependencies must be present by the third observation. This establishes startup closure, never MPI or SCF initialization by itself. The observer caps per-read maps at 1 MiB, cumulative sampling work at 180 seconds, samples at 20,000, changes at 64 per rank and 4 MiB overall, and full map events at 32 MiB. Changes and gaps fail closed when they violate these checks. Snapshot intervals can miss transient loads. Early samples cannot replace complete exit-event coverage and natural waits.
+
+### Short validation decision
+
+A small separately identified static calculation on the same node, binary, MPI layout and threads could test natural exit, observer overhead and some kernel loads. Smaller matrices, fewer bands or fewer k-points can change MKL dispatch. Only a measured AVX2 mapping demonstrates that path. No independently validated small bundle or measured time bound for it has been provided. Do not shorten the original inputs or start an extra job by default. If such a bundle becomes available, use separate scientific validation, a separately authorized bounded allocation and its own evidence and fence. Require the exact rank map, signal, wait, accounting and cleanup contract. Success would apply only to that workload. The next available step here is review of the unarmed full-size plan.
+
+## Historical v8 procedure after Job 40052
 
 Run the following from the existing repository on the HPC master. This procedure stops at the unapproved v8 proposal. Do not repeat any MPI experiment or run the command shown inside the proposal. The v7 procedure below is historical.
 
@@ -166,4 +252,4 @@ The global lock covers reconciliation, duplicate checks, release verification an
 
 Inside that one allocation, validation checks the spool, allocation, environment, local cwd, PE files, wrapper, input hashes, historical pins and actual VASP ownership. Numeric third-party directory owners may differ across hosts. Their replacement and same-UID risks remain. The glibc loader checks Bash, launcher and VASP with the exact role paths including both Open MPI prefixes on ranks. Only the pinned original script, launcher and VASP execs are permitted. Unexpected helpers, dependencies or mappings stop the run. The original script is invoked as `/bin/bash ./run.sh`. PID/start time, exec argv, OMPI rank and world size, ancestry, executable mappings and raw waits establish the 32 ranks without witness files. Snapshots cannot rule out transient mappings. Timeout, incomplete waits, forced cleanup, signal termination or nonzero exit block acceptance.
 
-Collection requires fresh terminal accounting and absence, a matching fence, independent waits, before/after integrity and unchanged outputs. The process result, scheduler result and scientific disposition remain separate. A failed supervisor can leave incomplete receipts even with scheduler exit zero. Inspect the private failure record and wait trace. Scientific review checks VASP 5.4.4, species order, INCAR echoes including magnetic configuration, one static calculation, explicit EDIFF convergence, final electronic changes below 1E-06, finite energies, forces and applicable magnetic data. Unsupported output layouts, oversized files or missing echoes require review. The XML and OUTCAR analysis limits are 256 MiB each and OSZICAR is limited to 32 MiB. The collector never declares scientific acceptance on its own.
+Collection requires fresh terminal accounting and absence, a matching fence, independent waits, before/after integrity and unchanged outputs. The process result, scheduler result and scientific disposition remain separate. A failed supervisor can leave incomplete receipts even with scheduler exit zero. Inspect the private failure record and wait trace. Scientific review checks VASP 5.4.4, species order, INCAR echoes including magnetic configuration, one static calculation, explicit EDIFF convergence, final electronic changes below 1E-06, finite energies, forces and applicable magnetic data. Unsupported output layouts, oversized files or missing echoes require review. The current XML policy is described above. OUTCAR is limited to 256 MiB and OSZICAR to 32 MiB. The collector never declares scientific acceptance on its own.

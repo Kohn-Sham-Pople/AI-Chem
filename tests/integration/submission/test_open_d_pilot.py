@@ -147,7 +147,8 @@ def outputs(tmp_path):
     (root/'vasprun.xml').write_text(f"""<modeling><generator><i name="version">5.4.4</i></generator>
 <incar>{incar}</incar><parameters><i name="EDIFF">1e-6</i></parameters>
 <atominfo><array name="atoms"><set><rc><c>Ca</c><c>1</c></rc><rc><c>Cu</c><c>2</c></rc></set></array></atominfo>
-<calculation><scstep/><energy><i name="e_fr_energy">-2</i><i name="e_0_energy">-2</i>
+<calculation><scstep><energy><i name="e_fr_energy">-2</i><i name="e_0_energy">-2</i>
+<i name="e_wo_entrp">-2</i></energy></scstep><energy><i name="e_fr_energy">-2</i><i name="e_0_energy">-2</i>
 <i name="e_wo_entrp">-2</i></energy><varray name="forces"><v>1 0 0</v><v>0 1 0</v></varray></calculation></modeling>""")
     return SimpleNamespace(root=root,plan=plan)
 

@@ -177,10 +177,10 @@ def seal(profile,result,create):
     field.guard_field_leg(profile,field.PILOT_LEG)
 
 
-def fresh_bundle(profile,source,create,*,fresh=True):
+def fresh_bundle(profile,source,create,*,fresh=True,leg=LEG):
     """Materialize only the validated payload and provenance, never directory contents."""
     old = Path(source.path)
-    dst = under(old.with_name(LEG),[profile['roots']['output']])
+    dst = under(old.with_name(leg),[profile['roots']['output']])
     require(dst != old,'RETRY_BUNDLE_ALIAS')
     manifest = loads(source.manifest_json)
     require(manifest['restart'] is None and set(manifest['generated_files']) ==
@@ -189,7 +189,7 @@ def fresh_bundle(profile,source,create,*,fresh=True):
         require(not os.path.lexists(dst),'RETRY_BUNDLE_EXISTS')
         verified = verify_bundle(old)
         require(verified['manifest_sha256'] == source.manifest_sha256,'RETRY_SOURCE')
-        staging = Path(tempfile.mkdtemp(prefix='.retry-40052-',dir=private_dir(dst.parent)))
+        staging = Path(tempfile.mkdtemp(prefix='.'+leg+'-',dir=private_dir(dst.parent)))
         private_dir(staging/'provenance/source')
         resolved = loads(source.resolved_json)
         needed = sum(pin['size_bytes'] for pin in manifest['payload_files'].values())
@@ -217,74 +217,86 @@ def fresh_bundle(profile,source,create,*,fresh=True):
     return bundle
 
 
-def deployment(profile,plan,bundle,policy,old,prior,rejected,accepted,create):
-    draft_path = ROOT/'intent.draft.json'
-    fence = field.fence_path(profile,LEG)
+def deployment(profile,plan,bundle,policy,old,prior,rejected,accepted,create,*,recovery=None):
+    v9 = recovery is not None
+    root,leg = (recovery['root'],field.PILOT_RECOVERY_LEG) if v9 else (ROOT,LEG)
+    draft_path = root/'intent.draft.json'
+    fence = field.fence_path(profile,leg)
     token = uuid.uuid4().hex if create else loads(read_small(draft_path))['token']
-    require(re.fullmatch('[a-f0-9]{32}',token) and token != review.TOKEN and
+    require(re.fullmatch('[a-f0-9]{32}',token) and token != review.TOKEN and (not v9 or token != node.V8_TOKEN) and
             all(token != loads(read_small(fence.with_name(name)))['token'] for name in accepted['fences']),
             'RETRY_TOKEN')
-    draft = dict(token=token,leg=LEG,fence=str(fence),candidate_sha256=site.CANDIDATE,
+    draft = dict(token=token,leg=leg,fence=str(fence),candidate_sha256=site.CANDIDATE,
                  acceptance_sha256=digest(accepted),predecessor_sha256=digest(rejected),
-                 predecessor_release=review.RELEASE,predecessor_node_pins_sha256=rejected['node_pins_sha256'],
+                 predecessor_release=node.V8_RELEASE if v9 else review.RELEASE,predecessor_node_pins_sha256=rejected['node_pins_sha256'],
                  calculation_key=derive_calculation_key(bundle),
                  bundle_key=derive_bundle_key(bundle,profile),manifest_sha256=bundle.manifest_sha256,
                  request_sha256=prior['request_sha256'],ready_sha256=inspect(Path(bundle.path)/'READY.json')['sha256'],
                  resource_policy=node.retry_budget(),**site.STRICT)
+    if v9:
+        draft.update(inventory_sha256=digest(recovery['policy']),scientific_review_sha256=digest(recovery['science']))
     require(draft['ready_sha256'] == prior['ready_sha256'] and accepted['node_pins'] == prior['accepted_node_pins']
             and draft['acceptance_sha256'] == prior['acceptance_sha256'],'RETRY_PROVENANCE')
     if create:
         field_ops.save(draft_path,canonical(draft))
-        mpi.build(policy,old['runtime'],ROOT,token,pilot_cwd=bundle.path)
+        mpi.build(policy,old['runtime'],root,token,pilot_cwd=bundle.path)
     require(read_small(draft_path) == canonical(draft),'RETRY_DRAFT')
-    built,pins,scopes = pilot.check_build(ROOT,plan,policy,old,token)
+    built,pins,scopes = pilot.check_build(root,plan,policy,old,token)
     original = {name:pin for name,pin in prior['python_pins'].items()
-                if node.ROOT/'bin/src' not in Path(name).parents}
+                if node.release_root(prior)/'bin/src' not in Path(name).parents}
     require(set(built) == {'python_pins','entry'} and built['python_pins'] == pins and original.items() <= pins.items(),'RETRY_PINS')
     inventory = integrity.inventory(Path(old['witness']['path']),policy,old['compiler'],production=True)
     require(all(canonical(prior[k]) == canonical(v) for k,v in inventory.items()),'PILOT_RUNTIME_CHANGED')
-    release = dict(prior,**built,**draft,version=8,scratch_cwd=bundle.path,evidence_root=str(ROOT),
+    release = dict(prior,**built,**draft,version=9 if v9 else 8,scratch_cwd=bundle.path,evidence_root=str(root),
                    cwd_metadata=site.cwd_metadata(bundle.path),draft_sha256=digest(draft),
                    walltime='48:00:00',margin_seconds=node.MARGIN)
+    if v9:
+        release['late_policy'] = recovery['policy']
     node.spec_for(release)
     pilot.runtime.historical_pins(release)
     if create:
-        pilot.immutable(ROOT/'bootstrap-scope.json',dict(scopes,pins_sha256=digest(pins)))
-        pilot.immutable(ROOT/'mpi-release.json',release)
-    require(read_small(ROOT/'mpi-release.json',node.LIMIT) == canonical(release)
-            and read_small(ROOT/'bootstrap-scope.json') == canonical(dict(scopes,pins_sha256=digest(pins))),
+        pilot.immutable(root/'bootstrap-scope.json',dict(scopes,pins_sha256=digest(pins)))
+        pilot.immutable(root/'mpi-release.json',release)
+    require(read_small(root/'mpi-release.json',node.LIMIT) == canonical(release)
+            and read_small(root/'bootstrap-scope.json') == canonical(dict(scopes,pins_sha256=digest(pins))),
             'RETRY_RELEASE')
     return release
 
 
 def retry_review(profile,plan,bundle,r,prior):
+    v9 = r['version']==9
+    job = '40058' if v9 else JOB
     identity = node.plan_identity(r)
     policy = r['resource_policy']
     review_data = dict(identity,reference_sha256=prior['reference_sha256'],walltime=policy)
     plan_hash = digest(review_data)
     spec = node.spec_for(r)
     report = dict(review_data,plan_sha256=plan_hash,proposed_argv=list(spec.argv),cwd=bundle.path,
-                  predecessor_job=JOB,predecessor_acceptance='REJECTED',mpi_40051='ACCEPTED_MPI_REHEARSAL',
+                  predecessor_job=job,predecessor_acceptance='REJECTED',mpi_40051='ACCEPTED_MPI_REHEARSAL',
                   historical_39682='ACCOUNTING_DISAGREEMENT',fence_state='UNARMED',approval='PENDING',**site.STRICT)
     p = review.proposed_profile(profile,plan,r)
-    proposal = dict(version=1,kind='open_d_retry_40052',identity=identity,plan_sha256=plan_hash,
-                    predecessor_sha256=r['predecessor_sha256'],predecessor_job=JOB,
-                    predecessor_token=review.TOKEN,predecessor_release=review.RELEASE,
+    proposal = dict(version=1,kind='open_d_recovery_40058' if v9 else 'open_d_retry_40052',identity=identity,plan_sha256=plan_hash,
+                    predecessor_sha256=r['predecessor_sha256'],predecessor_job=job,
+                    predecessor_token=node.V8_TOKEN if v9 else review.TOKEN,predecessor_release=r['predecessor_release'],
                     candidate_sha256=site.CANDIDATE,request_sha256=r['request_sha256'],
                     controller_sha256=digest(profile),profile_template=p,profile_template_sha256=digest(p),
                     effective_execution=review.execution(bundle,p,r),resource_policy=policy,
                     rationale='Two observed DAV iterations only. Later iterations and convergence time are unknown.',
                     reference_sha256=prior['reference_sha256'],reference_comparison='UNRESOLVED',
                     tolerances=None,approval=None,**site.STRICT)
+    if v9:
+        proposal.update(rationale='40058 reached SCF in 61893.381 s. Normal termination and future adequacy remain unverified.',
+                        mapping_scope='VASP only, optional reviewed kernels, bounded snapshots and required final maps')
     return report,proposal
 
 
 def gate(args,profile,plan,bundle,r,report,proposal,note,audit):
-    directory = private_dir(ROOT/'authorization-v1')
+    root,leg = node.release_root(r),r['leg']
+    directory = private_dir(root/'authorization-v1')
     key = digest(proposal)
     path = directory/(key+'.json')
-    plan_path = ROOT/'retry-plan.json'
-    pilot.available(profile,plan,bundle,root=ROOT,leg=LEG)
+    plan_path = root/'retry-plan.json'
+    pilot.available(profile,plan,bundle,root=root,leg=leg)
     node.inputs(r,True)
     field_ops.proof(profile,'scheduler_rqs_evidence','rqs')
     ar = field_ops.proof(profile,'dialect_evidence','dialect')['ar_detail_policy']
@@ -308,7 +320,7 @@ def gate(args,profile,plan,bundle,r,report,proposal,note,audit):
         return review.approve(directory,proposal,note,field_ops.save)
     require(args.operation == 'dispatch','RETRY_OPERATION')
     live = review.authorized(directory,proposal)
-    pilot.available(live,plan,bundle,root=ROOT,leg=LEG)
+    pilot.available(live,plan,bundle,root=root,leg=leg)
     require(live['live_enabled'] and not live['paused'] and not live['paused_restore']
             and review.execution(bundle,live,r) == proposal['effective_execution']
             and inspect(os.environ['PILOT_REQUEST'])['sha256'] == r['request_sha256']
@@ -320,8 +332,8 @@ def gate(args,profile,plan,bundle,r,report,proposal,note,audit):
                  approved_plan_sha256=report['plan_sha256'],live_profile_sha256=digest(live),
                  live_authorization_sha256=live['live_authorization']['sha256'],
                  effective_execution_sha256=live['effective_execution_evidence']['sha256'],proposal_sha256=key)
-    field_ops._admit_and_dispatch_locked(ROOT,live,LEG,r['token'],node.spec_for(r),scope)
-    return dict(job=read_small(ROOT/(LEG+'.id')).decode(),fence_state='ARMED',**site.STRICT)
+    field_ops._admit_and_dispatch_locked(root,live,leg,r['token'],node.spec_for(r),scope)
+    return dict(job=read_small(root/(leg+'.id')).decode(),fence_state='ARMED',**site.STRICT)
 
 
 def run(args):
