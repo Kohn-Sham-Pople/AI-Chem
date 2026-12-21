@@ -217,14 +217,30 @@ def output_equal(name,requested,observed):
     return semantic_equal(name,requested,observed)
 
 
+def outcar_version(text,xml_version):
+    """Read a single VASP header. Build metadata is separate from the version identifier."""
+    import pilot_xml
+
+    headers = re.finditer(r'^[ \t]*vasp\.[^\n]*',text,re.M|re.I)
+    header = next(headers,None)
+    require(header and next(headers,None) is None,'PILOT_OUTCAR_VERSION')
+    line = header[0].strip()
+    match = re.fullmatch(r'(?i:vasp)\.(\S+)(?:[ \t]+\(build[ \t]+[A-Za-z]{3}[ \t]+[0-9]{1,2}'
+                         r'[ \t]+[0-9]{4}[ \t]+[0-9]{2}:[0-9]{2}:[0-9]{2}\)[ \t]+complex)?',line)
+    require(match and match[1] in pilot_xml.VASP_VERSIONS,'PILOT_OUTCAR_VERSION')
+    require(match[1]==xml_version,'PILOT_VERSION_MISMATCH')
+    return line
+
+
 # Require one complete distribution from a single output. Cross-check every
 # repeated or partial report in either source against the same 32-rank layout.
 DISTRIBUTION = dict(total_ranks=32,ranks_per_kpoint=32,kpoint_groups=1,ranks_per_band=8,band_groups=4)
 DISTRIBUTION_LINES = (
-    (r'running\s+on\b',r'running\s+on\s+(\d+)\s+total\s+cores?',('total_ranks',)),
-    (r'distrk\s*:',r'distrk\s*:\s*each\s+k-point\s+on\s+(\d+)\s+cores?\s*,\s*(\d+)\s+groups?',
+    (r'running[ \t]+on\b',r'running\s+on\s+(\d+)\s+total\s+cores?',('total_ranks',)),
+    (r'distrk\b',r'distrk[ \t]*:\s*each\s+k-point\s+on\s+(\d+)\s+cores?\s*,\s*(\d+)\s+groups?',
      ('ranks_per_kpoint','kpoint_groups')),
-    (r'distr\s*:',r'distr\s*:\s*one\s+band\s+on\s+(\d+)\s+cores?\s*,\s*(\d+)\s+groups?',
+    (r'distr\b',r'distr[ \t]*:\s*one\s+band\s+on\s+(?:NCORES_PER_BAND[ \t]*=[ \t]*)?'
+     r'(\d+)\s+cores?\s*,\s*(\d+)\s+groups?',
      ('ranks_per_band','band_groups')),
 )
 
@@ -242,6 +258,10 @@ def parallel_review(tags,data,outputs):
         observed = {}
         # Match actual distribution headers and parameter assignments, not
         # boxed VASP tuning advice containing examples such as NCORE = 2.
+        # A misspelled header must not disappear behind a second valid source.
+        for row in re.finditer(r'^[ \t]*(distr\w*)[ \t]*:[ \t]*(?:one[ \t]+band|each[ \t]+k-point)\b',
+                               text,re.M|re.I):
+            require(row[1].lower() in ('distr','distrk'),'PILOT_DISTRIBUTION_FORMAT',source)
         for header,pattern,keys in DISTRIBUTION_LINES:
             for row in re.finditer(r'^[ \t]*(?:'+header+r')[^\n]*',text,re.M|re.I):
                 match = re.fullmatch(pattern,row[0].strip(),re.I)
@@ -319,7 +339,7 @@ def science_measurements(root,plan,species_hint,joined=None):
     out = read_small(root/'OUTCAR',256*1024*1024)
     osz = read_small(root/'OSZICAR',32*1024*1024)
     text = out.decode('ascii','replace')
-    evidence = {}
+    evidence = dict(xml_generator=data['generator'],outcar_header=outcar_version(text,data['version']))
     if data['lasph']:
         values = re.findall(r'^[ \t]*LASPH[ \t]*=[ \t]*([^ \t,;\r\n]*)',text,re.I|re.M)
         logical = data['lasph'][0]['logical']
@@ -332,8 +352,7 @@ def science_measurements(root,plan,species_hint,joined=None):
             evidence['joined_sha256'] = sha256(joined)
     steps = osz.decode('ascii','replace').strip().splitlines()
     reject_fatal(text+'\n'+'\n'.join(steps))
-    require(re.search(r'\bvasp\.5\.4\.4\b',text,re.I) and
-            re.search(r'\bNIONS\s*=\s*'+str(len(atoms))+r'\b',text) and
+    require(re.search(r'\bNIONS\s*=\s*'+str(len(atoms))+r'\b',text) and
             'General timing and accounting' in text,'PILOT_OUTCAR')
     elapsed = re.findall(r'Elapsed time \(sec\):\s*(\S+)',text)
     require(len(elapsed)==1 and number(elapsed[0]) > 0,'PILOT_ELAPSED')

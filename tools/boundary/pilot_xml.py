@@ -11,6 +11,7 @@ from ai_chem_input.paths import open_read, pin
 # One fixed 80-ion static workload. Allow roughly 3x the measured 337 MiB.
 MAX_BYTES = 1024**3
 BLOCK = 64*1024
+VASP_VERSIONS = frozenset(('5.4.4','5.4.4.18Apr17-6-g9f103f2a35'))
 REQUIRED = {'e_fr_energy','e_0_energy','e_wo_entrp'}
 PARALLEL = {'NPAR','NCORE','KPAR','NCORES_PER_BAND','NCORES_PER_KPOINT'}
 METHOD = {'EDIFF','ISPIN','LSORBIT','LNONCOLLINEAR','LDAU','LDAUTYPE','ENCUT','NSW',
@@ -37,7 +38,7 @@ def consistent(label, *printed):
 def parse(path):
     parser = expat.ParserCreate()
     stack, names, seen, vocabulary = [], [], set(), set()
-    data = dict(species=[],incar={},effective={},energies={},steps=[],forces=[],lasph=[])
+    data = dict(generator={},species=[],incar={},effective={},energies={},steps=[],forces=[],lasph=[])
     cells = []
     text = field_type = None
     size = retained = 0
@@ -75,8 +76,10 @@ def parse(path):
             unique('forces')
         if p[1:] == ('atominfo','array') and name == 'atoms':
             unique('atoms')
-        if p[1:] == ('generator','i') and name == 'version':
-            unique('version')
+        if p[1:2] == ('generator',) and name.lower() in ('program','version','subversion','platform'):
+            require(p[1:]==('generator','i') and name==name.lower() and attrs.get('type','string')=='string',
+                    'PILOT_GENERATOR_FIELD',name)
+            unique(name)
         elif p[1:-1] == ('incar',):
             require(tag in ('i','v') and name,'PILOT_INCAR_ECHO')
         elif p[1:2] == ('parameters',) and name in METHOD:
@@ -112,7 +115,7 @@ def parse(path):
             retained += len(name)+64
             require(retained <= 2**20,'PILOT_XML_FIELDS')
             if p[1] == 'generator':
-                data['version'] = value
+                data['generator'][name] = raw
             elif p[1] == 'incar':
                 key = name.upper()
                 if key == 'LASPH':
@@ -172,7 +175,10 @@ def parse(path):
                 break
         require(size == before[0][2] and before == stamp(os.fstat(stream.fileno())) ==
                 stamp(os.stat(path,follow_symlinks=False)),'SOURCE_CHANGED')
-    require(data.get('version')=='5.4.4','PILOT_VERSION')
+    generator = data['generator']
+    require(generator.get('program','vasp').strip()=='vasp','PILOT_PROGRAM')
+    data['version'] = generator.get('version','').strip()
+    require(data['version'] in VASP_VERSIONS,'PILOT_VERSION')
     require('calculation' in seen and data['steps'],'PILOT_STATIC')
     require(REQUIRED <= data['energies'].keys() and all(REQUIRED <= e.keys() for e in data['steps']),
             'PILOT_ENERGY')

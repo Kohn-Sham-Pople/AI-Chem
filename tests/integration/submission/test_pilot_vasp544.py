@@ -161,3 +161,105 @@ def test_outcar_lasph_conflict(pilot,field_output):
     replace(field_output.root/'OUTCAR','LASPH = T','LASPH = F')
     with pytest.raises(InputError,match='PILOT_LASPH_CONFLICT'):
         pilot.science.science_measurements(field_output.root,field_output.plan,None,LAYOUT.encode())
+
+
+EXTENDED = '5.4.4.18Apr17-6-g9f103f2a35'
+HEADER = 'vasp.'+EXTENDED+' (build Feb 12 2018 13:42:06) complex'
+INLINE = """running on   32 total cores
+distrk:  each k-point on   32 cores,    1 groups
+distr:  one band on NCORES_PER_BAND=   8 cores,    4 groups
+"""
+
+
+@pytest.fixture
+def extended_output(field_output):
+    # Keep the duplicate LASPH, case/decimal differences and omitted NPAR.
+    root = field_output.root
+    replace(root/'vasprun.xml','<i name="version">5.4.4</i>',"""
+<i name="program" type="string">vasp </i>
+<i name="version" type="string">5.4.4.18Apr17-6-g9f103f2a35  </i>
+<i name="subversion" type="string">(build Feb 12 2018 13:42:06) complex            parallel </i>
+<i name="platform" type="string">LinuxIFC </i>""")
+    replace(root/'OUTCAR','vasp.5.4.4\n','  '+HEADER+'  \n'+INLINE)
+    replace(root/'OUTCAR',' NCORES_PER_BAND = 8\n','')
+    return field_output
+
+
+@pytest.mark.parametrize('joined',[None,LAYOUT.encode(),INLINE.encode()])
+def test_40058_combined_format(pilot,extended_output,joined):
+    root,plan = extended_output.root,extended_output.plan
+    before = {p:inspect(p) for p in root.iterdir()}
+    result = pilot.science.science_measurements(root,plan,None,joined)
+    assert result['vasp_version']==EXTENDED
+    assert result['xml_generator']['version']==EXTENDED+'  '
+    assert result['xml_generator']['subversion'].strip().endswith('parallel')
+    assert result['outcar_header']==HEADER
+    assert result['lasph']['count']==2 and result['incar_consistent']
+    layout = result['parallelization']
+    assert layout['npar_xml_incar'] is None and layout['npar_verification']=='EFFECTIVE_RUNTIME'
+    assert (layout['npar'],layout['ncore'],layout['kpar'])==(4,8,1)
+    assert 'OUTCAR' in layout['complete_sources']
+    assert before=={p:inspect(p) for p in root.iterdir()}
+
+
+@pytest.mark.parametrize('file,old,new,code',[
+    ('vasprun.xml',EXTENDED,'5.4.4','PILOT_VERSION_MISMATCH'),
+    ('OUTCAR',EXTENDED,'5.4.4','PILOT_VERSION_MISMATCH'),
+    ('vasprun.xml',EXTENDED,EXTENDED+'-dirty','PILOT_VERSION'),
+    ('vasprun.xml',EXTENDED,'5.4.4.18Apr17','PILOT_VERSION'),
+    ('vasprun.xml',EXTENDED,'5.4.4 '+EXTENDED,'PILOT_VERSION'),
+    ('vasprun.xml',EXTENDED,'','PILOT_VERSION'),
+    ('vasprun.xml','</generator>','<i name="version">5.4.4</i></generator>','PILOT_XML_DUPLICATE'),
+    ('vasprun.xml','name="version" type="string"','name="version" type="int"','PILOT_GENERATOR_FIELD'),
+    ('vasprun.xml','>vasp </i>','>other </i>','PILOT_PROGRAM'),
+    ('OUTCAR',EXTENDED,EXTENDED+'0','PILOT_OUTCAR_VERSION'),
+    ('OUTCAR',EXTENDED,'5.4.4.test','PILOT_OUTCAR_VERSION'),
+    ('OUTCAR',EXTENDED,'5.4.40','PILOT_OUTCAR_VERSION'),
+    ('OUTCAR',HEADER,'','PILOT_OUTCAR_VERSION'),
+    ('OUTCAR',HEADER,HEADER+' vasp.5.4.4','PILOT_OUTCAR_VERSION'),
+    ('OUTCAR',HEADER,HEADER+'\nvasp.5.4.4','PILOT_OUTCAR_VERSION'),
+    ('OUTCAR',HEADER,HEADER+'\n'+HEADER,'PILOT_OUTCAR_VERSION'),
+])
+def test_unsupported_or_ambiguous_version(pilot,extended_output,file,old,new,code):
+    replace(extended_output.root/file,old,new)
+    with pytest.raises(InputError,match=code):
+        pilot.science.science_measurements(extended_output.root,extended_output.plan,None)
+
+
+@pytest.mark.parametrize('old,new,code',[
+    ('NCORES_PER_BAND=','NCORE_PER_BAND=','PILOT_DISTRIBUTION_FORMAT'),
+    ('NCORES_PER_BAND=','NCORES_PER_KPOINT=','PILOT_DISTRIBUTION_FORMAT'),
+    ('NCORES_PER_BAND=','NCORES_PER_BAND','PILOT_DISTRIBUTION_FORMAT'),
+    ('NCORES_PER_BAND=','NCORES_PER_BAND==','PILOT_DISTRIBUTION_FORMAT'),
+    ('distr:','distr=','PILOT_DISTRIBUTION_FORMAT'),
+    ('distr:','distrx:','PILOT_DISTRIBUTION_FORMAT'),
+    ('distrk:','distrkk:','PILOT_DISTRIBUTION_FORMAT'),
+    ('32 total','16 total','PILOT_DISTRIBUTION:'),
+    ('32 cores','16 cores','PILOT_DISTRIBUTION:'),
+    ('1 groups','2 groups','PILOT_DISTRIBUTION:'),
+    ('8 cores','4 cores','PILOT_DISTRIBUTION:'),
+    ('4 groups','8 groups','PILOT_DISTRIBUTION:'),
+])
+def test_bad_inline_even_with_valid_source(pilot,extended_output,old,new,code):
+    replace(extended_output.root/'OUTCAR',old,new)
+    with pytest.raises(InputError,match=code):
+        pilot.science.science_measurements(extended_output.root,extended_output.plan,None,LAYOUT.encode())
+
+
+@pytest.mark.parametrize('location',['OUTCAR','joined.log'])
+def test_conflicting_repeated_inline(pilot,extended_output,location):
+    conflict = INLINE.replace('8 cores','16 cores')
+    if location=='OUTCAR':
+        with (extended_output.root/'OUTCAR').open('a') as f:
+            f.write(conflict)
+    with pytest.raises(InputError,match='PILOT_DISTRIBUTION:'+location+'/ranks_per_band'):
+        pilot.science.science_measurements(extended_output.root,extended_output.plan,None,
+                                           conflict.encode() if location=='joined.log' else None)
+
+
+def test_split_layout_does_not_establish_npar(pilot,extended_output):
+    head,band = INLINE.split('distr:')
+    replace(extended_output.root/'OUTCAR',INLINE,head)
+    with pytest.raises(InputError,match='PILOT_DISTRIBUTION_MISSING'):
+        pilot.science.science_measurements(extended_output.root,extended_output.plan,None,
+                                           ('distr:'+band).encode())

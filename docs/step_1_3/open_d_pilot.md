@@ -8,7 +8,7 @@ Use ordinary account access from the existing checkout on the master. These comm
 
 ### Resume C and D after the VASP 5.4.4 compatibility update
 
-Job 40058 reconciliation has already completed. Preserve the existing predecessor, terminal marker, permanent fence and failed LASPH review. Only run the offline scientific review and master inventory here. Both steps require the sealed predecessor digest below.
+Job 40058 reconciliation has already completed. Preserve the existing predecessor, terminal marker, permanent fence and both LASPH and PILOT_VERSION incompatibility reports. Only run the offline scientific review and master inventory here. Both steps require the sealed predecessor digest below.
 
 Paste the entire block in Bash. Enter the verified commit from the release message and the original absolute paths when prompted. Do not use a new candidate or a live-enabled profile.
 
@@ -43,9 +43,11 @@ Paste the entire block in Bash. Enter the verified commit from the release messa
 
 **Stop after inventory.** Preserve any new incompatibility report. Do not advance to the separate proposal stage below.
 
+The XML generator and the single OUTCAR header must agree on exactly `5.4.4` or `5.4.4.18Apr17-6-g9f103f2a35`. For Job 40058 expect the full extended identifier in `measurements.vasp_version`. The review also retains the XML generator text in `measurements.xml_generator` and the OUTCAR line in `measurements.outcar_header`. These are output identifiers. The existing execution evidence and binary pins remain separate.
+
 In `scientific-review.json`, check `measurements.lasph.count` and the raw logical records. The two LASPH entries must agree with each other, the input and any effective or OUTCAR values. The original INCAR still forbids duplicate assignments. EMIN and EMAX use exact finite decimal equality. PREC accepts case differences within Low, Medium, High, Normal, Accurate and Single.
 
-For this run expect `measurements.parallelization.npar_xml_incar` to be null and `npar_verification` to be `EFFECTIVE_RUNTIME`. A single source (OUTCAR or the bound joined log) must show 32 ranks, one k-point group of 32, and four band groups of eight. All available parallelization reports must agree, including XML parameters. Incomplete evidence blocks review. These observations do not change the forced termination finding.
+For this run expect `measurements.parallelization.npar_xml_incar` to be null and `npar_verification` to be `EFFECTIVE_RUNTIME`. A single source (OUTCAR or the bound joined log) must show 32 ranks, one k-point group of 32, and four band groups of eight. The band line may print either `one band on 8 cores, 4 groups` or `one band on NCORES_PER_BAND= 8 cores, 4 groups`. All available parallelization reports must agree, including XML parameters. Incomplete evidence blocks review. These observations do not change the forced termination finding.
 
 **B.** Under the Controller lock the master checks the prior scheduler history, accepted 40051 witness and rejected 40052 timeout. It replays the deployed v8 bytes using the original release digest, verifies the draft, plan, proposal, decisions, single-use fence and receipt, checks both archived and fresh owner-wide absence, detail and non-AR accounting, then replays allocation, preflight, trace, forced waits, post-checks and failure. It verifies the archived collector's actual HELD disposition and preserves it. The new rejection record binds output hashes and sizes as a first local baseline for previously unpinned files. The v8 terminal marker contains the exact ASCII digest of the permanent fence. It closes the scheduler reservation only. The master adds records in the new v9 directory. Neither earlier calculation directory is repurposed.
 
