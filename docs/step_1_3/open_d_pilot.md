@@ -8,9 +8,9 @@ Use ordinary account access from the existing checkout on the master. These comm
 
 ### Resume C and D after the VASP 5.4.4 compatibility update
 
-Job 40058 reconciliation has already completed. Preserve the existing predecessor, terminal marker, permanent fence and both LASPH and PILOT_VERSION incompatibility reports. Only run the offline scientific review and master inventory here. Both steps require the sealed predecessor digest below.
+Job 40058 reconciliation has already completed. Preserve the existing predecessor, terminal marker, permanent fence and all prior incompatibility reports for LASPH, PILOT_VERSION and PREC. Only run the offline scientific review and master inventory here. Both steps require the sealed predecessor digest below.
 
-Paste the entire block in Bash. Enter the verified commit from the release message and the original absolute paths when prompted. Do not use a new candidate or a live-enabled profile.
+Run in Bash from the existing checkout with `RECOVERY_COMMIT` set to the published commit SHA. Reuse the absolute `SUBMIT_CONFIG` from Job 40051 and the original `PILOT_CONFIG` and `PILOT_REQUEST`. The block also recognizes the original preview variables. If unset, it uses the documented admission-reviewed field config and requires unique original filenames under the private runtime root. Stop if any path cannot be identified. The recovery tool verifies the draft digest and request against the pinned candidate. Never substitute a new profile or a quarantined copy.
 
 ```bash
 (
@@ -18,26 +18,37 @@ Paste the entire block in Bash. Enter the verified commit from the release messa
   umask 077
   test "$(git symbolic-ref HEAD)" = refs/heads/codex/step1-3-submission
   test -z "$(git status --porcelain)"
-  read -r -p 'Reviewed recovery commit SHA: ' expected
+  expected=${RECOVERY_COMMIT:?missing reviewed commit SHA}
   git fetch origin codex/step1-3-submission
   test "$(git rev-parse FETCH_HEAD)" = "$expected"
   git merge --ff-only FETCH_HEAD
   test "$(git rev-parse HEAD)" = "$expected"
   export AI_CHEM_PY="$HOME/apps/python39/bin/python3.9"
   export PYTHONPATH="$PWD/src:$HOME/apps/phase1_pyext"
-  read -r -p 'Job 40051 offline Controller config: ' SUBMIT_CONFIG
-  read -r -p 'Original d-shell submission draft: ' PILOT_CONFIG
-  read -r -p 'Original d-shell submission request: ' PILOT_REQUEST
+  runtime="$HOME/AI-Chem-runtime"
+  ev="$runtime/evidence/step1-3-d"
+  root="$ev/open-d-pilot-after-40058"
+  original_path() {
+    local path="$1"
+    if test -z "$path"; then
+      path=$(find "$runtime" -type d \( -iname '*quarantin*' -o -name output -o -name staging \) -prune -o \
+        -type f -name "$2" -print) || return 1
+    fi
+    [[ "$path" = /* && "$path" != *$'\n'* && -f "$path" && -r "$path" && ! -L "$path" ]] || return 1
+    printf '%s\n' "$path"
+  }
+  SUBMIT_CONFIG=${SUBMIT_CONFIG:-$ev/node-field/handoff-node134-v1/config.admission-reviewed.json}
+  SUBMIT_CONFIG=$(original_path "$SUBMIT_CONFIG" config.admission-reviewed.json)
+  PILOT_CONFIG=$(original_path "${PILOT_CONFIG:-${DRAFT_CONFIG:-}}" submission_d.identity-draft.json)
+  PILOT_REQUEST=$(original_path "${PILOT_REQUEST:-${SUBMIT_REQUEST:-}}" request_d.bundle-draft.json)
   export SUBMIT_CONFIG PILOT_CONFIG PILOT_REQUEST
   tool=tools/boundary/pilot_recovery.py
-  root="$HOME/AI-Chem-runtime/evidence/step1-3-d/open-d-pilot-after-40058"
   predecessor=e6930204042317257cf70ed0d8d63c4d764ece7249a67c70492f5ffc86f72a98
   printf '%s  %s\n' "$predecessor" "$root/predecessor.json" | sha256sum -c -
   "$AI_CHEM_PY" -B "$tool" review
   "$AI_CHEM_PY" -B "$tool" inventory
   printf '%s  %s\n' "$predecessor" "$root/predecessor.json" | sha256sum -c -
   sha256sum "$root/scientific-review.json" "$root/mkl-inventory.json"
-  "$AI_CHEM_PY" -B -m json.tool "$root/mkl-inventory.json" | less
 )
 ```
 
@@ -45,7 +56,9 @@ Paste the entire block in Bash. Enter the verified commit from the release messa
 
 The XML generator and the single OUTCAR header must agree on exactly `5.4.4` or `5.4.4.18Apr17-6-g9f103f2a35`. For Job 40058 expect the full extended identifier in `measurements.vasp_version`. The review also retains the XML generator text in `measurements.xml_generator` and the OUTCAR line in `measurements.outcar_header`. These are output identifiers. The existing execution evidence and binary pins remain separate.
 
-In `scientific-review.json`, check `measurements.lasph.count` and the raw logical records. The two LASPH entries must agree with each other, the input and any effective or OUTCAR values. The original INCAR still forbids duplicate assignments. EMIN and EMAX use exact finite decimal equality. PREC accepts case differences within Low, Medium, High, Normal, Accurate and Single.
+In `scientific-review.json`, check `measurements.lasph.count` and the raw logical records. The two LASPH entries must agree with each other, the input and any effective or OUTCAR values. The original INCAR still forbids duplicate assignments. EMIN and EMAX use exact finite decimal equality. The original PREC setting and XML INCAR echo require full names from Low, Medium, High, Normal, Accurate and Single, with case differences allowed.
+
+Inspect `measurements.prec` for the raw and normalized values. Job 40058 should show `Accurate` in `incar`, `accurate` in `xml_incar` and `accura` in both `xml_parameters` and `outcar`. Only the last two sources may use the exact legacy spelling `accura` for these supported VASP builds. All four must resolve to `Accurate` for this job. Missing, malformed or conflicting records block the review. Normal can produce the same FFT grid ratio, so grid dimensions supply no substitute evidence.
 
 For this run expect `measurements.parallelization.npar_xml_incar` to be null and `npar_verification` to be `EFFECTIVE_RUNTIME`. A single source (OUTCAR or the bound joined log) must show 32 ranks, one k-point group of 32, and four band groups of eight. The band line may print either `one band on 8 cores, 4 groups` or `one band on NCORES_PER_BAND= 8 cores, 4 groups`. All available parallelization reports must agree, including XML parameters. Incomplete evidence blocks review. These observations do not change the forced termination finding.
 

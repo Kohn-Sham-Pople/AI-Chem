@@ -13,6 +13,9 @@ LAYOUT = """ running on   32 total cores
  distr:  one band on    8 cores,    4 groups
 """
 LASPH = '<i name="LASPH" type="logical">T</i>'
+PREC_ECHO = '<i type="string" name="PREC">accurate</i>'
+PREC_EFFECTIVE = '<i name="PREC" type="string">accura</i>'
+PREC_OUT = ' PREC   = accura'
 
 
 @pytest.fixture
@@ -20,15 +23,18 @@ def field_output(outputs):
     root = outputs.root
     incar = root/'INCAR'
     with incar.open('a') as f:
-        f.write('LASPH=.TRUE.\nEMAX=20.00\nEMIN=-20.00\nPREC=Accurate\nNPAR=4\n')
+        f.write('LASPH=.TRUE.\nEMAX=20.00\nEMIN=-20.00\nPREC=Accurate\nNPAR=4\nLDAUTYPE=2\n')
     outputs.plan['inputs']['INCAR'] = inspect(incar)
     outputs.plan['protocol_incar'] = parse_incar(incar.read_bytes()).tags
     xml = root/'vasprun.xml'
     extra = LASPH*2 + '<i name="EMAX">20.00000000</i><i name="EMIN">-20.00000000</i>'
-    extra += '<i type="string" name="PREC">accurate</i>'
+    extra += PREC_ECHO+'<i name="LDAUTYPE">2</i>'
+    effective = ('<i name="ISPIN">2</i><i name="LDAU">T</i><i name="LDAUTYPE">2</i>'
+                 '<i name="EMAX">20.00000000</i><i name="EMIN">-20.00000000</i>')
     xml.write_text(xml.read_text().replace('</incar>',extra+'</incar>').replace(
-        '</parameters>','<separator name="electronic">'+LASPH+'</separator></parameters>'))
+        '</parameters>','<separator name="electronic">'+effective+PREC_EFFECTIVE+LASPH+'</separator></parameters>'))
     with (root/'OUTCAR').open('a') as f:
+        f.write(PREC_OUT+'\n NGX = 64 NGY = 100 NGZ = 80\n NGXF = 128 NGYF = 200 NGZF = 160\n')
         f.write(' LASPH = T   aspherical contributions\n NCORES_PER_BAND = 8\n')
     return outputs
 
@@ -48,6 +54,7 @@ def test_observed_conventions(pilot,field_output,source):
     joined = LAYOUT.encode() if source!='OUTCAR' else None
     before = {p:inspect(p) for p in root.iterdir()}
     review = pilot.science.science_measurements(root,plan,None,joined)
+    assert review['prec']['outcar']==[dict(raw='accura',normalized='Accurate')]
     assert review['lasph']==dict(count=2,records=[dict(type='logical',raw='T',logical=True)]*2,outcar=['T'])
     assert review['effective_echoes']['LASPH']==['T']
     runtime = review['parallelization']
@@ -128,6 +135,7 @@ def test_outcar_conflicts_cannot_be_overridden_by_joined_log(pilot,field_output)
 
 def test_invalid_prec_even_when_equal_and_original_duplicate(pilot):
     assert not pilot.science.output_equal('PREC','Unknown','Unknown')
+    assert not pilot.science.output_equal('PREC','accura','accura')
     assert pilot.science.output_equal('PREC','Normal','NORMAL')
     with pytest.raises(InputError,match='INCAR_DUPLICATE:LASPH'):
         parse_incar(b'LASPH=.TRUE.\nLASPH=.TRUE.\n')
@@ -194,12 +202,82 @@ def test_40058_combined_format(pilot,extended_output,joined):
     assert result['xml_generator']['version']==EXTENDED+'  '
     assert result['xml_generator']['subversion'].strip().endswith('parallel')
     assert result['outcar_header']==HEADER
+    assert result['prec']==dict(incar=dict(raw='Accurate',normalized='Accurate'),
+                                xml_incar=dict(raw='accurate',normalized='Accurate'),
+                                xml_parameters=[dict(raw='accura',normalized='Accurate')],
+                                outcar=[dict(raw='accura',normalized='Accurate')])
+    assert result['effective_echoes']['PREC']==['accura']
     assert result['lasph']['count']==2 and result['incar_consistent']
     layout = result['parallelization']
     assert layout['npar_xml_incar'] is None and layout['npar_verification']=='EFFECTIVE_RUNTIME'
     assert (layout['npar'],layout['ncore'],layout['kpar'])==(4,8,1)
     assert 'OUTCAR' in layout['complete_sources']
     assert before=={p:inspect(p) for p in root.iterdir()}
+
+
+def test_prec_preserves_full_spelling_and_repeated_effective_values(pilot,extended_output):
+    root = extended_output.root
+    replace(root/'vasprun.xml',PREC_EFFECTIVE,PREC_EFFECTIVE.replace('accura','  ACCURATE ')+PREC_EFFECTIVE)
+    replace(root/'OUTCAR',PREC_OUT,' PREC = Accurate  precision of the calculation\n'+PREC_OUT)
+    prec = pilot.science.science_measurements(root,extended_output.plan,None)['prec']
+    assert prec['xml_parameters']==[dict(raw=v,normalized='Accurate') for v in ('  ACCURATE ','accura')]
+    assert prec['outcar']==[dict(raw=v,normalized='Accurate') for v in ('Accurate','accura')]
+
+
+@pytest.mark.parametrize('file,old,new,code',[
+    ('vasprun.xml',PREC_ECHO,'','PILOT_INCAR_ECHO:PREC'),
+    ('vasprun.xml',PREC_ECHO,PREC_ECHO.replace('accurate','accura'),'PILOT_INCAR_ECHO:PREC'),
+    ('vasprun.xml',PREC_EFFECTIVE,'','PILOT_EFFECTIVE_METHOD:PREC'),
+    ('vasprun.xml',PREC_EFFECTIVE,PREC_EFFECTIVE.replace('string','int'),'PILOT_PREC_TYPE'),
+    ('vasprun.xml',PREC_EFFECTIVE,'<v name="PREC">accura</v>','PILOT_PREC_TYPE'),
+    ('vasprun.xml',PREC_EFFECTIVE,PREC_EFFECTIVE+'<i name="PREC">Normal</i>','PILOT_EFFECTIVE_METHOD:PREC'),
+    ('OUTCAR',PREC_OUT,'','PILOT_OUTCAR_PREC_MISSING'),
+    ('OUTCAR',PREC_OUT,' PRECFOCK = accura','PILOT_OUTCAR_PREC_MISSING'),
+    ('OUTCAR',PREC_OUT,PREC_OUT+'\n PREC = Normal','PILOT_OUTCAR_METHOD:PREC'),
+    ('OUTCAR',PREC_OUT,PREC_OUT+'\n PREC : accura','PILOT_OUTCAR_PREC_FORMAT'),
+    ('OUTCAR',PREC_OUT,PREC_OUT+' Normal','PILOT_OUTCAR_PREC_FORMAT'),
+    ('OUTCAR',PREC_OUT,' PREC = ','PILOT_OUTCAR_PREC_FORMAT'),
+])
+def test_prec_requires_independent_records_despite_fft_grids(pilot,extended_output,file,old,new,code):
+    replace(extended_output.root/file,old,new)
+    with pytest.raises(InputError,match=code):
+        pilot.science.science_measurements(extended_output.root,extended_output.plan,None)
+
+
+@pytest.mark.parametrize('value',['Normal','Acc','accur','accurat','accurateX','accura.'])
+@pytest.mark.parametrize('file,code',[('vasprun.xml','PILOT_EFFECTIVE_METHOD:PREC'),('OUTCAR','PILOT_OUTCAR')])
+def test_prec_effective_alias_is_exact(pilot,extended_output,file,code,value):
+    record = PREC_EFFECTIVE if file=='vasprun.xml' else PREC_OUT
+    replace(extended_output.root/file,record,record.replace('accura',value))
+    with pytest.raises(InputError,match=code):
+        pilot.science.science_measurements(extended_output.root,extended_output.plan,None)
+
+
+@pytest.mark.parametrize('setting,code',[
+    ('PREC=accura','PILOT_INCAR_ECHO:PREC'),('','PILOT_METHOD:PREC')])
+def test_prec_requires_full_original_setting(pilot,extended_output,setting,code):
+    root,plan = extended_output.root,extended_output.plan
+    replace(root/'INCAR','PREC=Accurate',setting)
+    plan['inputs']['INCAR'] = inspect(root/'INCAR')
+    plan['protocol_incar'] = parse_incar((root/'INCAR').read_bytes()).tags
+    with pytest.raises(InputError,match=code):
+        pilot.science.science_measurements(root,plan,None)
+
+
+def test_normal_with_same_fft_ratio_is_still_normal(pilot,extended_output):
+    root,plan = extended_output.root,extended_output.plan
+    replace(root/'INCAR','PREC=Accurate','PREC=Normal')
+    plan['inputs']['INCAR'] = inspect(root/'INCAR')
+    plan['protocol_incar'] = parse_incar((root/'INCAR').read_bytes()).tags
+    replace(root/'vasprun.xml','>accurate<','>normal<')
+    with pytest.raises(InputError,match='PILOT_EFFECTIVE_METHOD:PREC'):
+        pilot.science.science_measurements(root,plan,None)
+    replace(root/'vasprun.xml','>accura<','>normal<')
+    with pytest.raises(InputError,match='PILOT_OUTCAR_METHOD:PREC'):
+        pilot.science.science_measurements(root,plan,None)
+    replace(root/'OUTCAR',PREC_OUT,' PREC = normal')
+    result = pilot.science.science_measurements(root,plan,None)
+    assert result['prec']['outcar']==[dict(raw='normal',normalized='Normal')]
 
 
 @pytest.mark.parametrize('file,old,new,code',[

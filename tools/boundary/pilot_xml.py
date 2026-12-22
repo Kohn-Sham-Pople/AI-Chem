@@ -95,6 +95,8 @@ def parse(path):
         field_type = attrs.get('type')
         if name.upper() == 'LASPH' and p[1] in ('incar','parameters'):
             require(tag=='i' and field_type in (None,'logical'),'PILOT_LASPH_TYPE')
+        if name.upper() == 'PREC' and p[1] in ('incar','parameters'):
+            require(tag=='i' and field_type in (None,'string'),'PILOT_PREC_TYPE')
         text = []
 
     def chars(value):
@@ -109,9 +111,10 @@ def parse(path):
         p = tuple(stack)
         if text is not None:
             raw = ''.join(text)
-            value = raw.strip()
             text = None
             name = names[-1]
+            # Retain the printed PREC spelling and padding for the output review.
+            value = raw if name.upper()=='PREC' and p[1] in ('incar','parameters') else raw.strip()
             retained += len(name)+64
             require(retained <= 2**20,'PILOT_XML_FIELDS')
             if p[1] == 'generator':

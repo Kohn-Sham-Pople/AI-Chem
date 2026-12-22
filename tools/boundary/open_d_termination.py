@@ -204,6 +204,9 @@ def main():
 
 
 # Production analysis runs only on local, sealed files. No text from POTCAR is exported.
+PREC_NAMES = {v.lower():v for v in ('Low','Medium','High','Normal','Accurate','Single')}
+
+
 def output_equal(name,requested,observed):
     """VASP print conventions belong here, outside the input/protocol validator."""
     from ai_chem_input.incar import number
@@ -212,8 +215,7 @@ def output_equal(name,requested,observed):
     if name in ('EMIN','EMAX'):
         return number(requested)==number(observed)
     if name=='PREC':
-        supported = {'low','medium','high','normal','accurate','single'}
-        return requested.lower() in supported and requested.lower()==observed.lower()
+        return requested.lower() in PREC_NAMES and requested.lower()==observed.lower()
     return semantic_equal(name,requested,observed)
 
 
@@ -230,6 +232,37 @@ def outcar_version(text,xml_version):
     require(match and match[1] in pilot_xml.VASP_VERSIONS,'PILOT_OUTCAR_VERSION')
     require(match[1]==xml_version,'PILOT_VERSION_MISMATCH')
     return line
+
+
+def precision_review(requested,data,text):
+    """Compare each effective scalar with the full INCAR setting after both version checks."""
+    import pilot_xml
+
+    echo = data['incar'].get('PREC')
+    require(echo is not None and output_equal('PREC',requested,echo.strip()),'PILOT_INCAR_ECHO','PREC')
+    expected = PREC_NAMES[requested.lower()]
+
+    def effective(raw,code):
+        token = raw.strip()
+        # Only the effective XML and OUTCAR fields use this six-character spelling.
+        if token=='accura' and data['version'] in pilot_xml.VASP_VERSIONS:
+            normalized = 'Accurate'
+        else:
+            normalized = PREC_NAMES.get(token.lower())
+        require(normalized==expected,code,'PREC')
+        return dict(raw=raw,normalized=normalized)
+
+    parameters = [effective(v,'PILOT_EFFECTIVE_METHOD') for v in data['effective'].get('PREC',[])]
+    require(parameters,'PILOT_EFFECTIVE_METHOD','PREC')
+    outcar = []
+    for row in re.finditer(r'^[ \t]*PREC\b[^\n]*',text,re.I|re.M):
+        match = re.fullmatch(r'PREC[ \t]*=[ \t]*([A-Za-z]+)(?:[ \t]+precision of the calculation)?',
+                             row[0].strip(),re.I|re.ASCII)
+        require(match and len(outcar)<1024,'PILOT_OUTCAR_PREC_FORMAT')
+        outcar.append(effective(match[1],'PILOT_OUTCAR_METHOD'))
+    require(outcar,'PILOT_OUTCAR_PREC_MISSING')
+    return dict(incar=dict(raw=requested,normalized=expected),xml_incar=dict(raw=echo,normalized=expected),
+                xml_parameters=parameters,outcar=outcar)
 
 
 # Require one complete distribution from a single output. Cross-check every
@@ -326,11 +359,11 @@ def science_measurements(root,plan,species_hint,joined=None):
     for name,value in tags.items():
         if name=='NPAR' and name not in echoes:
             continue  # Mandatory runtime verification below, even if an echo exists.
-        if name != 'SYSTEM':
+        if name not in ('SYSTEM','PREC'):  # PREC requires a three-source review below.
             require(name in echoes and output_equal(name,value,echoes[name]),'PILOT_INCAR_ECHO',name)
     require(data['effective'].get('EDIFF'),'PILOT_EFFECTIVE_EDIFF')
     for name,values in data['effective'].items():
-        if name in tags:
+        if name in tags and name!='PREC':
             require(all(output_equal(name,tags[name],v) for v in values),'PILOT_EFFECTIVE_METHOD',name)
     energies = data['energies']
     forces = data['forces']
@@ -340,6 +373,9 @@ def science_measurements(root,plan,species_hint,joined=None):
     osz = read_small(root/'OSZICAR',32*1024*1024)
     text = out.decode('ascii','replace')
     evidence = dict(xml_generator=data['generator'],outcar_header=outcar_version(text,data['version']))
+    if 'PREC' in tags or 'PREC' in echoes or 'PREC' in data['effective']:
+        require('PREC' in tags,'PILOT_METHOD','PREC')
+        evidence['prec'] = precision_review(tags['PREC'],data,text)
     if data['lasph']:
         values = re.findall(r'^[ \t]*LASPH[ \t]*=[ \t]*([^ \t,;\r\n]*)',text,re.I|re.M)
         logical = data['lasph'][0]['logical']
