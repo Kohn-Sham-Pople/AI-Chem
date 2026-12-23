@@ -371,31 +371,98 @@ def final_outcar_energy(text,step):
     return fields
 
 
-def legacy_method(tags,data,text):
-    """Require explicit effective settings. Input defaults are insufficient."""
+def outcar_method(text):
+    """Collect repeated assignments, including controls after other fields."""
+    import pilot_xml
+
+    keys = '|'.join(sorted(pilot_xml.ENERGY_METHOD))
+    fields = {}
+    # Only parameter rows can supply effective settings. In particular, a
+    # quoted example in a VASP warning cannot supply a missing LUSE_VDW.
+    rows = re.compile(r'^[ \t]*(?:(?:'+keys+r')\b|[A-Za-z]\w*[ \t]*=)[^\n]*',re.M|re.I)
+    assignment = re.compile(r'\b('+keys+r')\b[ \t]*([=:])[ \t]*([^ \t,;\r\n]*)',re.I)
+    for row in rows.finditer(text):
+        require(re.match(r'[ \t]*\w+[ \t]*=',row[0]),'PILOT_ENERGY_METHOD_FORMAT')
+        for item in assignment.finditer(row[0]):
+            key = item[1].upper()
+            require(item[2]=='=' and item[3] and len(fields.get(key,[]))<1024,'PILOT_ENERGY_METHOD_FORMAT',key)
+            fields.setdefault(key,[]).append(item[3])
+    return fields
+
+
+def dispersion_review(tags,data,text,outcar):
+    """A missing switch cannot override a positive flag or a measured correction."""
     from ai_chem_input.incar import boolean, number
     import pilot_xml
 
-    expected = dict(ISMEAR=-5,SIGMA=number('0.2'),PSTRESS=0,IVDW=0,LUSE_VDW=False)
-    outcar = {}
-    keys = '|'.join(sorted(pilot_xml.ENERGY_METHOD))
-    # Include compound parameter lines such as ISMEAR = -5; SIGMA = 0.20.
-    for row in re.finditer(r'^[ \t]*(?:'+keys+r')\b[^\n]*',text,re.M|re.I):
-        require(re.match(r'^[ \t]*(?:'+keys+r')[ \t]*=',row[0],re.I),'PILOT_ENERGY_METHOD_FORMAT')
-        for item in re.finditer(r'\b('+keys+r')\b[ \t]*=[ \t]*([^ \t,;\r\n]*)',row[0],re.I):
-            outcar.setdefault(item[1].upper(),[]).append(item[2])
-    missing = [key for key in expected if not (data['effective'].get(key) or outcar.get(key))]
-    require(not missing,'PILOT_ENERGY_METHOD_MISSING',','.join(missing))
-    for key,wanted in dict(expected,LVDW=False).items():
+    for key in ('IVDW','LVDW','LUSE_VDW'):
         values = data['effective'].get(key,[])+outcar.get(key,[])
         values.extend(src[key] for src in (tags,data['incar']) if key in src)
-        parse = boolean if key in ('LVDW','LUSE_VDW') else number
+        for value in values:
+            disabled = re.fullmatch(r'[+-]?0+',value) if key=='IVDW' else not boolean(value)
+            require(disabled,'PILOT_ENERGY_METHOD',key)
+
+    records = []
+    def record(source,key,value):
+        require(len(records)<1024 and number(value)==0,'PILOT_DISPERSION_ENERGY',source+'/'+key)
+        records.append(dict(source=source,field=key,raw=value))
+
+    blocks = [('incar',tags),('xml_incar',data['incar']),('calculation',data['energies'])]
+    blocks.extend(('scstep/'+str(i),step) for i,step in enumerate(data['steps'],1))
+    for source,block in blocks:
+        for key,value in block.items():
+            if key.upper() in pilot_xml.DISPERSION_ENERGY:
+                record(source,key,value)
+    for key in sorted(pilot_xml.DISPERSION_ENERGY):
+        for value in data['effective'].get(key,[]):
+            record('xml_parameters',key,value)
+    names = '|'.join(sorted(pilot_xml.DISPERSION_ENERGY))
+    for row in re.finditer(r'\b('+names+r'|(?:dispersion|vdW)[ \t]+energy)\b[^\n]*',text,re.I):
+        value = re.fullmatch(r'[ \t]*(?:\([^()\n]*\)[ \t]*)?[=:][ \t]*(\S+)(?:[ \t]+eV)?[ \t\r]*',
+                             row[0][len(row[1]):],re.I)
+        require(value,'PILOT_DISPERSION_ENERGY_FORMAT',row[1])
+        record('OUTCAR',row[1],value[1])
+    return records
+
+
+def legacy_method(tags,data,outcar,plan):
+    """Resolve only IVDW by default, after checking the other effective controls."""
+    from ai_chem_input.incar import boolean, number
+    import pilot_xml
+
+    expected = dict(ISMEAR=-5,SIGMA=number('0.2'),PSTRESS=0,LUSE_VDW=False)
+    missing = [key for key in expected if not (data['effective'].get(key) or outcar.get(key))]
+    require(not missing,'PILOT_ENERGY_METHOD_MISSING',','.join(missing))
+    for key,wanted in expected.items():
+        values = data['effective'].get(key,[])+outcar.get(key,[])
+        values.extend(src[key] for src in (tags,data['incar']) if key in src)
+        parse = boolean if key=='LUSE_VDW' else number
         require(all(parse(v)==wanted for v in values),'PILOT_ENERGY_METHOD',key)
+
+    raw = {key:dict(incar=tags.get(key),xml_incar=data['incar'].get(key),
+                    xml_parameters=data['effective'].get(key,[]),outcar=outcar.get(key,[]))
+           for key in ('IVDW','LVDW','LUSE_VDW')}
+    ivdw = raw['IVDW']
+    resolution = dict(value=0,raw=raw)
+    if ivdw['xml_parameters'] or ivdw['outcar']:
+        resolution['source'] = 'OBSERVED'
+    else:
+        # The XML echo alone cannot exclude an explicit setting. The caller
+        # checks the parsed bytes against both the candidate pin and protocol.
+        require(ivdw['incar'] is None and ivdw['xml_incar'] is None,'PILOT_ENERGY_METHOD_MISSING','IVDW')
+        identity = plan.get('identity',{})
+        require(data['version'] in ('5.4.4','5.4.4.18Apr17-6-g9f103f2a35') and
+                plan.get('mode')==MODE and identity.get('calculation_id')=='ac13_d_fm01'
+                and identity.get('stage_id')=='s01_e6','PILOT_IVDW_DEFAULT_SCOPE')
+        resolution.update(source='DOCUMENTED_DEFAULT',basis=dict(
+            reference='https://vasp.at/wiki/IVDW',version=data['version'],
+            incar_sha256=plan['inputs']['INCAR']['sha256'],protocol_matches_incar=True,
+            rule='IVDW omitted, no enabled LVDW, effective LUSE_VDW false and no conflicting dispersion energy'))
     return dict(xml_parameters={k:v for k,v in data['effective'].items() if k in pilot_xml.ENERGY_METHOD},
-                outcar=outcar)
+                outcar=outcar,ivdw=resolution)
 
 
-def energy_review(tags,data,text,final,summary):
+def energy_review(tags,data,text,final,summary,plan):
     """Resolve physical fields only after checking the converged independent prints."""
     from ai_chem_input.incar import number
     import pilot_xml
@@ -414,13 +481,15 @@ def energy_review(tags,data,text,final,summary):
         entropy.append(calc['eentropy'])
     pilot_xml.consistent('PILOT_ENTROPY',*entropy)
 
+    outcar = outcar_method(text)
+    dispersion = dispersion_review(tags,data,text,outcar)
     rule = dict(name='XML_NAMED_FIELDS',version=data['version'])
     if number(calc['e_0_energy'])==0 and number(scf['e_0_energy'])!=0:
         # VASP forum p=19242. Only the observed zero-entropy tetrahedron
         # case is supported. Do not extrapolate a different smearing method.
         require(data['version'] in pilot_xml.VASP_VERSIONS and final[0].lstrip().startswith('DAV:'),
                 'PILOT_LEGACY_SCOPE')
-        method = legacy_method(tags,data,text)
+        method = legacy_method(tags,data,outcar,plan)
         require(all(number(v)==0 for v in entropy),'PILOT_LEGACY_ENTROPY')
         require(all(number(v)!=0 for v in zero+without+free),'PILOT_LEGACY_AMBIGUOUS')
         pilot_xml.consistent('PILOT_LEGACY_ENERGY',calc['e_wo_entrp'],*zero,*without,*free)
@@ -430,6 +499,7 @@ def energy_review(tags,data,text,final,summary):
         pilot_xml.consistent('PILOT_ZERO_ENERGY',calc['e_0_energy'],*zero)
         pilot_xml.consistent('PILOT_WITHOUT_ENTROPY',calc['e_wo_entrp'],*without)
 
+    rule['dispersion_energy_records'] = dispersion
     return dict(energy_interpretation=rule,xml_calculation_eV=calc,final_scf_eV=scf,
                 energies_eV={k:scf[k] for k in pilot_xml.REQUIRED},
                 printed_energies_eV=dict(outcar=out['free'][-1],outcar_records=out,
@@ -448,7 +518,9 @@ def science_measurements(root,plan,species_hint,joined=None):
     root = safe_path(root)
     for name,pin_data in plan['inputs'].items():
         inspect(root/name,expected=pin_data)
-    tags = parse_incar(read_small(root/'INCAR')).tags
+    incar = read_small(root/'INCAR')
+    require(plan['inputs'].get('INCAR',{}).get('sha256')==sha256(incar),'PILOT_INCAR_PIN')
+    tags = parse_incar(incar).tags
     require(tags == plan['protocol_incar'] and number(tags['EDIFF']) == number('1E-06')
             and number(tags.get('NSW','0')) == 0 and number(tags.get('IBRION','-1')) == -1,
             'PILOT_METHOD')
@@ -512,7 +584,7 @@ def science_measurements(root,plan,species_hint,joined=None):
     require(summary,'PILOT_MAGNETISM')
     for v in summary.groups()[:3]:
         number(v)
-    evidence.update(energy_review(tags,data,text,final,summary))
+    evidence.update(energy_review(tags,data,text,final,summary,plan))
     moments = [str(number(v)) for v in summary[4].split()]
     require(len(moments)==dimensions,'PILOT_MAGNETISM')
     for name,pin_data in plan['inputs'].items():

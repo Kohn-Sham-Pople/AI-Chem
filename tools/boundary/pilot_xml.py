@@ -15,8 +15,10 @@ VASP_VERSIONS = frozenset(('5.4.4','5.4.4.18Apr17-6-g9f103f2a35'))
 REQUIRED = {'e_fr_energy','e_0_energy','e_wo_entrp'}
 PARALLEL = {'NPAR','NCORE','KPAR','NCORES_PER_BAND','NCORES_PER_KPOINT'}
 ENERGY_METHOD = {'ISMEAR','SIGMA','PSTRESS','IVDW','LUSE_VDW','LVDW'}
+DISPERSION_ENERGY = {'EDISP','E_DISP','EVDW','E_VDW','EDISPERSION','E_DISPERSION',
+                     'E_VDW_D3','E_DISP_CORR','E_DISPERSION_CORRECTION'}
 METHOD = {'EDIFF','ISPIN','LSORBIT','LNONCOLLINEAR','LDAU','LDAUTYPE','ENCUT','NSW',
-          'LASPH','EMIN','EMAX','PREC'} | PARALLEL | ENERGY_METHOD
+          'LASPH','EMIN','EMAX','PREC'} | PARALLEL | ENERGY_METHOD | DISPERSION_ENERGY
 
 
 def consistent(label, *printed):
@@ -92,7 +94,7 @@ def parse(path):
         else:
             return
         field_type = attrs.get('type')
-        if name.upper() in ENERGY_METHOD and p[1] in ('incar','parameters'):
+        if name.upper() in (ENERGY_METHOD | DISPERSION_ENERGY) and p[1] in ('incar','parameters'):
             expected = {'ISMEAR':'int','IVDW':'int','LUSE_VDW':'logical','LVDW':'logical'}.get(name.upper(),'float')
             require(tag=='i' and field_type in (None,expected),'PILOT_ENERGY_METHOD_TYPE',name)
         if name.upper() == 'LASPH' and p[1] in ('incar','parameters'):

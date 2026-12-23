@@ -226,6 +226,8 @@ def test_40058_combined_format(pilot,extended_output,joined):
     before = {p:inspect(p) for p in root.iterdir()}
     result = pilot.science.science_measurements(root,plan,None,joined)
     assert result['energy_interpretation']['name']=='VASP_544_STATIC_ZERO_ENTROPY'
+    observed = result['energy_interpretation']['method']['ivdw']
+    assert observed['source']=='OBSERVED' and observed['raw']['IVDW']['xml_parameters']==['0']
     physical = dict.fromkeys(('e_fr_energy','e_0_energy','e_wo_entrp'),'-430.08289518')
     assert result['energies_eV']==physical
     assert result['xml_calculation_eV']==dict(physical,e_0_energy='0.00000000')
@@ -464,8 +466,10 @@ def test_legacy_requires_positive_effective_method(pilot,extended_output,key,mis
     record,bad = METHOD_RECORDS[key]
     replacement = '' if missing else record.split('>')[0]+'>'+bad+'</i>'
     replace(extended_output.root/'vasprun.xml',record,replacement)
-    code = 'PILOT_ENERGY_METHOD_MISSING' if missing else 'PILOT_ENERGY_METHOD'
-    with pytest.raises(InputError,match=code+':'+key):
+    code = ('PILOT_ENERGY_METHOD_MISSING' if missing else 'PILOT_ENERGY_METHOD')+':'+key
+    if missing and key=='IVDW':
+        code = 'PILOT_IVDW_DEFAULT_SCOPE'  # no Open-D candidate identity in this fixture
+    with pytest.raises(InputError,match=code):
         pilot.science.science_measurements(extended_output.root,extended_output.plan,None)
 
 
@@ -509,3 +513,152 @@ def test_repeated_static_summary_must_agree(pilot,extended_output):
     replace(root/'OUTCAR','without entropy= -430.08289518','without entropy= -430.08289519')
     with pytest.raises(InputError,match='PILOT_OUTCAR_ENERGY'):
         pilot.science.science_measurements(root,extended_output.plan,None)
+
+
+@pytest.fixture
+def job40058(extended_output):
+    """Reported effective settings, without a synthetic IVDW or LVDW echo."""
+    root,plan = extended_output.root,extended_output.plan
+    plan.update(mode='node134_open_d_candidate_v1',
+                identity=dict(calculation_id='ac13_d_fm01',stage_id='s01_e6'))
+    replace(root/'vasprun.xml',METHOD_RECORDS['IVDW'][0],'')
+    with (root/'OUTCAR').open('a') as stream:
+        stream.write(' PSTRESS = 0.0\n ISMEAR = -5; SIGMA = 0.20\n')
+    return extended_output
+
+
+@pytest.mark.parametrize('version',[EXTENDED,'5.4.4'])
+def test_documented_default_preserves_missing_raw_evidence(pilot,job40058,version):
+    root,plan = job40058.root,job40058.plan
+    for name in ('OUTCAR','vasprun.xml'):
+        replace(root/name,EXTENDED,version)
+    before = {path:inspect(path) for path in root.iterdir()}
+    result = pilot.science.science_measurements(root,plan,None)
+    interpretation = result['energy_interpretation']
+    assert interpretation['name']=='VASP_544_STATIC_ZERO_ENTROPY'
+    method = interpretation['method']
+    assert method['outcar']==dict(PSTRESS=['0.0'],ISMEAR=['-5'],SIGMA=['0.20'])
+    assert method['xml_parameters']==dict(ISMEAR=['-5'],SIGMA=['0.20000000'],
+                                          PSTRESS=['0.00000000'],LUSE_VDW=['F'])
+    resolution = method['ivdw']
+    assert resolution['source']=='DOCUMENTED_DEFAULT' and resolution['value']==0
+    assert resolution['basis']['version']==version
+    assert resolution['basis']['incar_sha256']==before[root/'INCAR']['sha256']
+    assert resolution['basis']['reference']=='https://vasp.at/wiki/IVDW'
+    for key in ('IVDW','LVDW'):
+        assert resolution['raw'][key]==dict(incar=None,xml_incar=None,xml_parameters=[],outcar=[])
+        assert key not in result['effective_echoes']
+    assert result['energies_eV']['e_0_energy']=='-430.08289518'
+    assert result['xml_calculation_eV']['e_0_energy']=='0.00000000'
+    assert before=={path:inspect(path) for path in root.iterdir()}
+
+
+def test_explicit_outcar_zero_distinct_from_default(pilot,job40058):
+    root = job40058.root
+    with (root/'OUTCAR').open('a') as stream:
+        stream.write(' IVDW = 0; LVDW = F\n Edisp = 0.00000000 eV\n')
+    rule = pilot.science.science_measurements(root,job40058.plan,None)['energy_interpretation']
+    resolved = rule['method']['ivdw']
+    assert resolved['source']=='OBSERVED' and 'basis' not in resolved
+    assert resolved['raw']['IVDW']['outcar']==['0']
+    assert resolved['raw']['IVDW']['xml_parameters']==[]
+    assert rule['dispersion_energy_records']==[dict(source='OUTCAR',field='Edisp',raw='0.00000000')]
+
+
+@pytest.mark.parametrize('key,value',[('IVDW','12'),('LVDW','T'),('LUSE_VDW','.TRUE.')])
+@pytest.mark.parametrize('where',['input','xml_incar','xml_parameters','outcar'])
+def test_enabled_dispersion_cannot_be_defaulted(pilot,job40058,key,value,where):
+    root,plan = job40058.root,job40058.plan
+    if where=='input':
+        with (root/'INCAR').open('a') as stream:
+            stream.write(f'{key}={value}\n')
+        plan['inputs']['INCAR'] = inspect(root/'INCAR')
+        plan['protocol_incar'] = parse_incar((root/'INCAR').read_bytes()).tags
+        # A missing XML INCAR echo must not hide a real assignment.
+        code = 'PILOT_INCAR_ECHO:'
+    elif where=='outcar':
+        with (root/'OUTCAR').open('a') as stream:
+            stream.write(f' ENCUT = 520; {key} = {value}\n')
+        code = 'PILOT_ENERGY_METHOD:'
+    else:
+        end = '</incar>' if where=='xml_incar' else '</parameters>'
+        replace(root/'vasprun.xml',end,f'<i name="{key}">{value}</i>'+end)
+        code = 'PILOT_ENERGY_METHOD:'
+    with pytest.raises(InputError,match=code+key):
+        pilot.science.science_measurements(root,plan,None)
+
+
+@pytest.mark.parametrize('key',['PSTRESS','LUSE_VDW','ISMEAR','SIGMA'])
+def test_ivdw_default_requires_other_effective_controls(pilot,job40058,key):
+    root = job40058.root
+    replace(root/'vasprun.xml',METHOD_RECORDS[key][0],'')
+    replace(root/'OUTCAR',' PSTRESS = 0.0\n ISMEAR = -5; SIGMA = 0.20\n','')
+    with pytest.raises(InputError,match='PILOT_ENERGY_METHOD_MISSING:'+key):
+        pilot.science.science_measurements(root,job40058.plan,None)
+
+
+@pytest.mark.parametrize('row,code',[
+    ('IVDW : 0','PILOT_ENERGY_METHOD_FORMAT'),
+    ('ISMEAR = -5; IVDW : 12','PILOT_ENERGY_METHOD_FORMAT'),
+    ('IVDW = 0; IVDW = 1','PILOT_ENERGY_METHOD:IVDW'),
+    ('ISMEAR = -5 SIGMA = 0.201','PILOT_ENERGY_METHOD:SIGMA'),
+    ('PSTRESS = 0.1','PILOT_ENERGY_METHOD:PSTRESS'),
+    ('ISMEAR = 0','PILOT_ENERGY_METHOD:ISMEAR'),
+    ('Edisp = -0.00000001 eV','PILOT_DISPERSION_ENERGY'),
+    ('EvdW = 1E-08','PILOT_DISPERSION_ENERGY'),
+    ('dispersion energy = ****','INCAR_NUMBER'),
+    ('Edisp = ','PILOT_DISPERSION_ENERGY_FORMAT'),
+    ('EENTRO = 0.00000000','PILOT_OUTCAR_ENERGY'),
+])
+def test_default_rejects_contradictory_outcar(pilot,job40058,row,code):
+    with (job40058.root/'OUTCAR').open('a') as stream:
+        stream.write(row+'\n')
+    with pytest.raises(InputError,match=code):
+        pilot.science.science_measurements(job40058.root,job40058.plan,None)
+
+
+@pytest.mark.parametrize('closing',['</energy>','</energy><varray','</parameters>','</incar>'])
+def test_default_rejects_xml_dispersion_energy(pilot,job40058,closing):
+    replace(job40058.root/'vasprun.xml',closing,'<i name="e_disp">-0.00000001</i>'+closing)
+    with pytest.raises(InputError,match='PILOT_DISPERSION_ENERGY'):
+        pilot.science.science_measurements(job40058.root,job40058.plan,None)
+
+
+@pytest.mark.parametrize('fault,code',[
+    ('unbound','PILOT_INCAR_PIN'),('changed','SOURCE_CHANGED'),('protocol','PILOT_METHOD'),
+    ('stage','PILOT_IVDW_DEFAULT_SCOPE'),('nonstatic','PILOT_METHOD'),
+    ('version','PILOT_VERSION'),('echo_only','PILOT_ENERGY_METHOD_MISSING:IVDW'),
+    ('energy','PILOT_ZERO_ENERGY'),
+])
+def test_default_requires_pinned_static_protocol_and_energy(pilot,job40058,fault,code):
+    root,plan = job40058.root,job40058.plan
+    if fault=='unbound':
+        del plan['inputs']['INCAR']
+    elif fault=='changed':
+        with (root/'INCAR').open('a') as stream:
+            stream.write('# changed bytes\n')
+    elif fault=='protocol':
+        plan['protocol_incar']['IVDW']='12'
+    elif fault=='stage':
+        plan['identity']['stage_id']='other'
+    elif fault=='nonstatic':
+        replace(root/'INCAR','NSW=0','NSW=1')
+        plan['inputs']['INCAR'] = inspect(root/'INCAR')
+        plan['protocol_incar']['NSW']='1'
+    elif fault=='version':
+        replace(root/'vasprun.xml',EXTENDED,'5.4.5')
+    elif fault=='echo_only':
+        replace(root/'vasprun.xml','</incar>','<i name="IVDW">0</i></incar>')
+    else:
+        replace(root/'OSZICAR','E0= -.43008290E+03','E0= 0.00000000')
+    with pytest.raises(InputError,match=code):
+        pilot.science.science_measurements(root,plan,None)
+
+
+def test_warning_text_cannot_supply_missing_vdw_setting(pilot,job40058):
+    root = job40058.root
+    replace(root/'vasprun.xml',METHOD_RECORDS['LUSE_VDW'][0],'')
+    with (root/'OUTCAR').open('a') as stream:
+        stream.write(' | example: LUSE_VDW = F |\n')
+    with pytest.raises(InputError,match='PILOT_ENERGY_METHOD_MISSING:LUSE_VDW'):
+        pilot.science.science_measurements(root,job40058.plan,None)
