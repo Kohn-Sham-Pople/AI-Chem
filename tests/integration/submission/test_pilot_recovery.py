@@ -476,18 +476,9 @@ def test_early_samples_cannot_replace_exit_maps(pilot,monkeypatch):
 
 
 def test_vasp_544_oszicar_with_27_steps_and_late_projections(pilot,outputs):
+    from test_pilot_vasp544 import add_40058_scf
+    add_40058_scf(outputs)
     path = outputs.root/'vasprun.xml'
-    raw = path.read_text().replace('>-2<','>-430.08289518<')
-    start,mid = raw.split('<scstep>')
-    step,end = mid.split('</scstep>')
-    path.write_text(start+('<scstep>'+step+'</scstep>')*27+
-                    '<projected><array><set><r>1 2</r></set></array></projected>'+end)
-    out = outputs.root/'OUTCAR'
-    out.write_text(out.read_text().replace('= -2 eV','= -430.08289518 eV').replace('500','61893.381'))
-    (outputs.root/'OSZICAR').write_text(
-        '  N   E dE d eps ncg rms\n'+''.join(
-        f'DAV: {i:3}    -0.430082895180E+03   -0.50537E-06   -0.19247E-06  1600 0.01\n'
-        for i in range(1,28))+'  1 F= -.43008290E+03 E0= -.43008290E+03  d E =-.430083E+03  mag=     8.0000\n')
     result = pilot.science.science_measurements(outputs.root,outputs.plan,None)
     assert result['iterations']==27 and result['magnetization']==['8.0000'] and result['xml_complete']
     assert result['scf_converged'] and result['outputs']['vasprun.xml']==inspect(path)

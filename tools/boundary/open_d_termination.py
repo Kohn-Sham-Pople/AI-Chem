@@ -256,7 +256,10 @@ def precision_review(requested,data,text):
     require(parameters,'PILOT_EFFECTIVE_METHOD','PREC')
     outcar = []
     for row in re.finditer(r'^[ \t]*PREC\b[^\n]*',text,re.I|re.M):
-        match = re.fullmatch(r'PREC[ \t]*=[ \t]*([A-Za-z]+)(?:[ \t]+precision of the calculation)?',
+        # The legacy legend lists other modes. Only the assignment supplies the value.
+        match = re.fullmatch(r'PREC[ \t]*=[ \t]*([A-Za-z]+)(?:[ \t]+(?:precision of the calculation|'
+                             r'normal[ \t]+or[ \t]+accurate[ \t]*\([ \t]*medium[ \t]*,[ \t]*high'
+                             r'[ \t]+low[ \t]+for[ \t]+compatibility[ \t]*\)))?',
                              row[0].strip(),re.I|re.ASCII)
         require(match and len(outcar)<1024,'PILOT_OUTCAR_PREC_FORMAT')
         outcar.append(effective(match[1],'PILOT_OUTCAR_METHOD'))

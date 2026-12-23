@@ -15,7 +15,7 @@ LAYOUT = """ running on   32 total cores
 LASPH = '<i name="LASPH" type="logical">T</i>'
 PREC_ECHO = '<i type="string" name="PREC">accurate</i>'
 PREC_EFFECTIVE = '<i name="PREC" type="string">accura</i>'
-PREC_OUT = ' PREC   = accura'
+PREC_OUT = ' PREC   = accura    normal or accurate (medium, high low for compatibility)'
 
 
 @pytest.fixture
@@ -179,6 +179,22 @@ distr:  one band on NCORES_PER_BAND=   8 cores,    4 groups
 """
 
 
+def add_40058_scf(outputs):
+    """Synthetic intermediate steps with the reported final DAV and timing values."""
+    path = outputs.root/'vasprun.xml'
+    raw = path.read_text().replace('>-2<','>-430.08289518<')
+    start,mid = raw.split('<scstep>')
+    step,end = mid.split('</scstep>')
+    path.write_text(start+('<scstep>'+step+'</scstep>')*27+
+                    '<projected><array><set><r>1 2</r></set></array></projected>'+end)
+    out = outputs.root/'OUTCAR'
+    out.write_text(out.read_text().replace('= -2 eV','= -430.08289518 eV').replace('500','61893.381'))
+    (outputs.root/'OSZICAR').write_text(
+        '  N   E dE d eps ncg rms\n'+''.join(
+        f'DAV: {i:3}    -0.430082895180E+03   -0.50537E-06   -0.19247E-06  1600 0.01\n'
+        for i in range(1,28))+'  1 F= -.43008290E+03 E0= -.43008290E+03  d E =-.430083E+03  mag=     8.0000\n')
+
+
 @pytest.fixture
 def extended_output(field_output):
     # Keep the duplicate LASPH, case/decimal differences and omitted NPAR.
@@ -190,6 +206,7 @@ def extended_output(field_output):
 <i name="platform" type="string">LinuxIFC </i>""")
     replace(root/'OUTCAR','vasp.5.4.4\n','  '+HEADER+'  \n'+INLINE)
     replace(root/'OUTCAR',' NCORES_PER_BAND = 8\n','')
+    add_40058_scf(field_output)
     return field_output
 
 
@@ -202,6 +219,11 @@ def test_40058_combined_format(pilot,extended_output,joined):
     assert result['xml_generator']['version']==EXTENDED+'  '
     assert result['xml_generator']['subversion'].strip().endswith('parallel')
     assert result['outcar_header']==HEADER
+    assert PREC_OUT in (root/'OUTCAR').read_text().splitlines()
+    assert result['elapsed_seconds']=='61893.381' and result['iterations']==27
+    assert result['final_iteration_energy_eV']=='-0.430082895180E+03'
+    assert (result['scf_delta_e'],result['scf_delta_eps'])==('-0.50537E-06','-0.19247E-06')
+    assert result['magnetization']==['8.0000']
     assert result['prec']==dict(incar=dict(raw='Accurate',normalized='Accurate'),
                                 xml_incar=dict(raw='accurate',normalized='Accurate'),
                                 xml_parameters=[dict(raw='accura',normalized='Accurate')],
@@ -213,6 +235,16 @@ def test_40058_combined_format(pilot,extended_output,joined):
     assert (layout['npar'],layout['ncore'],layout['kpar'])==(4,8,1)
     assert 'OUTCAR' in layout['complete_sources']
     assert before=={p:inspect(p) for p in root.iterdir()}
+
+
+@pytest.mark.parametrize('line',[
+    ' PREC = accura',
+    '\tPREC=accura\tnormal  or\taccurate ( medium,  high low for compatibility ) ',
+])
+def test_outcar_prec_known_layouts(pilot,extended_output,line):
+    replace(extended_output.root/'OUTCAR',PREC_OUT,line)
+    result = pilot.science.science_measurements(extended_output.root,extended_output.plan,None)
+    assert result['prec']['outcar']==[dict(raw='accura',normalized='Accurate')]
 
 
 def test_prec_preserves_full_spelling_and_repeated_effective_values(pilot,extended_output):
@@ -237,6 +269,10 @@ def test_prec_preserves_full_spelling_and_repeated_effective_values(pilot,extend
     ('OUTCAR',PREC_OUT,PREC_OUT+'\n PREC : accura','PILOT_OUTCAR_PREC_FORMAT'),
     ('OUTCAR',PREC_OUT,PREC_OUT+' Normal','PILOT_OUTCAR_PREC_FORMAT'),
     ('OUTCAR',PREC_OUT,' PREC = ','PILOT_OUTCAR_PREC_FORMAT'),
+    ('OUTCAR',PREC_OUT,PREC_OUT.replace('high low','high, low'),'PILOT_OUTCAR_PREC_FORMAT'),
+    ('OUTCAR',PREC_OUT,PREC_OUT[:-1],'PILOT_OUTCAR_PREC_FORMAT'),
+    ('OUTCAR',PREC_OUT,' PREC = accura unknown description','PILOT_OUTCAR_PREC_FORMAT'),
+    ('OUTCAR',PREC_OUT,PREC_OUT.replace('accura','normal',1),'PILOT_OUTCAR_METHOD:PREC'),
 ])
 def test_prec_requires_independent_records_despite_fft_grids(pilot,extended_output,file,old,new,code):
     replace(extended_output.root/file,old,new)
@@ -248,7 +284,7 @@ def test_prec_requires_independent_records_despite_fft_grids(pilot,extended_outp
 @pytest.mark.parametrize('file,code',[('vasprun.xml','PILOT_EFFECTIVE_METHOD:PREC'),('OUTCAR','PILOT_OUTCAR')])
 def test_prec_effective_alias_is_exact(pilot,extended_output,file,code,value):
     record = PREC_EFFECTIVE if file=='vasprun.xml' else PREC_OUT
-    replace(extended_output.root/file,record,record.replace('accura',value))
+    replace(extended_output.root/file,record,record.replace('accura',value,1))
     with pytest.raises(InputError,match=code):
         pilot.science.science_measurements(extended_output.root,extended_output.plan,None)
 

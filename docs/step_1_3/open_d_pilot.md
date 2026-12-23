@@ -60,6 +60,14 @@ In `scientific-review.json`, check `measurements.lasph.count` and the raw logica
 
 Inspect `measurements.prec` for the raw and normalized values. Job 40058 should show `Accurate` in `incar`, `accurate` in `xml_incar` and `accura` in both `xml_parameters` and `outcar`. Only the last two sources may use the exact legacy spelling `accura` for these supported VASP builds. All four must resolve to `Accurate` for this job. Missing, malformed or conflicting records block the review. Normal can produce the same FFT grid ratio, so grid dimensions supply no substitute evidence.
 
+The observed Job 40058 OUTCAR record is
+
+```text
+ PREC   = accura    normal or accurate (medium, high low for compatibility)
+```
+
+Only the assignment supplies the PREC value. The reader accepts this description with horizontal spacing variations, the earlier `precision of the calculation` description, or a bare assignment. It checks the entire line and rejects unrecognized trailing text.
+
 For this run expect `measurements.parallelization.npar_xml_incar` to be null and `npar_verification` to be `EFFECTIVE_RUNTIME`. A single source (OUTCAR or the bound joined log) must show 32 ranks, one k-point group of 32, and four band groups of eight. The band line may print either `one band on 8 cores, 4 groups` or `one band on NCORES_PER_BAND= 8 cores, 4 groups`. All available parallelization reports must agree, including XML parameters. Incomplete evidence blocks review. These observations do not change the forced termination finding.
 
 **B.** Under the Controller lock the master checks the prior scheduler history, accepted 40051 witness and rejected 40052 timeout. It replays the deployed v8 bytes using the original release digest, verifies the draft, plan, proposal, decisions, single-use fence and receipt, checks both archived and fresh owner-wide absence, detail and non-AR accounting, then replays allocation, preflight, trace, forced waits, post-checks and failure. It verifies the archived collector's actual HELD disposition and preserves it. The new rejection record binds output hashes and sizes as a first local baseline for previously unpinned files. The v8 terminal marker contains the exact ASCII digest of the permanent fence. It closes the scheduler reservation only. The master adds records in the new v9 directory. Neither earlier calculation directory is repurposed.
