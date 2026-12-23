@@ -14,15 +14,14 @@ BLOCK = 64*1024
 VASP_VERSIONS = frozenset(('5.4.4','5.4.4.18Apr17-6-g9f103f2a35'))
 REQUIRED = {'e_fr_energy','e_0_energy','e_wo_entrp'}
 PARALLEL = {'NPAR','NCORE','KPAR','NCORES_PER_BAND','NCORES_PER_KPOINT'}
+ENERGY_METHOD = {'ISMEAR','SIGMA','PSTRESS','IVDW','LUSE_VDW','LVDW'}
 METHOD = {'EDIFF','ISPIN','LSORBIT','LNONCOLLINEAR','LDAU','LDAUTYPE','ENCUT','NSW',
-          'LASPH','EMIN','EMAX','PREC'} | PARALLEL
+          'LASPH','EMIN','EMAX','PREC'} | PARALLEL | ENERGY_METHOD
 
 
 def consistent(label, *printed):
     """Require a common rounding interval at the last *printed* decimal places."""
     values = [number(v) for v in printed]
-    if len(set(values)) == 1:
-        return
     with localcontext() as ctx:
         ctx.prec = 100
         intervals = []
@@ -87,12 +86,15 @@ def parse(path):
         elif p[1:-1] == ('atominfo','array','set','rc') and names[2] == 'atoms':
             require(tag == 'c','PILOT_SPECIES')
         elif p[1:-1] in (('calculation','energy'),('calculation','scstep','energy')):
-            require(tag == 'i' and name,'PILOT_ENERGY')
+            require(tag == 'i' and name and attrs.get('type','float')=='float','PILOT_ENERGY')
         elif p[1:-1] == ('calculation','varray') and names[2] == 'forces':
             require(tag == 'v','PILOT_FORCES')
         else:
             return
         field_type = attrs.get('type')
+        if name.upper() in ENERGY_METHOD and p[1] in ('incar','parameters'):
+            expected = {'ISMEAR':'int','IVDW':'int','LUSE_VDW':'logical','LVDW':'logical'}.get(name.upper(),'float')
+            require(tag=='i' and field_type in (None,expected),'PILOT_ENERGY_METHOD_TYPE',name)
         if name.upper() == 'LASPH' and p[1] in ('incar','parameters'):
             require(tag=='i' and field_type in (None,'logical'),'PILOT_LASPH_TYPE')
         if name.upper() == 'PREC' and p[1] in ('incar','parameters'):

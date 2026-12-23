@@ -212,8 +212,11 @@ def output_equal(name,requested,observed):
     from ai_chem_input.incar import number
     from ai_chem_input.validators import semantic_equal
 
-    if name in ('EMIN','EMAX'):
+    if name in ('EMIN','EMAX','PSTRESS','IVDW'):
         return number(requested)==number(observed)
+    if name in ('LVDW','LUSE_VDW'):
+        from ai_chem_input.incar import boolean
+        return boolean(requested)==boolean(observed)
     if name=='PREC':
         return requested.lower() in PREC_NAMES and requested.lower()==observed.lower()
     return semantic_equal(name,requested,observed)
@@ -331,6 +334,108 @@ def parallel_review(tags,data,outputs):
                 npar=expected['NPAR'],ncore=expected['NCORE'],kpar=expected['KPAR'])
 
 
+def final_outcar_energy(text,step):
+    """Use the last electronic iteration and its repeated static summary only."""
+    import pilot_xml
+
+    start = 0
+    for marker in re.finditer(r'^[ \t-]*Iteration[ \t]+(\d+)\([ \t]*(\d+)\)',text,re.M):
+        start = marker.end()
+        iteration = (int(marker[1]),int(marker[2]))
+    if start:
+        require(iteration==(1,step),'PILOT_OUTCAR_ITERATION')
+    lines = re.compile(r'^[ \t]*(?:(?:entropy[ \t]+T\*S[ \t]+)?EENTRO\b|free[ \t]+energy[ \t]+TOTEN\b|'
+                       r'energy[ \t]+without[ \t]+entropy\b|energy[ \t]*\(sigma)[^\n]*',re.M|re.I)
+    fields = dict(entropy=[],free=[],without_entropy=[],zero=[])
+    for row in lines.finditer(text,start):
+        line = ' '.join(row[0].split())
+        match = re.fullmatch(r'(?:entropy T\*S )?EENTRO *= *(\S+)(?: eV)?',line,re.I)
+        if match:
+            fields['entropy'].append(match[1])
+            continue
+        match = re.fullmatch(r'free energy TOTEN *= *(\S+)(?: eV)?',line,re.I)
+        if match:
+            fields['free'].append(match[1])
+            continue
+        match = re.fullmatch(r'(?:energy without entropy *= *(\S+)(?: eV)? *)?'
+                             r'(?:energy *\(sigma *-> *0\) *= *(\S+)(?: eV)?)?',line,re.I)
+        require(match,'PILOT_OUTCAR_ENERGY_FORMAT')
+        if match[1]:
+            fields['without_entropy'].append(match[1])
+        if match[2]:
+            fields['zero'].append(match[2])
+    require(len(fields['entropy'])==1 and len(fields['free'])==len(fields['without_entropy'])
+            ==len(fields['zero']) and fields['free'],'PILOT_OUTCAR_ENERGY')
+    for values in fields.values():
+        pilot_xml.consistent('PILOT_OUTCAR_ENERGY',*values)
+    return fields
+
+
+def legacy_method(tags,data,text):
+    """Require explicit effective settings. Input defaults are insufficient."""
+    from ai_chem_input.incar import boolean, number
+    import pilot_xml
+
+    expected = dict(ISMEAR=-5,SIGMA=number('0.2'),PSTRESS=0,IVDW=0,LUSE_VDW=False)
+    outcar = {}
+    keys = '|'.join(sorted(pilot_xml.ENERGY_METHOD))
+    # Include compound parameter lines such as ISMEAR = -5; SIGMA = 0.20.
+    for row in re.finditer(r'^[ \t]*(?:'+keys+r')\b[^\n]*',text,re.M|re.I):
+        require(re.match(r'^[ \t]*(?:'+keys+r')[ \t]*=',row[0],re.I),'PILOT_ENERGY_METHOD_FORMAT')
+        for item in re.finditer(r'\b('+keys+r')\b[ \t]*=[ \t]*([^ \t,;\r\n]*)',row[0],re.I):
+            outcar.setdefault(item[1].upper(),[]).append(item[2])
+    missing = [key for key in expected if not (data['effective'].get(key) or outcar.get(key))]
+    require(not missing,'PILOT_ENERGY_METHOD_MISSING',','.join(missing))
+    for key,wanted in dict(expected,LVDW=False).items():
+        values = data['effective'].get(key,[])+outcar.get(key,[])
+        values.extend(src[key] for src in (tags,data['incar']) if key in src)
+        parse = boolean if key in ('LVDW','LUSE_VDW') else number
+        require(all(parse(v)==wanted for v in values),'PILOT_ENERGY_METHOD',key)
+    return dict(xml_parameters={k:v for k,v in data['effective'].items() if k in pilot_xml.ENERGY_METHOD},
+                outcar=outcar)
+
+
+def energy_review(tags,data,text,final,summary):
+    """Resolve physical fields only after checking the converged independent prints."""
+    from ai_chem_input.incar import number
+    import pilot_xml
+
+    calc,scf = data['energies'],data['steps'][-1]
+    out = final_outcar_energy(text,len(data['steps']))
+    free = [calc['e_fr_energy'],scf['e_fr_energy'],summary[1],final[2],*out['free']]
+    zero = [scf['e_0_energy'],summary[2],*out['zero']]
+    without = [scf['e_wo_entrp'],*out['without_entropy']]
+    pilot_xml.consistent('PILOT_TOTAL_ENERGY',*free)
+    pilot_xml.consistent('PILOT_ZERO_ENERGY',*zero)
+    pilot_xml.consistent('PILOT_WITHOUT_ENTROPY',*without)
+    require('eentropy' in scf,'PILOT_ENTROPY_MISSING')
+    entropy = [scf['eentropy'],*out['entropy']]
+    if 'eentropy' in calc:
+        entropy.append(calc['eentropy'])
+    pilot_xml.consistent('PILOT_ENTROPY',*entropy)
+
+    rule = dict(name='XML_NAMED_FIELDS',version=data['version'])
+    if number(calc['e_0_energy'])==0 and number(scf['e_0_energy'])!=0:
+        # VASP forum p=19242. Only the observed zero-entropy tetrahedron
+        # case is supported. Do not extrapolate a different smearing method.
+        require(data['version'] in pilot_xml.VASP_VERSIONS and final[0].lstrip().startswith('DAV:'),
+                'PILOT_LEGACY_SCOPE')
+        method = legacy_method(tags,data,text)
+        require(all(number(v)==0 for v in entropy),'PILOT_LEGACY_ENTROPY')
+        require(all(number(v)!=0 for v in zero+without+free),'PILOT_LEGACY_AMBIGUOUS')
+        pilot_xml.consistent('PILOT_LEGACY_ENERGY',calc['e_wo_entrp'],*zero,*without,*free)
+        rule = dict(name='VASP_544_STATIC_ZERO_ENTROPY',version=data['version'],method=method,
+                    calculation_fields=dict(e_fr_energy='free',e_wo_entrp='zero',e_0_energy='entropy'))
+    else:
+        pilot_xml.consistent('PILOT_ZERO_ENERGY',calc['e_0_energy'],*zero)
+        pilot_xml.consistent('PILOT_WITHOUT_ENTROPY',calc['e_wo_entrp'],*without)
+
+    return dict(energy_interpretation=rule,xml_calculation_eV=calc,final_scf_eV=scf,
+                energies_eV={k:scf[k] for k in pilot_xml.REQUIRED},
+                printed_energies_eV=dict(outcar=out['free'][-1],outcar_records=out,
+                                         oszicar_free=summary[1],oszicar_zero=summary[2]))
+
+
 def science_measurements(root,plan,species_hint,joined=None):
     from ai_chem_input.incar import array, boolean, number, parse_incar
     from ai_chem_input.poscar import parse_poscar
@@ -368,7 +473,6 @@ def science_measurements(root,plan,species_hint,joined=None):
     for name,values in data['effective'].items():
         if name in tags and name!='PREC':
             require(all(output_equal(name,tags[name],v) for v in values),'PILOT_EFFECTIVE_METHOD',name)
-    energies = data['energies']
     forces = data['forces']
     require(len(forces) == len(atoms) and all(len(row)==3 for row in forces),'PILOT_FORCES')
     force_max = max(abs(number(v)) for row in forces for v in row)
@@ -395,8 +499,6 @@ def science_measurements(root,plan,species_hint,joined=None):
             'General timing and accounting' in text,'PILOT_OUTCAR')
     elapsed = re.findall(r'Elapsed time \(sec\):\s*(\S+)',text)
     require(len(elapsed)==1 and number(elapsed[0]) > 0,'PILOT_ELAPSED')
-    totals = re.findall(r'free\s+energy\s+TOTEN\s*=\s*(\S+)',text)
-    require(totals,'PILOT_TOTAL_ENERGY')
     require(re.search(r'aborting loop because EDIFF is reached',text,re.I)
             and len(steps)>=2 and re.match(r'^\s*1\s+F=',steps[-1]),'PILOT_SCF')
     final = re.fullmatch(r'\s*[A-Z0-9_-]+:\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+.*',steps[-2])
@@ -406,13 +508,11 @@ def science_measurements(root,plan,species_hint,joined=None):
             and abs(number(final[3])) < number(tags['EDIFF']) and abs(number(final[4])) < number(tags['EDIFF']),
             'PILOT_SCF')
     number(final[2])
-    summary = re.search(r'F=\s*(\S+)\s+E0=\s*(\S+)\s+d E\s*=\s*(\S+)\s+mag=\s*(.+)$',steps[-1])
+    summary = re.fullmatch(r'\s*1\s+F=\s*(\S+)\s+E0=\s*(\S+)\s+d E\s*=\s*(\S+)\s+mag=\s*(.+)$',steps[-1])
     require(summary,'PILOT_MAGNETISM')
     for v in summary.groups()[:3]:
         number(v)
-    pilot_xml.consistent('PILOT_TOTAL_ENERGY',totals[-1],energies['e_fr_energy'],summary[1],
-                         data['steps'][-1]['e_fr_energy'],final[2])
-    pilot_xml.consistent('PILOT_ZERO_ENERGY',energies['e_0_energy'],summary[2])
+    evidence.update(energy_review(tags,data,text,final,summary))
     moments = [str(number(v)) for v in summary[4].split()]
     require(len(moments)==dimensions,'PILOT_MAGNETISM')
     for name,pin_data in plan['inputs'].items():
@@ -420,11 +520,10 @@ def science_measurements(root,plan,species_hint,joined=None):
     return dict(outputs={'vasprun.xml':xml_pin,'OUTCAR':dict(sha256=sha256(out),size_bytes=len(out)),
                          'OSZICAR':dict(sha256=sha256(osz),size_bytes=len(osz))},
                 xml_complete=True,vasp_version=data['version'],incar_consistent=True,
-                effective_echoes=data['effective'],scf_converged=True,final_scf_eV=data['steps'][-1],
+                effective_echoes=data['effective'],scf_converged=True,
                 final_algorithm=steps[-2].split(':')[0].strip(),
-                printed_energies_eV=dict(outcar=totals[-1],oszicar_free=summary[1],oszicar_zero=summary[2]),
                 final_iteration_energy_eV=final[2],force_vectors_eV_per_A=forces,
-                energies_eV=energies,max_abs_force_component_eV_per_A=str(force_max),
+                max_abs_force_component_eV_per_A=str(force_max),
                 magnetization=moments,elapsed_seconds=elapsed[0],iterations=int(final[1]),
                 scf_delta_e=final[3],scf_delta_eps=final[4],species=atoms,**evidence)
 

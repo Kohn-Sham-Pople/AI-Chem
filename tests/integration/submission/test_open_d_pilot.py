@@ -140,14 +140,15 @@ def outputs(tmp_path):
     plan = dict(cwd='/unused',inputs={p.name:inspect(p) for p in root.iterdir()},
                 protocol_incar=parse_incar((root/'INCAR').read_bytes()).tags,
                 production_wall_seconds=3600,runtime_walltime='01:00:00',scheduler_walltime='01:00:00')
-    (root/'OUTCAR').write_text('vasp.5.4.4\nNIONS = 2\nfree  energy TOTEN = -2 eV\n'
+    (root/'OUTCAR').write_text('vasp.5.4.4\nNIONS = 2\nentropy T*S EENTRO = 0.00000000\n'
+                              'free  energy TOTEN = -2 eV\nenergy without entropy = -2  energy(sigma->0) = -2\n'
                               'aborting loop because EDIFF is reached\nGeneral timing and accounting\nElapsed time (sec): 500\n')
     (root/'OSZICAR').write_text('DAV: 1 -2 -1E-8 1E-9 20\n1 F= -2 E0= -2 d E = 0 mag= 1\n')
     incar = ''.join(f'<i name="{k}">{v}</i>' for k,v in plan['protocol_incar'].items())
     (root/'vasprun.xml').write_text(f"""<modeling><generator><i name="version">5.4.4</i></generator>
 <incar>{incar}</incar><parameters><i name="EDIFF">1e-6</i></parameters>
 <atominfo><array name="atoms"><set><rc><c>Ca</c><c>1</c></rc><rc><c>Cu</c><c>2</c></rc></set></array></atominfo>
-<calculation><scstep><energy><i name="e_fr_energy">-2</i><i name="e_0_energy">-2</i>
+<calculation><scstep><energy><i name="eentropy">0.00000000</i><i name="e_fr_energy">-2</i><i name="e_0_energy">-2</i>
 <i name="e_wo_entrp">-2</i></energy></scstep><energy><i name="e_fr_energy">-2</i><i name="e_0_energy">-2</i>
 <i name="e_wo_entrp">-2</i></energy><varray name="forces"><v>1 0 0</v><v>0 1 0</v></varray></calculation></modeling>""")
     return SimpleNamespace(root=root,plan=plan)

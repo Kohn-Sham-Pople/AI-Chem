@@ -188,11 +188,13 @@ def add_40058_scf(outputs):
     path.write_text(start+('<scstep>'+step+'</scstep>')*27+
                     '<projected><array><set><r>1 2</r></set></array></projected>'+end)
     out = outputs.root/'OUTCAR'
-    out.write_text(out.read_text().replace('= -2 eV','= -430.08289518 eV').replace('500','61893.381'))
+    out.write_text(out.read_text().replace('= -2','= -430.08289518').replace('500','61893.381'))
     (outputs.root/'OSZICAR').write_text(
         '  N   E dE d eps ncg rms\n'+''.join(
         f'DAV: {i:3}    -0.430082895180E+03   -0.50537E-06   -0.19247E-06  1600 0.01\n'
-        for i in range(1,28))+'  1 F= -.43008290E+03 E0= -.43008290E+03  d E =-.430083E+03  mag=     8.0000\n')
+        for i in range(1,27))+
+        'DAV:  27    -0.430082895180E+03   -0.50537E-06   -0.19247E-06 56124   0.451E-03\n'
+        '1 F= -.43008290E+03 E0= -.43008290E+03  d E =0.000000E+00  mag=     8.0000\n')
 
 
 @pytest.fixture
@@ -207,6 +209,14 @@ def extended_output(field_output):
     replace(root/'OUTCAR','vasp.5.4.4\n','  '+HEADER+'  \n'+INLINE)
     replace(root/'OUTCAR',' NCORES_PER_BAND = 8\n','')
     add_40058_scf(field_output)
+    xml = root/'vasprun.xml'
+    electronic,calculation = xml.read_text().rsplit('</scstep>',1)
+    xml.write_text(electronic+'</scstep>'+calculation.replace(
+        '<i name="e_0_energy">-430.08289518</i>', '<i name="e_0_energy">0.00000000</i>'))
+    # Correction controls are synthetic positive evidence, not site observations.
+    replace(xml,'</parameters>','<i name="ISMEAR" type="int">-5</i><i name="SIGMA">0.20000000</i>'
+            '<i name="PSTRESS">0.00000000</i><i name="IVDW" type="int">0</i>'
+            '<i name="LUSE_VDW" type="logical">F</i></parameters>')
     return field_output
 
 
@@ -215,6 +225,11 @@ def test_40058_combined_format(pilot,extended_output,joined):
     root,plan = extended_output.root,extended_output.plan
     before = {p:inspect(p) for p in root.iterdir()}
     result = pilot.science.science_measurements(root,plan,None,joined)
+    assert result['energy_interpretation']['name']=='VASP_544_STATIC_ZERO_ENTROPY'
+    physical = dict.fromkeys(('e_fr_energy','e_0_energy','e_wo_entrp'),'-430.08289518')
+    assert result['energies_eV']==physical
+    assert result['xml_calculation_eV']==dict(physical,e_0_energy='0.00000000')
+    assert result['final_scf_eV']==dict(physical,eentropy='0.00000000')
     assert result['vasp_version']==EXTENDED
     assert result['xml_generator']['version']==EXTENDED+'  '
     assert result['xml_generator']['subversion'].strip().endswith('parallel')
@@ -377,3 +392,120 @@ def test_split_layout_does_not_establish_npar(pilot,extended_output):
     with pytest.raises(InputError,match='PILOT_DISTRIBUTION_MISSING'):
         pilot.science.science_measurements(extended_output.root,extended_output.plan,None,
                                            ('distr:'+band).encode())
+
+
+def test_named_energy_layout_keeps_physical_fields(pilot,outputs):
+    result = pilot.science.science_measurements(outputs.root,outputs.plan,None)
+    assert result['energy_interpretation']['name']=='XML_NAMED_FIELDS'
+    assert result['energies_eV']==result['xml_calculation_eV']
+
+
+@pytest.mark.parametrize('source,key,replacement,code',[
+    ('scf','e_fr_energy','-430.08289519','PILOT_TOTAL_ENERGY'),
+    ('scf','e_wo_entrp','-430.08289519','PILOT_WITHOUT_ENTROPY'),
+    ('scf','e_0_energy','-430.08289519','PILOT_ZERO_ENERGY'),
+    ('scf','eentropy','0.00000001','PILOT_ENTROPY'),
+    ('scf','eentropy',None,'PILOT_ENTROPY_MISSING'),
+    ('calc','e_fr_energy','-430.08289519','PILOT_TOTAL_ENERGY'),
+    ('calc','e_wo_entrp','-430.08289519','PILOT_LEGACY_ENERGY'),
+    ('calc','e_0_energy','0.00000001','PILOT_ZERO_ENERGY'),
+    ('calc','e_0_energy',None,'PILOT_ENERGY'),
+    ('calc','e_wo_entrp','Infinity','INCAR_NUMBER'),
+    ('calc','e_0_energy','NaN','INCAR_NUMBER'),
+    ('calc','e_fr_energy','0x1','INCAR_NUMBER'),
+])
+def test_energy_xml_records_independently_bound(pilot,extended_output,source,key,replacement,code):
+    xml = extended_output.root/'vasprun.xml'
+    prefix,tail = xml.read_text().rsplit('<scstep>',1)
+    records = tail.split('</scstep>')
+    index = 0 if source=='scf' else 1
+    old = '0.00000000' if key=='eentropy' or (source=='calc' and key=='e_0_energy') else '-430.08289518'
+    record = f'<i name="{key}">{old}</i>'
+    assert record in records[index]
+    records[index] = records[index].replace(record,record.replace(old,replacement) if replacement else '')
+    xml.write_text(prefix+'<scstep>'+'</scstep>'.join(records))
+    with pytest.raises(InputError,match=code):
+        pilot.science.science_measurements(extended_output.root,extended_output.plan,None)
+
+
+@pytest.mark.parametrize('file,old,new,code',[
+    ('OUTCAR','TOTEN = -430.08289518','TOTEN = -430.08289519','PILOT_TOTAL_ENERGY'),
+    ('OUTCAR','entropy = -430.08289518','entropy = -430.08289519','PILOT_WITHOUT_ENTROPY'),
+    ('OUTCAR','sigma->0) = -430.08289518','sigma->0) = -430.08289519','PILOT_ZERO_ENERGY'),
+    ('OUTCAR','EENTRO = 0.00000000','EENTRO = -0.001','PILOT_ENTROPY'),
+    ('OUTCAR','entropy T*S EENTRO = 0.00000000','','PILOT_OUTCAR_ENERGY'),
+    ('OUTCAR','energy(sigma->0) = -430.08289518','','PILOT_OUTCAR_ENERGY'),
+    ('OUTCAR','EENTRO = 0.00000000','EENTRO = *****','INCAR_NUMBER'),
+    ('OUTCAR','TOTEN = -430.08289518','TOTEN = NaN','PILOT_FATAL'),
+    ('OUTCAR','energy without entropy','energy without entropy bogus','PILOT_OUTCAR_ENERGY_FORMAT'),
+    ('OSZICAR','DAV:  27    -0.430082895180E+03','DAV:  27    -0.430082895190E+03','PILOT_TOTAL_ENERGY'),
+    ('OSZICAR','F= -.43008290E+03','F= -.43008289E+03','PILOT_TOTAL_ENERGY'),
+    ('OSZICAR','E0= -.43008290E+03','E0= -.43008289E+03','PILOT_ZERO_ENERGY'),
+    ('OSZICAR','E0= -.43008290E+03','','PILOT_MAGNETISM'),
+])
+def test_legacy_independent_energy_sources(pilot,extended_output,file,old,new,code):
+    replace(extended_output.root/file,old,new)
+    with pytest.raises(InputError,match=code):
+        pilot.science.science_measurements(extended_output.root,extended_output.plan,None)
+
+
+METHOD_RECORDS = {
+    'ISMEAR': ('<i name="ISMEAR" type="int">-5</i>','0'),
+    'SIGMA': ('<i name="SIGMA">0.20000000</i>','0.1'),
+    'PSTRESS': ('<i name="PSTRESS">0.00000000</i>','1'),
+    'IVDW': ('<i name="IVDW" type="int">0</i>','12'),
+    'LUSE_VDW': ('<i name="LUSE_VDW" type="logical">F</i>','T'),
+}
+
+
+@pytest.mark.parametrize('key',METHOD_RECORDS)
+@pytest.mark.parametrize('missing',[True,False])
+def test_legacy_requires_positive_effective_method(pilot,extended_output,key,missing):
+    record,bad = METHOD_RECORDS[key]
+    replacement = '' if missing else record.split('>')[0]+'>'+bad+'</i>'
+    replace(extended_output.root/'vasprun.xml',record,replacement)
+    code = 'PILOT_ENERGY_METHOD_MISSING' if missing else 'PILOT_ENERGY_METHOD'
+    with pytest.raises(InputError,match=code+':'+key):
+        pilot.science.science_measurements(extended_output.root,extended_output.plan,None)
+
+
+def test_legacy_accepts_explicit_outcar_method_and_rejects_conflicts(pilot,extended_output):
+    root = extended_output.root
+    for record,_ in METHOD_RECORDS.values():
+        replace(root/'vasprun.xml',record,'')
+    with (root/'OUTCAR').open('a') as stream:
+        stream.write(' ISMEAR = -5; SIGMA = 0.20\n PSTRESS = 0.00\n IVDW = 0\n LUSE_VDW = F\n')
+    result = pilot.science.science_measurements(root,extended_output.plan,None)
+    assert result['energy_interpretation']['method']['outcar']['SIGMA']==['0.20']
+    replace(root/'vasprun.xml','</parameters>','<i name="IVDW">12</i></parameters>')
+    with pytest.raises(InputError,match='PILOT_ENERGY_METHOD:IVDW'):
+        pilot.science.science_measurements(root,extended_output.plan,None)
+
+
+def test_legacy_rejects_matching_nonzero_entropy(pilot,extended_output):
+    root = extended_output.root
+    replace(root/'OUTCAR','EENTRO = 0.00000000','EENTRO = 0.00000001')
+    xml = root/'vasprun.xml'
+    xml.write_text(xml.read_text().replace('name="eentropy">0.00000000','name="eentropy">0.00000001'))
+    with pytest.raises(InputError,match='PILOT_LEGACY_ENTROPY'):
+        pilot.science.science_measurements(root,extended_output.plan,None)
+
+
+def test_final_iteration_cannot_borrow_previous_entropy(pilot,extended_output):
+    root = extended_output.root
+    replace(root/'OUTCAR','entropy T*S EENTRO = 0.00000000',
+            'Iteration    1(  26)\nentropy T*S EENTRO = 0.00000000\nIteration    1(  27)')
+    with pytest.raises(InputError,match='PILOT_OUTCAR_ENERGY'):
+        pilot.science.science_measurements(root,extended_output.plan,None)
+
+
+def test_repeated_static_summary_must_agree(pilot,extended_output):
+    root = extended_output.root
+    with (root/'OUTCAR').open('a') as stream:
+        stream.write(' free energy TOTEN = -430.08289518 eV\n'
+                     ' energy  without entropy= -430.08289518  energy(sigma->0) = -430.08289518\n')
+    result = pilot.science.science_measurements(root,extended_output.plan,None)
+    assert len(result['printed_energies_eV']['outcar_records']['zero'])==2
+    replace(root/'OUTCAR','without entropy= -430.08289518','without entropy= -430.08289519')
+    with pytest.raises(InputError,match='PILOT_OUTCAR_ENERGY'):
+        pilot.science.science_measurements(root,extended_output.plan,None)
