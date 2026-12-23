@@ -150,6 +150,21 @@ def test_node_preflight_reports_independent_failures_and_skips_loader(node,monke
     assert not node.probes and report['loader_probes'] == 'BLOCKED_BY_PREFLIGHT_DISCREPANCIES'
 
 
+@pytest.mark.parametrize('fault,code',[('soname','MPI_NODE_SONAME'),('class','MPI_NODE_TRUST_CLASS'),
+                                      ('hash','MPI_NODE_HISTORICAL_CHANGED'),('type','MPI_NODE_ELF_TYPE')])
+def test_replay_system_graph_identity(node,fault,code):
+    report = dict(issues=[])
+    node.runtime.preflight(node.release,node.scope,time.monotonic()+20,report,lambda:None)
+    if fault=='class':
+        report['classes'][node.libc]='first_node_observation'
+    elif fault=='hash':
+        report['runtime_files'][node.libc]['sha256']=node.release['rank_map_pins'][node.libc]
+    else:
+        report['system_elf'][node.libc]['identity'][fault]=2 if fault=='type' else 'libunexpected.so'
+    with pytest.raises(InputError,match=code):
+        node.runtime.replay(node.release,report,node.scope)
+
+
 def test_loader_probe_rejects_unapproved_dependency(node):
     report = dict(issues=[])
     node.runtime.preflight(node.release,node.scope,time.monotonic()+20,report,lambda:None)

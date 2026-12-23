@@ -314,9 +314,10 @@ def trace_context(r,job):
     return trace,start,scope,trace_digest
 
 
-def runtime_checks(r,trace,scope):
+def runtime_checks(r,trace,scope,*,report=None):
     root = node.release_root(r)
-    report = loads(read_small(root/'node-runtime.json',node.LIMIT))
+    if report is None:
+        report = loads(read_small(root/'node-runtime.json',node.LIMIT))
     view = runtime.replay(r,report,scope)
     after = loads(read_small(root/'pilot-after.json',node.LIMIT))
     require(all(after[k] == report[k] for k in ('runtime_files','mca','candidate_search'))

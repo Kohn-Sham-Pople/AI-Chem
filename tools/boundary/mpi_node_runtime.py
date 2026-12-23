@@ -130,16 +130,20 @@ def sample_fixed_elf(operand, pin):
 def sample_system_elf(path, pin, names):
     obj = site.sample_elf(path,identity=True)
     require(obj['canonical'] == path and obj['sha256'] == pin['sha256'],'MPI_NODE_SYSTEM_PIN',path)
-    identity = obj['elf_identity']
     interpreters = obj['elf']['interpreters']
+    require(interpreters == ['/lib64/'+LOADER_ALIAS] or (path != '/bin/bash' and interpreters == []),
+            'MPI_NODE_ELF_TYPE',path)
+    verify_system_identity(path,obj['elf_identity'],names)
+    return dict(identity=obj['elf_identity'],needed=obj['elf']['needed'])
+
+
+def verify_system_identity(path, identity, names):
     if path == '/bin/bash':
-        require(identity['type'] in (2,3) and interpreters == ['/lib64/'+LOADER_ALIAS]
-                and identity['soname'] is None,'MPI_NODE_ELF_TYPE',path)
+        require(identity['type'] in (2,3) and identity['soname'] is None,'MPI_NODE_ELF_TYPE',path)
     else:
-        require(identity['type'] == 3 and interpreters in ([],['/lib64/'+LOADER_ALIAS]),'MPI_NODE_ELF_TYPE',path)
+        require(identity['type'] == 3,'MPI_NODE_ELF_TYPE',path)
         require(identity['soname'] is None or identity['soname'] in names,'MPI_NODE_SONAME',
                 f'{path} expected={sorted(names)} observed={identity["soname"]}')
-    return dict(identity=identity,needed=obj['elf']['needed'])
 
 
 def closure(needed, edges, admitted):
@@ -417,6 +421,10 @@ def replay(release,report,scope, *, archived=False):
             report['system_elf'].keys() == {path for path in edges if system_path(path)} and
             all(obj['needed'] == edges[path] for path,obj in report['system_elf'].items()),
             'MPI_NODE_PREFLIGHT_REPLAY')
+    for path,obj in report['system_elf'].items():
+        verify_system_identity(path,obj['identity'],identity_names(view,path))
+    for needed in edges.values():
+        closure(needed,edges,report['potential_dependencies'])
     if release.get('version')==9:
         verify_kernels(view,report['late_load'],edges)
     roots = loader_roots(release,edges)
@@ -494,52 +502,87 @@ def kernel_snapshot(names, deadline):
     return measured
 
 
-def propose_kernels(release):
-    """Master measurements only. No substitution for node134 system or historical hashes."""
+def propose_kernels(view, report, *, predecessor_sha256, report_sha256):
+    """Combine live shared artifacts with the replayed Job 40058 node graph."""
+    edges = report['needed_by_path']
+    admitted = approved_dependencies(view)
+    libc = view['bash_closure']['libc.so.6']
+    libc_classes = {name:report['classes'][name] for name,obj in report['runtime_files'].items()
+                    if obj['path']==libc['path']}
+    require(set(libc_classes.values())=={'historical_node'} and libc == admitted['libc.so.6'] and libc['path']=='/lib64/libc-2.12.so'
+            and libc['sha256']==view['rank_map_pins'][libc['path']]
+            and libc['path'] in report['system_elf'] and report['host']=='node134'
+            and report['allocation']['job']=='40058','PILOT_KERNEL_HISTORY')
+    provenance = dict(job='40058',host=report['host'],predecessor_sha256=predecessor_sha256,
+                      report_sha256=report_sha256,release_sha256=report['release_sha256'],
+                      history=view['node_history'],libc=libc,libc_classes=libc_classes,
+                      libc_elf=report['system_elf'][libc['path']],node_cache_sha256=view['node_cache_sha256'],
+                      node_pins_sha256=sha256(canonical(view['rank_map_pins'])),
+                      graph_sha256=sha256(canonical(edges)))
     found = sorted(p.name for p in Path(site.MKL).iterdir()
                    if p.name.startswith('libmkl') and '.so' in p.name)
     require(AVX2 in found,'PILOT_AVX2_MISSING')
     objects = kernel_snapshot(KERNELS.keys() & set(found),time.monotonic()+180)
     files = {k:kernel_record(k,v) for k,v in objects.items()}
-    require(not {v['canonical'] for v in files.values()} & release['rank_map_pins'].keys(),
+    require(not {v['canonical'] for v in files.values()} & view['rank_map_pins'].keys(),
             'PILOT_KERNEL_STARTUP_OVERLAP')
-    admitted = approved_dependencies(release)
-    # Resolve only through already pinned startup/runtime objects. Never
-    # automatically enroll another library just because a kernel needs it.
-    edges = {}
-    pending = [n for k in files.values() for n in k['elf']['needed']]
-    while pending:
-        name = pending.pop()
-        if name == LOADER_ALIAS:
-            continue
-        require(name in admitted,'PILOT_KERNEL_DEPENDENCY',name)
-        pin = admitted[name]
-        path = pin['path']
-        if path not in edges:
-            edges[path] = site.pinned_dependency(path,pin)['elf']['needed']
-            pending.extend(edges[path])
+    # Resolve only through replayed, admitted SONAMEs. Reopen shared objects
+    # on the master, never the node's /lib64 or /usr/lib64 operands.
     dependencies = {k:closure(v['elf']['needed'],edges,admitted) for k,v in files.items()}
+    checked = set()
+    for manifest in dependencies.values():
+        for pin in manifest.values():
+            path = pin['path']
+            require(view['rank_map_pins'][path]==pin['sha256'],'PILOT_KERNEL_DEPENDENCY',path)
+            if not system_path(path) and path not in checked:
+                obj = site.pinned_dependency(path,pin)
+                require(obj['elf']['needed']==edges[path],'PILOT_KERNEL_DEPENDENCY',path)
+                checked.add(path)
     search = site.search_inventory({'optional':kernel_pins(files)},scope=kernel_scope())
-    return dict(kind='vasp_mkl_optional_v1',scope='master proposal only',role='vasp',
-                files=files,master_closures=dependencies,aliases=kernel_search(files,search),
-                search_scope=search['scope'],cache=search['cache'],excluded=sorted(set(found)-files.keys()),
+    aliases = kernel_search(files,search)
+    # The v8 search captured the full ldconfig listing, even for names that
+    # were not startup dependencies. A cache listing alone cannot admit a file.
+    node_cache = site.relevant_cache_entries(report['candidate_search']['cache_listing'],files)
+    reviewed = {(row['name'],row['spelling']) for row in aliases}
+    require(all((row['name'],row['spelling']) in reviewed for row in node_cache),'PILOT_KERNEL_ALIAS')
+    return dict(kind='vasp_mkl_optional_v2',scope='master proposal only',role='vasp',
+                files=files,node_closures=dependencies,node_provenance=provenance,aliases=aliases,
+                search_scope=search['scope'],master_cache=search['cache'],node_cache=node_cache,
+                excluded=sorted(set(found)-files.keys()),
                 prior_mapping_identity='UNVERIFIED',node_measurement='REQUIRED')
 
 
 def verify_kernels(view, report, edges):
     policy = view['late_policy']
     files = policy['files']
-    require(policy['kind']=='vasp_mkl_optional_v1' and policy['role']=='vasp' and
+    source = policy['node_provenance']
+    require(source['host']==report['host']=='node134' and source['job']=='40058'
+            and source['history']==view['node_history'] and source['libc']==view['bash_closure']['libc.so.6']
+            and source['graph_sha256']==sha256(canonical(edges))
+            and source['node_pins_sha256']==sha256(canonical(view['rank_map_pins']))
+            and source['node_cache_sha256']==view['node_cache_sha256']
+            and source['predecessor_sha256']==view['predecessor_sha256']
+            and source['release_sha256']==view['predecessor_release'],'PILOT_KERNEL_NODE_CHANGED')
+    require(policy['kind']=='vasp_mkl_optional_v2' and policy['role']=='vasp' and
             AVX2 in files and files.keys() <= KERNELS.keys() and report['host']=='node134'
             and report['files'].keys()==files.keys() and policy['search_scope']==kernel_scope(),
             'PILOT_KERNEL_SCOPE')
     for name,obj in report['files'].items():
         require(kernel_record(name,obj)==files[name] and obj['canonical'] not in view['rank_map_pins'],
                 'PILOT_KERNEL_CHANGED',name)
-    require(kernel_search(files,report['search'])==policy['aliases'] and
-            report['search']['cache']==policy['cache'],'PILOT_KERNEL_ALIAS')
+    # Directory aliases are shared. Cache membership is specific to each host.
+    cached = {(row['name'],row['spelling']) for row in policy['node_cache']}
+    aliases = []
+    for row in policy['aliases']:
+        sources = ['directory'] if 'directory' in row['sources'] else []
+        if (row['name'],row['spelling']) in cached:
+            sources.insert(0,'cache')
+        if sources:
+            aliases.append(dict(row,sources=sources))
+    require(kernel_search(files,report['search'])==aliases and
+            report['search']['cache']==policy['node_cache'],'PILOT_KERNEL_ALIAS')
     expected = {k:closure(v['elf']['needed'],edges,approved_dependencies(view)) for k,v in files.items()}
-    require(expected==report['closures'],'PILOT_KERNEL_CLOSURE')
+    require(expected==report['closures']==policy['node_closures'],'PILOT_KERNEL_CLOSURE')
     view['late_pins'] = {v['canonical']:v['sha256'] for v in files.values()}
     view['late_closures'] = {files[k]['canonical']:pins for k,pins in expected.items()}
 

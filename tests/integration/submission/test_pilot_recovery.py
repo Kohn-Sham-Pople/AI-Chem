@@ -113,8 +113,13 @@ def test_optional_inventory_and_node_replay(pilot,monkeypatch):
     rt = pilot.runtime
     names = [rt.AVX2,'libmkl_def.so','libmkl_avx.so','libmkl_vml_avx2.so','libmkl_vml_mc3.so']
     monkeypatch.setattr(Path,'iterdir',lambda path: iter(path/name for name in names+['libmkl_unreviewed.so']))
-    monkeypatch.setattr(rt,'kernel_snapshot',lambda items,deadline:{n:kernel(pilot,n) for n in sorted(items)})
-    monkeypatch.setattr(pilot.site,'pinned_dependency',lambda *a:dict(elf=dict(needed=[])))
+    shared = pilot.site.MKL+'libmkl_core.so'
+    calls = []
+    def check_shared(path,pin):
+        assert path==shared and pin['sha256']=='a'*64
+        calls.append(path)
+        return dict(elf=dict(needed=['libdl.so.2']))
+    monkeypatch.setattr(pilot.site,'pinned_dependency',check_shared)
     def search(closures,scope):
         rows = []
         for name,pin in closures['optional'].items():
@@ -127,14 +132,72 @@ def test_optional_inventory_and_node_replay(pilot,monkeypatch):
                     rtkaio=pilot.site.rtkaio_observation(directories,[],rows))
     monkeypatch.setattr(pilot.site,'search_inventory',search)
     dl = '/lib64/libdl-2.12.so'
-    view = dict(rank_map_pins={dl:'d'*64},component_closure={'libdl.so.2':dict(path=dl,sha256='d'*64)},
-                runtime_files={},bash_closure={})
-    policy = rt.propose_kernels(view)
+    libc = '/lib64/libc-2.12.so'
+    node_hash = 'b887febac25c2ad51bf91b924c56ecb7373d3d6f2c8d8753dc9a64322762060d'
+    master_hash = '73458495d508b86b0ef6cbabeb9c9a9576a4610dc1696d4181a1fbb3963fbefe'
+    pins = {dl:'d'*64,libc:node_hash,shared:'a'*64}
+    edges = {dl:['libc.so.6'],libc:[rt.LOADER_ALIAS],shared:['libdl.so.2']}
+    view = dict(rank_map_pins=pins,component_closure={'libdl.so.2':dict(path=dl,sha256=pins[dl]),
+                'libmkl_core.so':dict(path=shared,sha256=pins[shared])},
+                runtime_files={},bash_closure={'libc.so.6':dict(path=libc,sha256=node_hash)},
+                node_cache_sha256='c'*64,node_history={},predecessor_release='1'*64,predecessor_sha256='2'*64)
+    listing = f'{rt.AVX2} (libc6,x86-64) => {pilot.site.MKL}{rt.AVX2}\n'
+    retained = dict(host='node134',allocation=dict(job='40058'),needed_by_path=edges,system_elf={libc:{}},
+                    runtime_files={libc:dict(path=libc,sha256=node_hash)},classes={libc:'historical_node'},
+                    candidate_search=dict(cache_listing=listing),release_sha256=view['predecessor_release'])
+    def snapshot(items,deadline):
+        data = {n:kernel(pilot,n) for n in sorted(items)}
+        data[names[1]]['elf']['needed'] = ['libmkl_core.so']
+        return data
+    monkeypatch.setattr(rt,'kernel_snapshot',snapshot)
+    def propose():
+        return rt.propose_kernels(view,retained,predecessor_sha256=view['predecessor_sha256'],report_sha256='3'*64)
+    policy = propose()
+    assert calls==[shared]
+    assert policy['node_provenance']['libc']['sha256']==node_hash
+    with monkeypatch.context() as changed:
+        changed.setitem(retained['classes'],libc,'first_node_observation')
+        with pytest.raises(InputError,match='PILOT_KERNEL_HISTORY'):
+            propose()
+    with monkeypatch.context() as changed:
+        changed.setitem(retained['candidate_search'],'cache_listing',listing.replace(pilot.site.MKL,'/tmp/'))
+        with pytest.raises(InputError,match='PILOT_KERNEL_ALIAS'):
+            propose()
+    with monkeypatch.context() as changed:
+        def changed_snapshot(items,deadline):
+            data = snapshot(items,deadline)
+            data[rt.AVX2]['sha256']='0'*64
+            return data
+        changed.setattr(rt,'kernel_snapshot',changed_snapshot)
+        with pytest.raises(InputError,match='PILOT_AVX2_CHANGED'):
+            propose()
+    assert policy['node_closures'][rt.AVX2]['libc.so.6']==dict(path=libc,sha256=node_hash)
     assert set(policy['files'])==set(names) and policy['excluded']==['libmkl_unreviewed.so']
+    assert policy['node_cache'] and not policy['master_cache']
     view['late_policy'] = policy
-    edges = {dl:[]}
+    with pytest.raises(InputError,match='PILOT_KERNEL_ALIAS'):
+        rt.node_kernels(view,edges,time.monotonic()+5)
+    def node_search(closures,scope):
+        data = search(closures,scope)
+        data.update(cache_listing=listing,cache_listing_sha256=sha256(listing.encode()),
+                    cache=pilot.site.relevant_cache_entries(listing,closures['optional']))
+        for row in data['candidates']:
+            if row['name']==rt.AVX2:
+                row['sources'].insert(0,'cache')
+        return data
+    monkeypatch.setattr(pilot.site,'search_inventory',node_search)
     report = rt.node_kernels(view,edges,time.monotonic()+5)
-    assert len(view['late_pins'])==len(names) and view['rank_map_pins']=={dl:'d'*64}
+    assert len(view['late_pins'])==len(names) and view['rank_map_pins'][libc]==node_hash
+    for changed in (dict(view,rank_map_pins={**pins,libc:master_hash}),dict(view,node_cache_sha256='0'*64)):
+        with pytest.raises(InputError,match='PILOT_KERNEL_NODE_CHANGED'):
+            rt.node_kernels(changed,edges,time.monotonic()+5)
+    with pytest.raises(InputError,match='PILOT_KERNEL_NODE_CHANGED'):
+        rt.node_kernels(view,{**edges,dl:[]},time.monotonic()+5)
+    with pytest.raises(InputError,match='MPI_NODE_NEEDED'):
+        rt.node_kernels(view,{**edges,dl:['libunapproved.so.1']},time.monotonic()+5)
+    monkeypatch.setattr(pilot.site,'pinned_dependency',lambda *a:dict(elf=dict(needed=[])))
+    with pytest.raises(InputError,match='PILOT_KERNEL_DEPENDENCY'):
+        propose()
     for fault in ('owner','hash','closure','alias','unknown','avx2','missing'):
         bad = deepcopy(report)
         target = bad['files'][names[1]]
@@ -336,7 +399,7 @@ def rejected(interrupted,monkeypatch):
         final_algorithm='DAV',iterations=27,elapsed_seconds='61893.381',final_iteration_energy_eV='-430.082895180',
         scf_delta_e='-0.50537E-06',scf_delta_eps='-0.19247E-06',magnetization=['8.0000'],
         outputs={name:inspect(path/name) for name in ('OUTCAR','OSZICAR','vasprun.xml')}))
-    monkeypatch.setattr(p.runtime,'propose_kernels',lambda r:dict(files={'synthetic':{}},excluded=[]))
+    monkeypatch.setattr(p.runtime,'propose_kernels',lambda view,report,**kw:dict(files={'synthetic':{}},excluded=[],node_provenance=kw))
     c.v9fence = field.fence_path(c.profile,recovery.LEG)
     c.recover = lambda op,**kw:recovery.run(SimpleNamespace(operation=op,**kw))
     return c
@@ -361,6 +424,10 @@ def test_locked_v8_rejection_and_scoped_successor(rejected,monkeypatch):
     science = c.recover('review')
     assert science['scientific_output_validity']=='VERIFIED' and science['execution_acceptance']=='REJECTED'
     assert science['final_scientific_acceptance']=='PENDING'
+    monkeypatch.setattr(c.rec,'SEALED_REVIEW',science['sha256'])
+    monkeypatch.setattr(c.pilot.science,'science_measurements',lambda *a:pytest.fail('review regenerated'))
+    review_path = Path(science['report'])
+    before[review_path] = inspect(review_path)
     key = c.recover('inventory')['inventory_sha256']
     assert predecessor.read_bytes()==sealed and science['predecessor_sha256']==sha256(sealed)
     assert not c.fake.calls
@@ -429,6 +496,20 @@ def test_inconsistent_v8_evidence_never_seals(rejected,monkeypatch,fault,code):
     with pytest.raises(InputError,match=code):
         c.recover('reconcile')
     assert not c.next_fence.with_suffix('.terminal').exists() and not c.v9fence.exists()
+
+
+@pytest.mark.parametrize('name', ['node-runtime.json','pilot-after.json','pilot-start.json','scientific-review.json'])
+def test_inventory_rejects_altered_sealed_records(rejected,monkeypatch,name):
+    c = rejected
+    monkeypatch.setattr(c.rec,'SEALED_PREDECESSOR',c.recover('reconcile')['sha256'])
+    monkeypatch.setattr(c.rec,'SEALED_REVIEW',c.recover('review')['sha256'])
+    path = (c.v9 if name=='scientific-review.json' else c.new)/name
+    path.write_bytes(path.read_bytes()+b' ')
+    monkeypatch.setattr(c.pilot.runtime,'replay',lambda *a:pytest.fail('replayed modified evidence'))
+    with pytest.raises(InputError,match='RECOVERY_OUTPUT_REVIEW' if name=='scientific-review.json' else 'SOURCE_CHANGED'):
+        c.recover('inventory')
+    assert not (c.v9/'mkl-inventory.json').exists() and not c.v9fence.exists()
+    assert not list(c.v9.glob('output-review-*'))
 
 
 def test_offline_parser_issue_blocks_proposal(rejected,monkeypatch):

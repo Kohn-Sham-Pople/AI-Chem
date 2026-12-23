@@ -27,6 +27,7 @@ from ai_chem_input.submission.identity import derive_bundle_key
 
 JOB = '40058'
 SEALED_PREDECESSOR = 'e6930204042317257cf70ed0d8d63c4d764ece7249a67c70492f5ffc86f72a98'
+SEALED_REVIEW = '8dbf2430359904114989bcaa9e9767ad0d4de3c6d63ec546f7284ba8cd169081'
 LEG = field.PILOT_RECOVERY_LEG
 ROOT = node.ROOT.with_name(LEG)
 ISSUE = 'MPI_UNKNOWN_MAPPING:'+site.MKL+runtime.AVX2
@@ -184,10 +185,17 @@ def review_outputs(result,plan,species,*,publish):
     data = dict(job=JOB,predecessor_sha256=digest(result),execution_acceptance='REJECTED',
                 final_scientific_acceptance='PENDING',normal_termination='NOT_ESTABLISHED',
                 historical_avx2_identity='UNVERIFIED',files=result['files'],**site.STRICT)
+    path = ROOT/'scientific-review.json'
     try:
         joined = read_small(retry.ROOT/'joined.log',128*1024*1024)
         require(sha256(joined)==result['artifacts']['joined.log']['sha256'],'RECOVERY_JOINED_CHANGED')
-        measures = pilot.science.science_measurements(cwd,plan,species,joined)
+        if publish:
+            measures = pilot.science.science_measurements(cwd,plan,species,joined)
+        else:
+            # Inventory and later policy checks consume only the sealed review.
+            raw = read_small(path,node.LIMIT)
+            require(sha256(raw)==SEALED_REVIEW,'RECOVERY_OUTPUT_REVIEW')
+            measures = loads(raw)['measurements']
         require(measures['final_algorithm']=='DAV' and measures['iterations']==27 and Decimal(measures['elapsed_seconds'])==Decimal('61893.381')
                 and Decimal(measures['final_iteration_energy_eV'])==Decimal('-430.082895180')
                 and Decimal(measures['scf_delta_e'])==Decimal('-0.50537E-06')
@@ -196,17 +204,41 @@ def review_outputs(result,plan,species,*,publish):
         require(all(pin==result['files'][name] for name,pin in measures['outputs'].items())
                 and output_files(cwd)==result['files'],'RECOVERY_OUTPUT_CHANGED')
     except (InputError,OSError,ValueError,InvalidOperation,KeyError,TypeError) as exc:
+        if not publish:
+            raise
         directory = Path(tempfile.mkdtemp(prefix='output-review-',dir=ROOT))
         pilot.immutable(directory/'incompatibility.json',dict(data,scientific_output_validity='UNRESOLVED',
                         issue=str(exc),kind=type(exc).__name__))
         raise
     data.update(scientific_output_validity='VERIFIED',measurements=measures,
                 use='Provisional comparison only. No independent scientific acceptance.')
-    path = ROOT/'scientific-review.json'
     if publish:
         pilot.immutable(path,data)
     require(read_small(path,node.LIMIT)==canonical(data),'RECOVERY_OUTPUT_REVIEW')
     return data
+
+
+def kernel_inventory(r,result):
+    """Authenticate the retained v8 runtime before using any node dependency."""
+    require(digest(result)==SEALED_PREDECESSOR and result['job']==JOB and r['version']==8
+            and result['release_sha256']==digest(r)==node.V8_RELEASE and r['token']==node.V8_TOKEN
+            and node.release_root(r)==retry.ROOT,'RECOVERY_V8')
+    pins = result['artifacts']
+    names = (*node.ARTIFACTS,'mpi-release.json')
+    for name in names:
+        inspect(retry.ROOT/name,expected=pins[name])
+    trace,_,scope,trace_hash = pilot.trace_context(r,JOB)
+    require(trace_hash==result['trace_sha256']==node.V8_TRACE,'RECOVERY_TRACE')
+    raw = read_small(retry.ROOT/'node-runtime.json',node.LIMIT)
+    require(sha256(raw)==pins['node-runtime.json']['sha256'],'RECOVERY_NODE_RUNTIME')
+    report = loads(raw)
+    view = pilot.runtime_checks(r,trace,scope,report=report)
+    require(digest(view['rank_map_pins'])==result['node_pins_sha256']==r['predecessor_node_pins_sha256'],
+            'RECOVERY_MAP_SCOPE')
+    for name in names:
+        inspect(retry.ROOT/name,expected=pins[name])
+    return runtime.propose_kernels(view,report,predecessor_sha256=SEALED_PREDECESSOR,
+                                   report_sha256=sha256(raw))
 
 
 def offline(profile,source,plan,species,operation):
@@ -222,11 +254,12 @@ def offline(profile,source,plan,species,operation):
     data = review_outputs(result,plan,species,publish=operation=='review')
     if operation=='review':
         return dict(data,report=str(ROOT/'scientific-review.json'),sha256=digest(data))
-    policy = runtime.propose_kernels(r)
+    policy = kernel_inventory(r,result)
     path = ROOT/'mkl-inventory.json'
     pilot.immutable(path,policy)
     return dict(inventory_file=str(path),inventory_sha256=digest(policy),candidates=sorted(policy['files']),
-                excluded=policy['excluded'],node_measurement='REQUIRED',approval='PENDING',**site.STRICT)
+                excluded=policy['excluded'],node_provenance=policy['node_provenance'],
+                node_measurement='REQUIRED',approval='PENDING',**site.STRICT)
 
 
 def run(args):
@@ -264,7 +297,7 @@ def run(args):
         science = review_outputs(result,plan,species,publish=False)
         inventory = loads(read_small(ROOT/'mkl-inventory.json',node.LIMIT))
         if not collect:
-            require(args.inventory_sha256==digest(inventory) and runtime.propose_kernels(previous)==inventory,
+            require(args.inventory_sha256==digest(inventory) and kernel_inventory(previous,result)==inventory,
                     'RECOVERY_KERNEL_REVIEW')
             pilot.available(profile,plan,source,root=ROOT,leg=LEG)
         create = op=='propose' and not os.path.lexists(ROOT/'intent.draft.json')
