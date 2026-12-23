@@ -92,7 +92,7 @@ def proof(profile,field,kind,*,for_reconciliation=False):
     return value
 
 
-def execution_report(bundle,profile):
+def analyze_script(bundle,profile):
     """Conservative potential differences, not a shell interpreter or site proof."""
     data=read_small(Path(bundle.path)/'run.sh'); directives=[]; source={}; blockers=[]; changes=set()
     try: text=data.decode('utf-8')
@@ -145,6 +145,12 @@ def execution_report(bundle,profile):
     m=loads(bundle.manifest_json)
     report=dict(script_sha256=m['generated_files']['run.sh']['sha256'],command_policy_sha256=command_policy(profile,bundle),
                 client_env_sha256=digest('client-env-v1',client_env(profile)),changes=sorted(changes),directives=directives,blockers=blockers)
+    return report
+
+
+def execution_report(bundle,profile):
+    report=analyze_script(bundle,profile)
+    changes=set(report['changes'])
     try:
         evidence=proof(profile,'effective_execution_evidence','effective_execution')
         require(all(evidence[k]==report[k] for k in ('script_sha256','command_policy_sha256','client_env_sha256')),'EXECUTION_EVIDENCE_MISMATCH',exit_code=4)
@@ -178,7 +184,7 @@ def live_gates(plan):
     return verify_live_proofs(plan,p)
 
 
-def verify_live_proofs(plan,p):
+def verify_live_authorization(p):
     # Called after the normal field guard or the locked, evidence-bound
     # reconciliation of every historical field leg in the node134 pilot.
     verify_runtime_identity(p)
@@ -190,9 +196,14 @@ def verify_live_proofs(plan,p):
     dialect=proof(p,'dialect_evidence','dialect')
     authorization=proof(p,'live_authorization','live_authorization')
     require(authorization['profile_sha256']==profile_authorization_hash(p),'LIVE_AUTHORIZATION_UNVERIFIED',exit_code=4)
+    return dialect['ar_detail_policy']
+
+
+def verify_live_proofs(plan,p):
+    ar_policy=verify_live_authorization(p)
     report=execution_report(plan.bundle,p)
     require(not report['blockers'],report['blockers'][0] if report['blockers'] else 'EXECUTION_EQUIVALENCE_UNVERIFIED',exit_code=4)
-    return dialect['ar_detail_policy']
+    return ar_policy
 
 
 def check_profile_reference(request, profile):

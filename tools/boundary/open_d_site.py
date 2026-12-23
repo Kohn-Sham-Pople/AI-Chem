@@ -926,7 +926,7 @@ def rank_evidence(plan, review, captures, token, *, node_map_pins=None):
                 independent_termination='SEPARATE_WAIT_RECEIPTS_REQUIRED',**STRICT)
 
 
-def reconcile(profile,root,*,recovery=False,collect=False,cwd_recovery=False,runtime_recovery=False,search_recovery=False,rank_recovery=False,pilot=False):
+def reconcile(profile,root,*,recovery=False,collect=False,cwd_recovery=False,runtime_recovery=False,search_recovery=False,rank_recovery=False,pilot=False,retry=False,after_40058=False):
     """Caller holds the shared lock. A terminal scheduler job retains its acceptance decision."""
     from ai_chem_input.paths import private_dir
     from ai_chem_input.submission import field
@@ -936,7 +936,7 @@ def reconcile(profile,root,*,recovery=False,collect=False,cwd_recovery=False,run
     for enabled,leg in ((recovery,field.MPI_RECOVERY_LEG),(cwd_recovery,field.MPI_CWD_RECOVERY_LEG),
                         (runtime_recovery,field.MPI_RUNTIME_RECOVERY_LEG),(search_recovery,field.MPI_SEARCH_RECOVERY_LEG),
                         (rank_recovery,field.MPI_RANK_RECOVERY_LEG),
-                        (pilot,field.PILOT_LEG)):
+                        (pilot,field.PILOT_LEG),(retry,field.PILOT_RETRY_LEG),(after_40058,field.PILOT_RECOVERY_LEG)):
         if enabled:
             prior_mpi_legs.add(active_leg)
             active_leg = leg
@@ -949,9 +949,10 @@ def reconcile(profile,root,*,recovery=False,collect=False,cwd_recovery=False,run
             field.guard_field_leg(profile,other)
     private_dir(root)
     audit = Path(tempfile.mkdtemp(prefix='plan-review-',dir=root))
+    history_dir = private_dir(audit/'historical') if pilot else audit
     diag.check_inventory_defaults(diag.qstat_defaults(profile))
     owner = profile['expected_owner']['name']
-    listing = diag.query(profile,audit,'qstat',['-xml','-s','a','-u',owner],'active')
+    listing = diag.query(profile,history_dir,'qstat',['-xml','-s','a','-u',owner],'active')
     history = {}
     for job,prior_leg in zip(JOBS,legs):
         old_fence = read_small(field.fence_path(profile,prior_leg))
@@ -961,9 +962,9 @@ def reconcile(profile,root,*,recovery=False,collect=False,cwd_recovery=False,run
         require(read_small(previous/(prior_leg+'.id')).decode() == job and
                 read_small(previous/(prior_leg+'.qsub.stdout')).strip() == job.encode(),'OPEN_D_HISTORICAL_ID')
         diag.verify_listing(listing,job,token,owner)
-        detail = diag.query(profile,audit,'qstat',['-j',job],'detail-'+job)
+        detail = diag.query(profile,history_dir,'qstat',['-j',job],'detail-'+job)
         diag.verify_missing_detail(detail,job)
-        acct = diag.query(profile,audit,'qacct',['-j',job],'qacct-'+job)
+        acct = diag.query(profile,history_dir,'qacct',['-j',job],'qacct-'+job)
         account = diag.accounting(acct,profile,job,token)
         require(re.fullmatch(r'[0-9]{1,3}',account['failed']) and re.fullmatch(r'[0-9]{1,3}',account['exit_status']),
                 'FIELD_ACCOUNTING_STATUS')

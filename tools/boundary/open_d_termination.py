@@ -204,16 +204,323 @@ def main():
 
 
 # Production analysis runs only on local, sealed files. No text from POTCAR is exported.
-def science_measurements(root,plan,species_hint):
+PREC_NAMES = {v.lower():v for v in ('Low','Medium','High','Normal','Accurate','Single')}
+
+
+def output_equal(name,requested,observed):
+    """VASP print conventions belong here, outside the input/protocol validator."""
+    from ai_chem_input.incar import number
+    from ai_chem_input.validators import semantic_equal
+
+    if name in ('EMIN','EMAX','PSTRESS','IVDW'):
+        return number(requested)==number(observed)
+    if name in ('LVDW','LUSE_VDW'):
+        from ai_chem_input.incar import boolean
+        return boolean(requested)==boolean(observed)
+    if name=='PREC':
+        return requested.lower() in PREC_NAMES and requested.lower()==observed.lower()
+    return semantic_equal(name,requested,observed)
+
+
+def outcar_version(text,xml_version):
+    """Read a single VASP header. Build metadata is separate from the version identifier."""
+    import pilot_xml
+
+    headers = re.finditer(r'^[ \t]*vasp\.[^\n]*',text,re.M|re.I)
+    header = next(headers,None)
+    require(header and next(headers,None) is None,'PILOT_OUTCAR_VERSION')
+    line = header[0].strip()
+    match = re.fullmatch(r'(?i:vasp)\.(\S+)(?:[ \t]+\(build[ \t]+[A-Za-z]{3}[ \t]+[0-9]{1,2}'
+                         r'[ \t]+[0-9]{4}[ \t]+[0-9]{2}:[0-9]{2}:[0-9]{2}\)[ \t]+complex)?',line)
+    require(match and match[1] in pilot_xml.VASP_VERSIONS,'PILOT_OUTCAR_VERSION')
+    require(match[1]==xml_version,'PILOT_VERSION_MISMATCH')
+    return line
+
+
+def precision_review(requested,data,text):
+    """Compare each effective scalar with the full INCAR setting after both version checks."""
+    import pilot_xml
+
+    echo = data['incar'].get('PREC')
+    require(echo is not None and output_equal('PREC',requested,echo.strip()),'PILOT_INCAR_ECHO','PREC')
+    expected = PREC_NAMES[requested.lower()]
+
+    def effective(raw,code):
+        token = raw.strip()
+        # Only the effective XML and OUTCAR fields use this six-character spelling.
+        if token=='accura' and data['version'] in pilot_xml.VASP_VERSIONS:
+            normalized = 'Accurate'
+        else:
+            normalized = PREC_NAMES.get(token.lower())
+        require(normalized==expected,code,'PREC')
+        return dict(raw=raw,normalized=normalized)
+
+    parameters = [effective(v,'PILOT_EFFECTIVE_METHOD') for v in data['effective'].get('PREC',[])]
+    require(parameters,'PILOT_EFFECTIVE_METHOD','PREC')
+    outcar = []
+    for row in re.finditer(r'^[ \t]*PREC\b[^\n]*',text,re.I|re.M):
+        # The legacy legend lists other modes. Only the assignment supplies the value.
+        match = re.fullmatch(r'PREC[ \t]*=[ \t]*([A-Za-z]+)(?:[ \t]+(?:precision of the calculation|'
+                             r'normal[ \t]+or[ \t]+accurate[ \t]*\([ \t]*medium[ \t]*,[ \t]*high'
+                             r'[ \t]+low[ \t]+for[ \t]+compatibility[ \t]*\)))?',
+                             row[0].strip(),re.I|re.ASCII)
+        require(match and len(outcar)<1024,'PILOT_OUTCAR_PREC_FORMAT')
+        outcar.append(effective(match[1],'PILOT_OUTCAR_METHOD'))
+    require(outcar,'PILOT_OUTCAR_PREC_MISSING')
+    return dict(incar=dict(raw=requested,normalized=expected),xml_incar=dict(raw=echo,normalized=expected),
+                xml_parameters=parameters,outcar=outcar)
+
+
+# Require one complete distribution from a single output. Cross-check every
+# repeated or partial report in either source against the same 32-rank layout.
+DISTRIBUTION = dict(total_ranks=32,ranks_per_kpoint=32,kpoint_groups=1,ranks_per_band=8,band_groups=4)
+DISTRIBUTION_LINES = (
+    (r'running[ \t]+on\b',r'running\s+on\s+(\d+)\s+total\s+cores?',('total_ranks',)),
+    (r'distrk\b',r'distrk[ \t]*:\s*each\s+k-point\s+on\s+(\d+)\s+cores?\s*,\s*(\d+)\s+groups?',
+     ('ranks_per_kpoint','kpoint_groups')),
+    (r'distr\b',r'distr[ \t]*:\s*one\s+band\s+on\s+(?:NCORES_PER_BAND[ \t]*=[ \t]*)?'
+     r'(\d+)\s+cores?\s*,\s*(\d+)\s+groups?',
+     ('ranks_per_band','band_groups')),
+)
+
+
+def parallel_review(tags,data,outputs):
+    from ai_chem_input.incar import number
+    import pilot_xml
+
+    seen = {}
+    assignments = {}
+    keys_pattern = '|'.join(sorted(pilot_xml.PARALLEL))
+    assignment = re.compile(r'\b('+keys_pattern+r')[ \t]*=[ \t]*([^ \t,;\r\n]*)',re.I)
+    parameter_line = re.compile(r'^[ \t]*(?:'+keys_pattern+r')[ \t]*=[^\n]*',re.I|re.M)
+    for source,text in outputs.items():
+        observed = {}
+        # Match actual distribution headers and parameter assignments, not
+        # boxed VASP tuning advice containing examples such as NCORE = 2.
+        # A misspelled header must not disappear behind a second valid source.
+        for row in re.finditer(r'^[ \t]*(distr\w*)[ \t]*:[ \t]*(?:one[ \t]+band|each[ \t]+k-point)\b',
+                               text,re.M|re.I):
+            require(row[1].lower() in ('distr','distrk'),'PILOT_DISTRIBUTION_FORMAT',source)
+        for header,pattern,keys in DISTRIBUTION_LINES:
+            for row in re.finditer(r'^[ \t]*(?:'+header+r')[^\n]*',text,re.M|re.I):
+                match = re.fullmatch(pattern,row[0].strip(),re.I)
+                require(match,'PILOT_DISTRIBUTION_FORMAT',source+'/'+keys[0])
+                for key,value in zip(keys,match.groups()):
+                    require(number(value)==DISTRIBUTION[key],'PILOT_DISTRIBUTION',source+'/'+key)
+                    observed[key] = int(value)
+        if observed:
+            seen[source] = observed
+        for line in parameter_line.finditer(text):
+            for row in assignment.finditer(line[0]):
+                key = row[1].upper()
+                prior = assignments.setdefault(source,{}).setdefault(key,row[2])
+                require(number(prior)==number(row[2]),'PILOT_PARALLEL_CONFLICT',source+'/'+key)
+    complete = [source for source,layout in seen.items() if layout==DISTRIBUTION]
+    require(complete,'PILOT_DISTRIBUTION_MISSING')
+    layout = seen[complete[0]]
+    expected = dict(NPAR=layout['band_groups'],NCORE=layout['ranks_per_band'],KPAR=layout['kpoint_groups'],
+                    NCORES_PER_BAND=layout['ranks_per_band'],NCORES_PER_KPOINT=layout['ranks_per_kpoint'])
+    require(expected['NPAR']*expected['NCORE']==layout['ranks_per_kpoint'] and
+            layout['ranks_per_kpoint']*expected['KPAR']==layout['total_ranks'],'PILOT_PARALLEL_LAYOUT')
+    sources = {'INCAR':tags,'xml_incar':data['incar'],**assignments}
+    for source,values in sources.items():
+        for key in values.keys() & pilot_xml.PARALLEL:
+            require(number(values[key])==expected[key],'PILOT_PARALLEL_CONFLICT',source+'/'+key)
+    for key in data['effective'].keys() & pilot_xml.PARALLEL:
+        require(all(number(v)==expected[key] for v in data['effective'][key]),
+                'PILOT_PARALLEL_CONFLICT','xml_parameters/'+key)
+    return dict(npar_verification='EFFECTIVE_RUNTIME',npar_xml_incar=data['incar'].get('NPAR'),
+                distribution=seen,complete_sources=complete,assignments=assignments,
+                npar=expected['NPAR'],ncore=expected['NCORE'],kpar=expected['KPAR'])
+
+
+def final_outcar_energy(text,step):
+    """Use the last electronic iteration and its repeated static summary only."""
+    import pilot_xml
+
+    start = 0
+    for marker in re.finditer(r'^[ \t-]*Iteration[ \t]+(\d+)\([ \t]*(\d+)\)',text,re.M):
+        start = marker.end()
+        iteration = (int(marker[1]),int(marker[2]))
+    if start:
+        require(iteration==(1,step),'PILOT_OUTCAR_ITERATION')
+    lines = re.compile(r'^[ \t]*(?:(?:entropy[ \t]+T\*S[ \t]+)?EENTRO\b|free[ \t]+energy[ \t]+TOTEN\b|'
+                       r'energy[ \t]+without[ \t]+entropy\b|energy[ \t]*\(sigma)[^\n]*',re.M|re.I)
+    fields = dict(entropy=[],free=[],without_entropy=[],zero=[])
+    for row in lines.finditer(text,start):
+        line = ' '.join(row[0].split())
+        match = re.fullmatch(r'(?:entropy T\*S )?EENTRO *= *(\S+)(?: eV)?',line,re.I)
+        if match:
+            fields['entropy'].append(match[1])
+            continue
+        match = re.fullmatch(r'free energy TOTEN *= *(\S+)(?: eV)?',line,re.I)
+        if match:
+            fields['free'].append(match[1])
+            continue
+        match = re.fullmatch(r'(?:energy without entropy *= *(\S+)(?: eV)? *)?'
+                             r'(?:energy *\(sigma *-> *0\) *= *(\S+)(?: eV)?)?',line,re.I)
+        require(match,'PILOT_OUTCAR_ENERGY_FORMAT')
+        if match[1]:
+            fields['without_entropy'].append(match[1])
+        if match[2]:
+            fields['zero'].append(match[2])
+    require(len(fields['entropy'])==1 and len(fields['free'])==len(fields['without_entropy'])
+            ==len(fields['zero']) and fields['free'],'PILOT_OUTCAR_ENERGY')
+    for values in fields.values():
+        pilot_xml.consistent('PILOT_OUTCAR_ENERGY',*values)
+    return fields
+
+
+def outcar_method(text):
+    """Collect repeated assignments, including controls after other fields."""
+    import pilot_xml
+
+    keys = '|'.join(sorted(pilot_xml.ENERGY_METHOD))
+    fields = {}
+    # Only parameter rows can supply effective settings. In particular, a
+    # quoted example in a VASP warning cannot supply a missing LUSE_VDW.
+    rows = re.compile(r'^[ \t]*(?:(?:'+keys+r')\b|[A-Za-z]\w*[ \t]*=)[^\n]*',re.M|re.I)
+    assignment = re.compile(r'\b('+keys+r')\b[ \t]*([=:])[ \t]*([^ \t,;\r\n]*)',re.I)
+    for row in rows.finditer(text):
+        require(re.match(r'[ \t]*\w+[ \t]*=',row[0]),'PILOT_ENERGY_METHOD_FORMAT')
+        for item in assignment.finditer(row[0]):
+            key = item[1].upper()
+            require(item[2]=='=' and item[3] and len(fields.get(key,[]))<1024,'PILOT_ENERGY_METHOD_FORMAT',key)
+            fields.setdefault(key,[]).append(item[3])
+    return fields
+
+
+def dispersion_review(tags,data,text,outcar):
+    """A missing switch cannot override a positive flag or a measured correction."""
+    from ai_chem_input.incar import boolean, number
+    import pilot_xml
+
+    for key in ('IVDW','LVDW','LUSE_VDW'):
+        values = data['effective'].get(key,[])+outcar.get(key,[])
+        values.extend(src[key] for src in (tags,data['incar']) if key in src)
+        for value in values:
+            disabled = re.fullmatch(r'[+-]?0+',value) if key=='IVDW' else not boolean(value)
+            require(disabled,'PILOT_ENERGY_METHOD',key)
+
+    records = []
+    def record(source,key,value):
+        require(len(records)<1024 and number(value)==0,'PILOT_DISPERSION_ENERGY',source+'/'+key)
+        records.append(dict(source=source,field=key,raw=value))
+
+    blocks = [('incar',tags),('xml_incar',data['incar']),('calculation',data['energies'])]
+    blocks.extend(('scstep/'+str(i),step) for i,step in enumerate(data['steps'],1))
+    for source,block in blocks:
+        for key,value in block.items():
+            if key.upper() in pilot_xml.DISPERSION_ENERGY:
+                record(source,key,value)
+    for key in sorted(pilot_xml.DISPERSION_ENERGY):
+        for value in data['effective'].get(key,[]):
+            record('xml_parameters',key,value)
+    names = '|'.join(sorted(pilot_xml.DISPERSION_ENERGY))
+    for row in re.finditer(r'\b('+names+r'|(?:dispersion|vdW)[ \t]+energy)\b[^\n]*',text,re.I):
+        value = re.fullmatch(r'[ \t]*(?:\([^()\n]*\)[ \t]*)?[=:][ \t]*(\S+)(?:[ \t]+eV)?[ \t\r]*',
+                             row[0][len(row[1]):],re.I)
+        require(value,'PILOT_DISPERSION_ENERGY_FORMAT',row[1])
+        record('OUTCAR',row[1],value[1])
+    return records
+
+
+def legacy_method(tags,data,outcar,plan):
+    """Resolve only IVDW by default, after checking the other effective controls."""
+    from ai_chem_input.incar import boolean, number
+    import pilot_xml
+
+    expected = dict(ISMEAR=-5,SIGMA=number('0.2'),PSTRESS=0,LUSE_VDW=False)
+    missing = [key for key in expected if not (data['effective'].get(key) or outcar.get(key))]
+    require(not missing,'PILOT_ENERGY_METHOD_MISSING',','.join(missing))
+    for key,wanted in expected.items():
+        values = data['effective'].get(key,[])+outcar.get(key,[])
+        values.extend(src[key] for src in (tags,data['incar']) if key in src)
+        parse = boolean if key=='LUSE_VDW' else number
+        require(all(parse(v)==wanted for v in values),'PILOT_ENERGY_METHOD',key)
+
+    raw = {key:dict(incar=tags.get(key),xml_incar=data['incar'].get(key),
+                    xml_parameters=data['effective'].get(key,[]),outcar=outcar.get(key,[]))
+           for key in ('IVDW','LVDW','LUSE_VDW')}
+    ivdw = raw['IVDW']
+    resolution = dict(value=0,raw=raw)
+    if ivdw['xml_parameters'] or ivdw['outcar']:
+        resolution['source'] = 'OBSERVED'
+    else:
+        # The XML echo alone cannot exclude an explicit setting. The caller
+        # checks the parsed bytes against both the candidate pin and protocol.
+        require(ivdw['incar'] is None and ivdw['xml_incar'] is None,'PILOT_ENERGY_METHOD_MISSING','IVDW')
+        identity = plan.get('identity',{})
+        require(data['version'] in ('5.4.4','5.4.4.18Apr17-6-g9f103f2a35') and
+                plan.get('mode')==MODE and identity.get('calculation_id')=='ac13_d_fm01'
+                and identity.get('stage_id')=='s01_e6','PILOT_IVDW_DEFAULT_SCOPE')
+        resolution.update(source='DOCUMENTED_DEFAULT',basis=dict(
+            reference='https://vasp.at/wiki/IVDW',version=data['version'],
+            incar_sha256=plan['inputs']['INCAR']['sha256'],protocol_matches_incar=True,
+            rule='IVDW omitted, no enabled LVDW, effective LUSE_VDW false and no conflicting dispersion energy'))
+    return dict(xml_parameters={k:v for k,v in data['effective'].items() if k in pilot_xml.ENERGY_METHOD},
+                outcar=outcar,ivdw=resolution)
+
+
+def energy_review(tags,data,text,final,summary,plan):
+    """Resolve physical fields only after checking the converged independent prints."""
+    from ai_chem_input.incar import number
+    import pilot_xml
+
+    calc,scf = data['energies'],data['steps'][-1]
+    out = final_outcar_energy(text,len(data['steps']))
+    free = [calc['e_fr_energy'],scf['e_fr_energy'],summary[1],final[2],*out['free']]
+    zero = [scf['e_0_energy'],summary[2],*out['zero']]
+    without = [scf['e_wo_entrp'],*out['without_entropy']]
+    pilot_xml.consistent('PILOT_TOTAL_ENERGY',*free)
+    pilot_xml.consistent('PILOT_ZERO_ENERGY',*zero)
+    pilot_xml.consistent('PILOT_WITHOUT_ENTROPY',*without)
+    require('eentropy' in scf,'PILOT_ENTROPY_MISSING')
+    entropy = [scf['eentropy'],*out['entropy']]
+    if 'eentropy' in calc:
+        entropy.append(calc['eentropy'])
+    pilot_xml.consistent('PILOT_ENTROPY',*entropy)
+
+    outcar = outcar_method(text)
+    dispersion = dispersion_review(tags,data,text,outcar)
+    rule = dict(name='XML_NAMED_FIELDS',version=data['version'])
+    if number(calc['e_0_energy'])==0 and number(scf['e_0_energy'])!=0:
+        # VASP forum p=19242. Only the observed zero-entropy tetrahedron
+        # case is supported. Do not extrapolate a different smearing method.
+        require(data['version'] in pilot_xml.VASP_VERSIONS and final[0].lstrip().startswith('DAV:'),
+                'PILOT_LEGACY_SCOPE')
+        method = legacy_method(tags,data,outcar,plan)
+        require(all(number(v)==0 for v in entropy),'PILOT_LEGACY_ENTROPY')
+        require(all(number(v)!=0 for v in zero+without+free),'PILOT_LEGACY_AMBIGUOUS')
+        pilot_xml.consistent('PILOT_LEGACY_ENERGY',calc['e_wo_entrp'],*zero,*without,*free)
+        rule = dict(name='VASP_544_STATIC_ZERO_ENTROPY',version=data['version'],method=method,
+                    calculation_fields=dict(e_fr_energy='free',e_wo_entrp='zero',e_0_energy='entropy'))
+    else:
+        pilot_xml.consistent('PILOT_ZERO_ENERGY',calc['e_0_energy'],*zero)
+        pilot_xml.consistent('PILOT_WITHOUT_ENTROPY',calc['e_wo_entrp'],*without)
+
+    rule['dispersion_energy_records'] = dispersion
+    return dict(energy_interpretation=rule,xml_calculation_eV=calc,final_scf_eV=scf,
+                energies_eV={k:scf[k] for k in pilot_xml.REQUIRED},
+                printed_energies_eV=dict(outcar=out['free'][-1],outcar_records=out,
+                                         oszicar_free=summary[1],oszicar_zero=summary[2]))
+
+
+def science_measurements(root,plan,species_hint,joined=None):
     from ai_chem_input.incar import array, boolean, number, parse_incar
     from ai_chem_input.poscar import parse_poscar
-    from ai_chem_input.validators import semantic_equal
-    import xml.etree.ElementTree as ET
+    import pilot_xml
 
+    runtime = {}
+    if joined is not None:
+        runtime['joined.log'] = joined.decode('ascii','replace')
+        reject_fatal(runtime['joined.log'])
     root = safe_path(root)
     for name,pin_data in plan['inputs'].items():
         inspect(root/name,expected=pin_data)
-    tags = parse_incar(read_small(root/'INCAR')).tags
+    incar = read_small(root/'INCAR')
+    require(plan['inputs'].get('INCAR',{}).get('sha256')==sha256(incar),'PILOT_INCAR_PIN')
+    tags = parse_incar(incar).tags
     require(tags == plan['protocol_incar'] and number(tags['EDIFF']) == number('1E-06')
             and number(tags.get('NSW','0')) == 0 and number(tags.get('IBRION','-1')) == -1,
             'PILOT_METHOD')
@@ -225,76 +532,72 @@ def science_measurements(root,plan,species_hint):
     dimensions = 3 if noncollinear else 1
     require(len(array(tags['MAGMOM'])) == len(atoms)*dimensions,'PILOT_MAGMOM')
     xml = root/'vasprun.xml'
-    xml_pin,issue = inspect_vasprun(xml)
-    require(not issue,issue or 'PILOT_XML')
-    # Bound the in-memory parse. An oversized file stays unresolved.
-    raw = read_small(xml,256*1024*1024)
-    require(sha256(raw) == xml_pin['sha256'] and b'<!DOCTYPE' not in raw,'PILOT_XML_CHANGED')
-    tree = ET.fromstring(raw)
-    require(tree.findtext("./generator/i[@name='version']",'').strip() == '5.4.4','PILOT_VERSION')
-    species = [tuple((c.text or '').strip() for c in rc.findall('c'))
-               for rc in tree.findall("./atominfo/array[@name='atoms']/set/rc")]
-    require(species == expected,'PILOT_SPECIES')
-    echoes = {}
-    for elem in tree.findall('./incar/*'):
-        name = elem.get('name','').strip().upper()
-        require(name and name not in echoes,'PILOT_INCAR_DUPLICATE')
-        echoes[name] = (elem.text or '').strip()
+    data = pilot_xml.parse(xml)
+    xml_pin = data['pin']
+    require(data['species'] == expected,'PILOT_SPECIES')
+    echoes = data['incar']
     for name,value in tags.items():
-        if name != 'SYSTEM':
-            require(name in echoes and semantic_equal(name,value,echoes[name]),'PILOT_INCAR_ECHO',name)
-    for name in ('EDIFF','ISPIN','LSORBIT','LNONCOLLINEAR','LDAU','LDAUTYPE','ENCUT','NSW'):
-        entries = tree.findall("./parameters//*[@name='%s']"%name)
-        if name == 'EDIFF':
-            require(entries,'PILOT_EFFECTIVE_EDIFF')
-        for elem in entries:
-            if name in tags:
-                require(semantic_equal(name,tags[name],elem.text.strip()),'PILOT_EFFECTIVE_METHOD',name)
-    calculations = tree.findall('calculation')
-    require(len(calculations) == 1,'PILOT_STATIC')
-    calc = calculations[0]
-    energies = {}
-    for elem in calc.findall('./energy/i'):
-        require(elem.get('name') not in energies,'PILOT_DUPLICATE_ENERGY')
-        energies[elem.get('name')] = str(number(elem.text.strip()))
-    require({'e_fr_energy','e_0_energy','e_wo_entrp'} <= energies.keys(),'PILOT_ENERGY')
-    for elem in calc.findall('./scstep/energy/i'):
-        number(elem.text.strip())
-    forces = [v.text.split() for v in calc.findall("./varray[@name='forces']/v")]
+        if name=='NPAR' and name not in echoes:
+            continue  # Mandatory runtime verification below, even if an echo exists.
+        if name not in ('SYSTEM','PREC'):  # PREC requires a three-source review below.
+            require(name in echoes and output_equal(name,value,echoes[name]),'PILOT_INCAR_ECHO',name)
+    require(data['effective'].get('EDIFF'),'PILOT_EFFECTIVE_EDIFF')
+    for name,values in data['effective'].items():
+        if name in tags and name!='PREC':
+            require(all(output_equal(name,tags[name],v) for v in values),'PILOT_EFFECTIVE_METHOD',name)
+    forces = data['forces']
     require(len(forces) == len(atoms) and all(len(row)==3 for row in forces),'PILOT_FORCES')
     force_max = max(abs(number(v)) for row in forces for v in row)
     out = read_small(root/'OUTCAR',256*1024*1024)
     osz = read_small(root/'OSZICAR',32*1024*1024)
     text = out.decode('ascii','replace')
+    evidence = dict(xml_generator=data['generator'],outcar_header=outcar_version(text,data['version']))
+    if 'PREC' in tags or 'PREC' in echoes or 'PREC' in data['effective']:
+        require('PREC' in tags,'PILOT_METHOD','PREC')
+        evidence['prec'] = precision_review(tags['PREC'],data,text)
+    if data['lasph']:
+        values = re.findall(r'^[ \t]*LASPH[ \t]*=[ \t]*([^ \t,;\r\n]*)',text,re.I|re.M)
+        logical = data['lasph'][0]['logical']
+        require(all(boolean(v)==logical for v in values+data['effective'].get('LASPH',[])),
+                'PILOT_LASPH_CONFLICT')
+        evidence['lasph'] = dict(count=len(data['lasph']),records=data['lasph'],outcar=values)
+    if 'NPAR' in tags:
+        evidence['parallelization'] = parallel_review(tags,data,{'OUTCAR':text,**runtime})
+        if joined is not None:
+            evidence['joined_sha256'] = sha256(joined)
     steps = osz.decode('ascii','replace').strip().splitlines()
     reject_fatal(text+'\n'+'\n'.join(steps))
-    require(re.search(r'\bvasp\.5\.4\.4\b',text,re.I) and
-            re.search(r'\bNIONS\s*=\s*'+str(len(atoms))+r'\b',text) and
+    require(re.search(r'\bNIONS\s*=\s*'+str(len(atoms))+r'\b',text) and
             'General timing and accounting' in text,'PILOT_OUTCAR')
     elapsed = re.findall(r'Elapsed time \(sec\):\s*(\S+)',text)
     require(len(elapsed)==1 and number(elapsed[0]) > 0,'PILOT_ELAPSED')
-    totals = re.findall(r'free\s+energy\s+TOTEN\s*=\s*(\S+)',text)
-    require(totals and number(totals[-1]) == number(energies['e_fr_energy']),'PILOT_TOTAL_ENERGY')
     require(re.search(r'aborting loop because EDIFF is reached',text,re.I)
             and len(steps)>=2 and re.match(r'^\s*1\s+F=',steps[-1]),'PILOT_SCF')
     final = re.fullmatch(r'\s*[A-Z0-9_-]+:\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+.*',steps[-2])
-    require(final and int(final[1]) == len(calc.findall('scstep')) > 0
+    iterations = re.findall(r'^\s*[A-Z0-9_-]+:\s+(\d+)\s+',osz.decode('ascii','replace'),re.M)
+    require(list(map(int,iterations))==list(range(1,len(data['steps'])+1)),'PILOT_SCF_SEQUENCE')
+    require(final and int(final[1]) == len(data['steps']) > 0
             and abs(number(final[3])) < number(tags['EDIFF']) and abs(number(final[4])) < number(tags['EDIFF']),
             'PILOT_SCF')
     number(final[2])
-    summary = re.search(r'F=\s*(\S+)\s+E0=\s*(\S+)\s+d E\s*=\s*(\S+)\s+mag=\s*(.+)$',steps[-1])
+    summary = re.fullmatch(r'\s*1\s+F=\s*(\S+)\s+E0=\s*(\S+)\s+d E\s*=\s*(\S+)\s+mag=\s*(.+)$',steps[-1])
     require(summary,'PILOT_MAGNETISM')
     for v in summary.groups()[:3]:
         number(v)
+    evidence.update(energy_review(tags,data,text,final,summary,plan))
     moments = [str(number(v)) for v in summary[4].split()]
     require(len(moments)==dimensions,'PILOT_MAGNETISM')
     for name,pin_data in plan['inputs'].items():
         inspect(root/name,expected=pin_data)
     return dict(outputs={'vasprun.xml':xml_pin,'OUTCAR':dict(sha256=sha256(out),size_bytes=len(out)),
                          'OSZICAR':dict(sha256=sha256(osz),size_bytes=len(osz))},
-                energies_eV=energies,max_abs_force_component_eV_per_A=str(force_max),
+                xml_complete=True,vasp_version=data['version'],incar_consistent=True,
+                effective_echoes=data['effective'],scf_converged=True,
+                final_algorithm=steps[-2].split(':')[0].strip(),
+                final_iteration_energy_eV=final[2],force_vectors_eV_per_A=forces,
+                max_abs_force_component_eV_per_A=str(force_max),
                 magnetization=moments,elapsed_seconds=elapsed[0],iterations=int(final[1]),
-                scf_delta_e=final[3],scf_delta_eps=final[4],species=atoms)
+                scf_delta_e=final[3],scf_delta_eps=final[4],species=atoms,**evidence)
 
 
 def reject_fatal(text):

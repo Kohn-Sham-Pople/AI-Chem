@@ -192,6 +192,12 @@ def dispatch_locked(root, p, leg, token, spec, scope):
     _admit_and_dispatch_locked(root, p, leg, token, spec, scope)
 
 
+def check_pilot_duplicates(observation,token,cwd,manifest):
+    require(not any(j['name'] == 'ac_'+token or j['token'] == token or
+                    j['manifest'] == manifest or j['cwd'] == cwd for j in observation.jobs),
+            'PILOT_DUPLICATE')
+
+
 def _admit_and_dispatch_locked(root, p, leg, token, spec, scope):
     store = SubmissionStore(p)
     store.guard()
@@ -202,6 +208,8 @@ def _admit_and_dispatch_locked(root, p, leg, token, spec, scope):
     deadline = time.monotonic() + p['worker_budget_seconds']
     reservations = store.all_intents()
     observation = snapshot(p, runner, spec.cwd, deadline, ar)
+    if leg in (field.PILOT_LEG, field.PILOT_RETRY_LEG, field.PILOT_RECOVERY_LEG):
+        check_pilot_duplicates(observation,token,spec.cwd,scope['manifest_sha256'])
     admission = check_admission(observation, reservations, p)
     for name, stdout, stderr in observation.raw:
         save(root/(leg+'-'+name+'-'+uuid.uuid4().hex+'.json'),

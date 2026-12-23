@@ -96,9 +96,12 @@ def node_view(release, observed, classes, historical):
                   witness_closure=rebind(release['witness_closure']),bash_closure=rebind(release['bash_closure']))
     require(result['bash_closure'] == release['bash_closure'],'MPI_NODE_HISTORY_BINDING')
     if production(release):
-        require(release['version'] == 7 and release['role_paths'] == site.role_paths()
+        require(release['version'] in (7,8,9) and release['role_paths'] == site.role_paths()
                 and release['accepted_node_pins'] and all(result['rank_map_pins'].get(k) == v
                 for k,v in release['accepted_node_pins'].items()),'PILOT_NODE_PINS')
+    if release.get('version') in (8,9):
+        require(production(release) and sha256(canonical(result['rank_map_pins'])) ==
+                release['predecessor_node_pins_sha256'],'PILOT_RETRY_NODE_PINS')
     if release.get('version') == 6:
         require(release['role_paths'] == site.role_paths(),'MPI_ROLE_POLICY')
         if release.get('prior_failure',{}).get('job') == '40050':
@@ -394,6 +397,8 @@ def preflight(release,scope,deadline,report,check_paths):
         report['rtkaio_selection'] = rtkaio_selection(report['candidate_search'],report['startup'])
     if not report['startup'] and issues:
         report['loader_probes'] = 'BLOCKED_BY_PREFLIGHT_DISCREPANCIES'
+    if not issues and release.get('version')==9:
+        report['late_load'] = check('MKL optional inventory',node_kernels,view,edges,deadline)
     require(not issues and view is not None,'MPI_NODE_PREFLIGHT',str(len(issues)))
     return apply_specs(view,specs)
 
@@ -412,6 +417,8 @@ def replay(release,report,scope, *, archived=False):
             report['system_elf'].keys() == {path for path in edges if system_path(path)} and
             all(obj['needed'] == edges[path] for path,obj in report['system_elf'].items()),
             'MPI_NODE_PREFLIGHT_REPLAY')
+    if release.get('version')==9:
+        verify_kernels(view,report['late_load'],edges)
     roots = loader_roots(release,edges)
     specs = loader_specs(view,edges,roots)
     require(specs['bash'] == view['bash_closure'] and roots == report['roots'],'MPI_NODE_PREFLIGHT_REPLAY')
@@ -423,3 +430,127 @@ def replay(release,report,scope, *, archived=False):
         verify_probe(probe,specs[name],target,library_path,search,archived=archived)
     require(report['rtkaio_selection'] == rtkaio_selection(search,report['startup']),'OPEN_D_SEARCH_REPLAY')
     return apply_specs(view,specs)
+
+
+# Intel 64 computational and vector math dispatch families. This finite list
+# selects candidates for operator review. It confers no map authority by itself.
+KERNELS = {
+    'libmkl_'+prefix+arch+'.so':dict(family=family,variant=arch)
+    for prefix,family,variants in (
+        ('','computational',('def','p4n','mc','mc2','mc3','avx','avx2','avx512','avx512_mic')),
+        ('vml_','VML',('def','cmpt','p4n','mc','mc2','mc3','avx','avx2','avx512','avx512_mic')))
+    for arch in variants
+}
+AVX2 = 'libmkl_avx2.so'
+AVX2_MASTER = '9dd1bbf9f6ab53591531abff16b562ab4a558b0a5332d6c5bb1b86e2685846a1'
+
+
+def kernel_scope():
+    return site.search_scope({'vasp':site.role_paths()['witness']},[site.MPI_LIB])
+
+
+def kernel_record(name, obj):
+    require(name in KERNELS,'PILOT_KERNEL_NAME',name)
+    operand = site.MKL+name
+    rows = obj['components']
+    site.ownership(rows,operand,None)
+    elf = obj['elf']
+    require(obj['operand'] == obj['canonical'] == rows[-1]['path'] == operand and
+            rows[-1]['kind'] == stat.S_IFREG and obj['elf_identity']['type'] == 3
+            and obj['elf_identity']['soname'] in (None,name) and not elf['interpreters']
+            and not elf['search'] and re.fullmatch('[0-9a-f]{64}',obj['sha256']),
+            'PILOT_KERNEL_IDENTITY',operand)
+    if name == AVX2:
+        require(obj['sha256'] == AVX2_MASTER and rows[-1]['gid'] == 0 and rows[-1]['mode'] == 0o755
+                and obj['size_bytes']==26377475 and elf['needed'] == ['libdl.so.2'],'PILOT_AVX2_CHANGED',operand)
+    return dict(obj,components=site.portable_components(rows),role='vasp',architecture='ELF64-x86_64',
+                applicability='optional CPU dispatch, selection unverified',**KERNELS[name])
+
+
+def kernel_pins(files):
+    return {name:dict(path=obj['canonical'],sha256=obj['sha256']) for name,obj in files.items()}
+
+
+def kernel_search(files, search):
+    rows = site.verify_search_inventory(search,kernel_pins(files),kernel_scope())
+    aliases = []
+    for name in files:
+        require((name,site.MKL+name) in rows and rows[name,site.MKL+name]['status']=='PINNED',
+                'PILOT_KERNEL_SEARCH',name)
+    for (name,spelling),row in sorted(rows.items()):
+        require(row['status']=='PINNED','PILOT_KERNEL_SEARCH',spelling)
+        aliases.append(row)
+    return aliases
+
+
+def kernel_snapshot(names, deadline):
+    measured = {}
+    for name in sorted(names):
+        require(time.monotonic() < deadline,'MPI_PREFLIGHT_TIME')
+        obj = site.sample_elf(site.MKL+name,identity=True)
+        obj['size_bytes'] = Path(obj['canonical']).stat().st_size
+        kernel_record(name,obj)
+        measured[name] = obj
+    return measured
+
+
+def propose_kernels(release):
+    """Master measurements only. No substitution for node134 system or historical hashes."""
+    found = sorted(p.name for p in Path(site.MKL).iterdir()
+                   if p.name.startswith('libmkl') and '.so' in p.name)
+    require(AVX2 in found,'PILOT_AVX2_MISSING')
+    objects = kernel_snapshot(KERNELS.keys() & set(found),time.monotonic()+180)
+    files = {k:kernel_record(k,v) for k,v in objects.items()}
+    require(not {v['canonical'] for v in files.values()} & release['rank_map_pins'].keys(),
+            'PILOT_KERNEL_STARTUP_OVERLAP')
+    admitted = approved_dependencies(release)
+    # Resolve only through already pinned startup/runtime objects. Never
+    # automatically enroll another library just because a kernel needs it.
+    edges = {}
+    pending = [n for k in files.values() for n in k['elf']['needed']]
+    while pending:
+        name = pending.pop()
+        if name == LOADER_ALIAS:
+            continue
+        require(name in admitted,'PILOT_KERNEL_DEPENDENCY',name)
+        pin = admitted[name]
+        path = pin['path']
+        if path not in edges:
+            edges[path] = site.pinned_dependency(path,pin)['elf']['needed']
+            pending.extend(edges[path])
+    dependencies = {k:closure(v['elf']['needed'],edges,admitted) for k,v in files.items()}
+    search = site.search_inventory({'optional':kernel_pins(files)},scope=kernel_scope())
+    return dict(kind='vasp_mkl_optional_v1',scope='master proposal only',role='vasp',
+                files=files,master_closures=dependencies,aliases=kernel_search(files,search),
+                search_scope=search['scope'],cache=search['cache'],excluded=sorted(set(found)-files.keys()),
+                prior_mapping_identity='UNVERIFIED',node_measurement='REQUIRED')
+
+
+def verify_kernels(view, report, edges):
+    policy = view['late_policy']
+    files = policy['files']
+    require(policy['kind']=='vasp_mkl_optional_v1' and policy['role']=='vasp' and
+            AVX2 in files and files.keys() <= KERNELS.keys() and report['host']=='node134'
+            and report['files'].keys()==files.keys() and policy['search_scope']==kernel_scope(),
+            'PILOT_KERNEL_SCOPE')
+    for name,obj in report['files'].items():
+        require(kernel_record(name,obj)==files[name] and obj['canonical'] not in view['rank_map_pins'],
+                'PILOT_KERNEL_CHANGED',name)
+    require(kernel_search(files,report['search'])==policy['aliases'] and
+            report['search']['cache']==policy['cache'],'PILOT_KERNEL_ALIAS')
+    expected = {k:closure(v['elf']['needed'],edges,approved_dependencies(view)) for k,v in files.items()}
+    require(expected==report['closures'],'PILOT_KERNEL_CLOSURE')
+    view['late_pins'] = {v['canonical']:v['sha256'] for v in files.values()}
+    view['late_closures'] = {files[k]['canonical']:pins for k,pins in expected.items()}
+
+
+def node_kernels(view, edges, deadline):
+    names = view['late_policy']['files'].keys()
+    require(names <= KERNELS.keys() and AVX2 in names,'PILOT_KERNEL_SCOPE')
+    measured = kernel_snapshot(names,deadline)
+    search = site.search_inventory({'optional':kernel_pins(measured)},scope=kernel_scope())
+    report = dict(host='node134',files=measured,search=search,closures={
+        k:closure(v['elf']['needed'],edges,approved_dependencies(view)) for k,v in measured.items()})
+    verify_kernels(view,report,edges)
+    require(time.monotonic() < deadline,'MPI_PREFLIGHT_TIME')
+    return report

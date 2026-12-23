@@ -140,14 +140,16 @@ def outputs(tmp_path):
     plan = dict(cwd='/unused',inputs={p.name:inspect(p) for p in root.iterdir()},
                 protocol_incar=parse_incar((root/'INCAR').read_bytes()).tags,
                 production_wall_seconds=3600,runtime_walltime='01:00:00',scheduler_walltime='01:00:00')
-    (root/'OUTCAR').write_text('vasp.5.4.4\nNIONS = 2\nfree  energy TOTEN = -2 eV\n'
+    (root/'OUTCAR').write_text('vasp.5.4.4\nNIONS = 2\nentropy T*S EENTRO = 0.00000000\n'
+                              'free  energy TOTEN = -2 eV\nenergy without entropy = -2  energy(sigma->0) = -2\n'
                               'aborting loop because EDIFF is reached\nGeneral timing and accounting\nElapsed time (sec): 500\n')
     (root/'OSZICAR').write_text('DAV: 1 -2 -1E-8 1E-9 20\n1 F= -2 E0= -2 d E = 0 mag= 1\n')
     incar = ''.join(f'<i name="{k}">{v}</i>' for k,v in plan['protocol_incar'].items())
     (root/'vasprun.xml').write_text(f"""<modeling><generator><i name="version">5.4.4</i></generator>
 <incar>{incar}</incar><parameters><i name="EDIFF">1e-6</i></parameters>
 <atominfo><array name="atoms"><set><rc><c>Ca</c><c>1</c></rc><rc><c>Cu</c><c>2</c></rc></set></array></atominfo>
-<calculation><scstep/><energy><i name="e_fr_energy">-2</i><i name="e_0_energy">-2</i>
+<calculation><scstep><energy><i name="eentropy">0.00000000</i><i name="e_fr_energy">-2</i><i name="e_0_energy">-2</i>
+<i name="e_wo_entrp">-2</i></energy></scstep><energy><i name="e_fr_energy">-2</i><i name="e_0_energy">-2</i>
 <i name="e_wo_entrp">-2</i></energy><varray name="forces"><v>1 0 0</v><v>0 1 0</v></varray></calculation></modeling>""")
     return SimpleNamespace(root=root,plan=plan)
 
@@ -213,7 +215,7 @@ def test_vasp_preparation_replays_existing_pins_and_preserves_draft(pilot,tmp_pa
         assert str(c)==pilot_cwd
         dest = root/'bin/src'
         files = dict(pilot.mpi.sources(),**{'pilot_node.py':pilot.mpi.TOOLS/'pilot_node.py'})
-        pins = {}
+        pins = {'/bin/python':'a'*64}
         for name,source in files.items():
             (dest/name).parent.mkdir(parents=True,exist_ok=True)
             (dest/name).write_bytes(source.read_bytes())
@@ -221,6 +223,9 @@ def test_vasp_preparation_replays_existing_pins_and_preserves_draft(pilot,tmp_pa
         (root/'bin/mpi_release.h').write_bytes(pilot.mpi.header(root,'/bin/python',pins,token,pilot_cwd=str(c)))
         (root/'bin/build.json').write_bytes(canonical(dict(python_pins=pins,entry=dict(path=str(root/'bin/rehearsal-entry')))))
     monkeypatch.setattr(pilot.mpi,'build',build)
+    monkeypatch.setattr(pilot.mpi,'python_pins',lambda *a,**kw:{'/bin/python':'a'*64})
+    policy = dict(python=dict(path='/bin/python',sha256='a'*64),bootstrap_files=[])
+    old['runtime']['python'] = policy['python']
     monkeypatch.setattr(pilot.boundary,'verify_pin',lambda *a,**kw:None)
     monkeypatch.setattr(pilot.boundary,'elf_interpreter',lambda *a,**kw:None)
     monkeypatch.setattr(pilot.runtime,'historical_pins',lambda *a:None)
@@ -231,7 +236,7 @@ def test_vasp_preparation_replays_existing_pins_and_preserves_draft(pilot,tmp_pa
     for step in ('first','second'):
         audit = root/step
         audit.mkdir()
-        reports.append(pilot.prepare(profile,plan,bundle,dict(matches=[],status='UNRESOLVED'),{},
+        reports.append(pilot.prepare(profile,plan,bundle,dict(matches=[],status='UNRESOLVED'),policy,
                                      dict(node_pins={'/bin/bash':'test'},acceptance='ACCEPTED_MPI_REHEARSAL'),old,audit))
     first,second = reports
     assert first['plan_sha256'] == second['plan_sha256'] and first['token'] == second['token']
@@ -243,3 +248,213 @@ def test_vasp_preparation_replays_existing_pins_and_preserves_draft(pilot,tmp_pa
     store.find = lambda _:dict(job_id='existing')
     with pytest.raises(InputError,match='PILOT_DUPLICATE'):
         pilot.prepare(profile,plan,bundle,{},None,None,None,None)
+
+
+def test_bootstrap_scope_checks_fixed_bytes_and_defers_node_measurements(pilot,monkeypatch):
+    cache = '/etc/ld.so.cache'
+    system = {cache:'3dbdaf2ed08d3c36893ff3594b83d40899b37674bbe269bba3a3ebfd91a46f6f',
+              '/lib64/ld-2.12.so':'a'*64,'/usr/lib64/libz.so.1':'b'*64}
+    fixed = {'/private/python':'c'*64,'/private/openssl/libcrypto.so':'d'*64,'/private/src/pilot_node.py':'e'*64}
+    policy = dict(python=dict(path='/private/python',sha256='c'*64),
+                  bootstrap_files=[dict(path=k,sha256=v) for k,v in system.items()])
+    pins = dict(system,**fixed)
+    master = dict(fixed,**{k:'0'*64 for k in system})
+    master[cache]='1ea2b4618840e4e3991d86e92d131e0f7e41c21e4bb01fd8b08dc1b153df7270'
+    checked = []
+    def verify(pin,owners):
+        checked.append(pin['path'])
+        if master[pin['path']] != pin['sha256']:
+            raise InputError('BOUNDARY_PIN_CHANGED')
+    monkeypatch.setattr(pilot.boundary,'verify_pin',verify)
+    scopes = pilot.verify_bootstrap(pins,policy)
+    assert scopes['node'] == sorted(system) and checked == sorted(fixed)
+    for name in system:
+        changed = dict(pins,**{name:master[name]})
+        with pytest.raises(InputError,match='PILOT_BOOTSTRAP_CHANGED'):
+            pilot.verify_bootstrap(changed,policy)
+        # Same verification call used by the isolated supervisor after execution.
+        with pytest.raises(InputError,match='BOUNDARY_PIN_CHANGED'):
+            pilot.boundary.verify_pin(dict(path=name,sha256=pins[name]),owners=(0,1078))
+    master['/private/openssl/libcrypto.so'] = 'f'*64
+    with pytest.raises(InputError,match='BOUNDARY_PIN_CHANGED'):
+        pilot.verify_bootstrap(pins,policy)
+
+
+def test_production_import_includes_pilot_only_dependency(pilot,monkeypatch,tmp_path):
+    src = tmp_path/'src'
+    src.mkdir()
+    (src/'pilot_node.py').write_text("import sys,os\nassert sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode\n"
+                                     "sys.path.insert(0,os.path.dirname(os.path.dirname(__file__)))\nimport extra_private\n")
+    (src/'mpi_supervisor.py').write_text('pass\n')
+    extra = tmp_path/'extra_private.py'
+    extra.write_text('value = 1\n')
+    # Exercise the real isolated probe with a temporary installation prefix.
+    python = tmp_path/'bin/python'
+    python.parent.mkdir()
+    python.symlink_to(sys.executable)
+    policy = dict(python=dict(path=str(python),sha256='a'*64),bootstrap_files=[])
+    original = subprocess.check_output
+    def isolate(argv,**kw):
+        import json
+        result = json.loads(original(argv,**kw))
+        # The test runner's stdlib and mappings are outside this synthetic prefix.
+        return canonical([p for p in result if str(tmp_path) in p])
+    monkeypatch.setattr(subprocess,'check_output',isolate)
+    monkeypatch.setattr(pilot.boundary,'trusted_path',lambda path,owners:path)
+    assert str(extra) not in pilot.mpi.python_pins(str(python),src,policy)
+    assert pilot.mpi.python_pins(str(python),src,policy,production=True)[str(extra)] == inspect(extra)['sha256']
+
+
+@pytest.mark.parametrize('blocked',[None,'fence','id','pilot-entered.json','joined.log','mpi-release.json'])
+def test_unarmed_import_recovery_only(pilot,monkeypatch,tmp_path,blocked):
+    profile = dict(roots={'lock':str(tmp_path)})
+    token = 'a'*32
+    (tmp_path/'bin').mkdir()
+    (tmp_path/'bin/build.json').write_bytes(b'old')
+    draft = tmp_path/'intent.draft.json'
+    draft.write_bytes(canonical(dict(token=token)))
+    if blocked:
+        path = field.fence_path(profile,pilot.LEG) if blocked=='fence' else tmp_path/(
+            pilot.LEG+'.id' if blocked=='id' else blocked)
+        path.write_bytes(b'preserve')
+    legacy = {'/private/python':'b'*64}
+    complete = dict(legacy,extra='c'*64)
+    def check(root,plan,policy,old,t):
+        assert t==token
+        return dict(python_pins=legacy if (root/'bin/build.json').read_bytes()==b'old' else complete),complete,{}
+    monkeypatch.setattr(pilot,'check_build',check)
+    monkeypatch.setattr(pilot.mpi,'python_pins',lambda *a:legacy)
+    monkeypatch.setattr(pilot.boundary,'verify_pin',lambda pin,owners:None)
+    def build(policy,runtime,root,t,pilot_cwd):
+        assert t==token
+        (root/'bin').mkdir()
+        (root/'bin/build.json').write_bytes(b'new')
+    monkeypatch.setattr(pilot.mpi,'build',build)
+    def deploy():
+        return pilot.deployment(tmp_path,profile,dict(cwd='/bundle'),
+                                dict(python=dict(path='/private/python',sha256='b'*64),bootstrap_files=[]),
+                                dict(runtime={}),token)
+    if blocked:
+        with pytest.raises(InputError):
+            deploy()
+        assert path.read_bytes()==b'preserve' and (tmp_path/'bin/build.json').read_bytes()==b'old'
+    else:
+        assert deploy()==deploy()
+        assert (tmp_path/'archive-before-pilot-imports/bin/build.json').read_bytes()==b'old'
+        assert (tmp_path/'bin/build.json').read_bytes()==b'new'
+    assert draft.read_bytes()==canonical(dict(token=token))
+
+
+@pytest.mark.parametrize('roots',[[],['/one path'],['/one path','/two']])
+def test_bash41_prepare_arguments(tmp_path,roots):
+    import os
+    helper = Path('tools/boundary/prepare_open_d_pilot.sh')
+    stub = tmp_path/'python'
+    stub.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
+    stub.chmod(0o700)
+    env = dict(os.environ,AI_CHEM_PY=str(stub),BASH_COMPAT='4.1',
+               SUBMIT_CONFIG=str(stub),PILOT_CONFIG=str(stub),PILOT_REQUEST=str(stub))
+    argv = subprocess.check_output(['bash',str(helper),*roots],env=env,text=True).splitlines()
+    assert argv[2:] == ['prepare',*[arg for root in roots for arg in ('--references',root)]]
+
+
+def test_execution_node_rejects_drifted_cache_and_library(pilot,monkeypatch,tmp_path):
+    n = pilot.runtime
+    cache = tmp_path/'ld.so.cache'
+    cache.write_bytes(b'node134')
+    monkeypatch.setattr(n,'CACHE',str(cache))
+    monkeypatch.setattr(n.site,'chain',lambda path:(path,[dict(kind=stat.S_IFREG,path=path,
+                            uid=0,gid=0,mode=0o644,effective_writable=False)]))
+    monkeypatch.setattr(n.boundary,'trusted_path',lambda path,owners=(0,):Path(path))
+    release = dict(node_cache_sha256=inspect(cache)['sha256'])
+    n.verify_loader_cache(release)
+    cache.write_bytes(b'master')
+    with pytest.raises(InputError,match='BOUNDARY_PIN_CHANGED'):
+        n.verify_loader_cache(release)
+    lib = '/lib64/libc-2.12.so'
+    actual = dict(path=lib,sha256='a'*64,components=[dict(kind=stat.S_IFREG,path=lib,uid=0,gid=0,
+                                                      mode=0o755,effective_writable=False)])
+    with pytest.raises(InputError,match='MPI_NODE_HISTORICAL_CHANGED'):
+        n.pin_for_observation(lib,actual,actual,{lib:'b'*64})
+
+
+@pytest.mark.parametrize('fault,error',[
+    (None,None),('removed','PILOT_IMPORT_CHANGED'),('changed','PILOT_IMPORT_CHANGED'),
+    ('legacy_removed','PILOT_REBUILD_SCOPE'),('legacy_changed','PILOT_REBUILD_SCOPE'),
+    ('legacy_extra','PILOT_REBUILD_SCOPE'),('unsafe','BOUNDARY_WRITABLE_PATH'),
+    ('unknown_system','PILOT_NODE_PIN_UNKNOWN'),('fence','FIELD_ALREADY_ARMED'),
+    ('published','PILOT_REBUILD_SCOPE'),('incomplete_rebuild','PILOT_IMPORT_CHANGED')])
+def test_pilot_bootlocale_expansion(pilot,tmp_path,monkeypatch,fault,error):
+    root = tmp_path
+    profile = dict(roots={'lock':str(root)})
+    token = 'c'*32
+    python = '/private/apps/python39/bin/python3.9'
+    lib = '/private/apps/python39/lib/python3.9/'
+    cache = '/etc/ld.so.cache'
+    policy = dict(python=dict(path=python,sha256='a'*64),
+                  bootstrap_files=[dict(path=cache,sha256='b'*64)])
+    original = {python:'a'*64,cache:'b'*64}
+    original.update({lib+str(i)+'.py':'c'*64 for i in range(285)})
+    additions = {lib+'_bootlocale.py':'d'*64,lib+'__pycache__/_bootlocale.cpython-39.pyc':'e'*64}
+    complete = dict(original,**additions)
+    assert (len(original),len(complete)) == (287,289)
+    legacy,production = complete.copy(),complete.copy()
+    key = lib+'0.py'
+    if fault == 'removed':
+        del production[key]
+    if fault == 'changed':
+        production[key] = 'f'*64
+    if fault == 'legacy_removed':
+        del legacy[key]
+    if fault == 'legacy_changed':
+        legacy[key] = 'f'*64
+    if fault == 'legacy_extra':
+        legacy[lib+'other.py'] = 'f'*64
+    if fault == 'unknown_system':
+        production['/lib64/new.so'] = 'f'*64
+    if fault == 'published':
+        (root/'mpi-release.json').write_bytes(b'published')
+    if fault == 'fence':
+        field.fence_path(profile,pilot.LEG).write_bytes(b'armed')
+    monkeypatch.setattr(pilot.mpi,'sources',lambda:{})
+    monkeypatch.setattr(pilot.mpi,'python_pins',lambda *a,**kw:production if kw else legacy)
+    checked = []
+    def verify(pin,owners):
+        assert pin['path'] != cache and owners == (0,1078)
+        checked.append(pin['path'])
+        if fault == 'unsafe' and pin['path'] in additions:
+            raise InputError('BOUNDARY_WRITABLE_PATH')
+        return Path(pin['path'])
+    monkeypatch.setattr(pilot.boundary,'verify_pin',verify)
+    monkeypatch.setattr(pilot.boundary,'elf_interpreter',lambda path,static:None)
+    def write_build(pins):
+        staged = root/'bin/src/pilot_node.py'
+        staged.parent.mkdir(parents=True)
+        staged.write_bytes((pilot.mpi.TOOLS/staged.name).read_bytes())
+        pins = dict(pins,**{str(staged):inspect(staged)['sha256']})
+        entry = dict(path=str(root/'bin/rehearsal-entry'),sha256='1'*64)
+        (root/'bin/build.json').write_bytes(canonical(dict(python_pins=pins,entry=entry)))
+        (root/'bin/mpi_release.h').write_bytes(pilot.mpi.header(root,python,pins,token,pilot_cwd='/bundle'))
+    write_build(original)
+    before = (root/'bin/build.json').read_bytes()
+    def build(policy,runtime,path,t,pilot_cwd):
+        assert t == token and path == root and pilot_cwd == '/bundle'
+        assert additions.keys() <= set(checked)
+        write_build(original if fault == 'incomplete_rebuild' else complete)
+    monkeypatch.setattr(pilot.mpi,'build',build)
+    def recover():
+        return pilot.deployment(root,profile,dict(cwd='/bundle'),policy,
+                                dict(runtime=dict(python=policy['python'])),token)
+    archive = root/'archive-before-pilot-imports/bin/build.json'
+    if error:
+        with pytest.raises(InputError,match=error):
+            recover()
+        if fault != 'incomplete_rebuild':
+            assert not archive.parent.parent.exists() and (root/'bin/build.json').read_bytes() == before
+            return
+    else:
+        built,scopes = recover()
+        assert scopes['node'] == [cache]
+        assert {k:v for k,v in built['python_pins'].items() if root/'bin/src' not in Path(k).parents} == complete
+        assert recover() == (built,scopes)
+    assert archive.read_bytes() == before
