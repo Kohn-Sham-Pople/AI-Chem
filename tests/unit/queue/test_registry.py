@@ -112,3 +112,14 @@ def test_invalid_budget(field, value):
     b['budget'][field] = value
     with pytest.raises(InputError):
         Registry(profile()).register(seal(b))
+
+
+@pytest.mark.parametrize('key,value', [('slots', 16), ('slots', 32.0), ('live_checked', 0),
+                                       ('queue', 'unknown'), ('quota_static', 321)])
+def test_sealed_manifest_resources_are_independent_of_profile_slots(key, value):
+    n = node('a')
+    m = n['bundle']['manifest']
+    m['resource_request'][key] = value
+    n['request']['expected_manifest_sha256'] = h(m)
+    with pytest.raises(InputError, match='BUNDLE_RESOURCE'):
+        Registry(profile()).register(batch(n))

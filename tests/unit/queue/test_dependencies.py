@@ -65,7 +65,7 @@ def test_transfer_integrity_and_branch_isolation(issue):
 @pytest.mark.parametrize('key,value', [('revoked', True), ('source', 'live'), ('ids', {}),
                                        ('status', 'PENDING'), ('status', 'HELD'), ('valid_until', NOW),
                                        ('decision_id', 'stale'), ('version', 2), ('protocol', 'other'),
-                                       ('calculation_key', 'other'), ('input_sha256', 'stale')])
+                                       ('calculation_key', 'other'), ('review_sha256', 'stale'), ('profile_sha256', 'wrong')])
 def test_validation_must_be_separate_exact_and_current(key, value):
     reports, proofs, files = evidence()
     assert evaluate(graph(), reports, {}, files, NOW)['c']['state'] == 'WAIT'
@@ -82,3 +82,18 @@ def test_public_summary_has_no_dependents_or_reference_grant(job, state):
     assert not report['reference_eligible'] and not report['child_eligible']
     result = evaluate(graph(), reports, proofs, files, NOW)
     assert result['e']['state'] == result['c']['state'] == state
+
+
+def test_later_evaluation_is_bound_to_stable_review_not_replay_clock():
+    parent, _ = execution(node('a'))
+    proof, files = validation(parent, 'CHGCAR')
+    parent['as_of'] += 1
+    result = evaluate(graph(), {'a': replay(parent)}, {'a': proof}, files, NOW+1)
+    assert result['e']['state'] == 'PASS'
+
+
+def test_direct_rejection_precedes_a_waiting_ancestor():
+    reports, proofs, files = evidence('running')
+    reports['c'] = replay(execution(node('c'), 'rejected', '1003')[0])
+    result = evaluate(graph(), reports, proofs, files, NOW)
+    assert result['c']['state'] == 'WAIT' and result['d']['state'] == 'BLOCKED'

@@ -65,7 +65,9 @@ def reservation_rows(snap, attempts, profile):
                     'RESERVATION_IDENTITY_CONFLICT')
         reservations.append(dict(intent_id=row['intent_id'], slots=profile['slots'], token=token,
                                  state=state, terminal_observed=state == 'COMPLETED'))
-    require(all(not j.get('token') or j['token'] in tokens for j in snap.jobs), 'ORPHAN_CONTROLLER_TOKEN')
+    for job in snap.jobs:
+        if job.get('token') or re.fullmatch('ac_[a-f0-9]{32}', job['name']):
+            require(job.get('token') in tokens, 'ORPHAN_CONTROLLER_TOKEN')
     return reservations
 
 

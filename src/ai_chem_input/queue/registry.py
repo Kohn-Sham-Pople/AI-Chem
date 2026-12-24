@@ -27,12 +27,13 @@ def identify(node, profile):
     require(request['submission_profile'] == profile_ref(profile)
             and request['bundle_ref'] == bundle['bundle_ref']
             and request['expected_manifest_sha256'] == fingerprint(manifest), 'REQUEST_SCOPE')
-    require(manifest['schema_version'] == manifest['hash_schema_version'] == 1
-            and manifest['validation'] == dict(result='INPUT_VALIDATED', input_only=True, issues=[]),
+    require(number(manifest['schema_version']) == number(manifest['hash_schema_version']) == 1
+            and canonical(manifest['validation']) == canonical(dict(result='INPUT_VALIDATED', input_only=True, issues=[])),
             'BUNDLE_VALIDATION')
     req = manifest['resource_request']
-    require(req == dict(queue=profile['queue'], pe=profile['pe'], slots=profile['slots'],
-                        quota_static=profile['user_quota_slots'], live_checked=False), 'BUNDLE_RESOURCE')
+    expected = dict(queue=profile['queue'], pe=profile['pe'], slots=profile['slots'],
+                    quota_static=profile['user_quota_slots'], live_checked=False)
+    require(canonical(req) == canonical(expected), 'BUNDLE_RESOURCE')
     science = manifest['science_identity']
     for key in ('configuration_hash', 'method_hash'):
         require(science[key] == node[key], 'BUNDLE_COMPATIBILITY')

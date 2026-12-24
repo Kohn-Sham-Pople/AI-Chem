@@ -55,7 +55,8 @@ def parent_result(parent, identity, edge, report, validation, artifacts, as_of):
     require(validation['ids'] == report['ids'] and all(report['ids'].values())
             and validation['ids']['request_id'] == identity['request_id']
             and validation['calculation_key'] == identity['calculation_key']
-            and validation['input_sha256'] == report['input_sha256']
+            and 'review:' + validation['review_sha256'] in report['evidence_refs']
+            and validation['profile_sha256'] == report['profile_sha256']
             and 'decision:' + validation['decision_id'] in report['evidence_refs'], 'VALIDATION_BINDING')
     require(validation['protocol'] == edge['protocol'] and number(validation['version'], 1) == edge['version'],
             'VALIDATION_VERSION')
@@ -74,14 +75,13 @@ def evaluate(entry, reports, validations, artifacts, as_of):
             if proof is not None:
                 refs.append('validation:' + fingerprint(proof))
             inherited = result[key]['state']
-            if inherited != 'PASS':
+            try:
+                state, reason = parent_result(entry['nodes'][key], entry['identities'][key],
+                                              edge, report, proof, artifacts, as_of)
+            except (InputError, TypeError, KeyError, AttributeError) as exc:
+                state, reason = 'BLOCKED', getattr(exc, 'code', 'INVALID_VALIDATION')
+            if inherited != 'PASS' and state != 'BLOCKED':
                 state, reason = inherited, 'ANCESTOR_' + inherited
-            else:
-                try:
-                    state, reason = parent_result(entry['nodes'][key], entry['identities'][key],
-                                                  edge, report, proof, artifacts, as_of)
-                except (InputError, TypeError, KeyError, AttributeError) as exc:
-                    state, reason = 'BLOCKED', getattr(exc, 'code', 'INVALID_VALIDATION')
             parents[key] = dict(state=state, reason=reason, evidence_refs=sorted(refs))
         states = {p['state'] for p in parents.values()}
         status = 'BLOCKED' if 'BLOCKED' in states else 'WAIT' if 'WAIT' in states else 'PASS'

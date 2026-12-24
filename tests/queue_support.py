@@ -134,7 +134,8 @@ def validation(case, *kinds):
     intent = case['submission']['intent']
     proof = dict(source='synthetic', status='VALIDATED', revoked=False, valid_from=NOW-1,
                  valid_until=NOW+10, ids=dict(review['ids']), decision_id=review['official_decision_id'],
-                 calculation_key=intent['calculation_key'], input_sha256=h(case), protocol='static',
+                 calculation_key=intent['calculation_key'], review_sha256=case['review_sha256'],
+                 profile_sha256=h(case['profile']), protocol='static',
                  version=1, artifacts={})
     files = {}
     for kind in kinds:
@@ -192,3 +193,48 @@ def scene(index):
     if index == 6:
         case['inventory']['complete'] = False
     return case
+
+
+def graph_scene(active):
+    good, second, running, rejected = [node(name) for name in ('good', 'second', 'running', 'rejected')]
+    multi, waiting, failed, broken, descendant, sibling = [
+        node(name) for name in ('multi', 'waiting', 'failed', 'broken', 'descendant', 'sibling')]
+    planned = node('planned', state='WAIT_INPUT')
+    nodes = [good, second, running, rejected, multi, waiting, failed, broken, descendant, sibling, planned]
+    edges = [edge(good, multi, 'CHGCAR'), edge(second, multi), edge(good, waiting), edge(running, waiting),
+             edge(rejected, failed), edge(good, broken, 'WAVECAR'), edge(broken, descendant),
+             edge(good, sibling, 'CHGCAR'), edge(good, planned)]
+    current, job = execution(running, 'running' if active else 'pending', '1003')
+    case = queue_case(batch(*nodes, edges=edges), batch(node('independent', 50), bid='other'),
+                      jobs=[job] if active else [])
+    files = {}
+    for parent, export in [(good, execution(good)[0]), (second, execution(second, jid='1002')[0]),
+                           (running, current), (rejected, execution(rejected, 'rejected', '1004')[0])]:
+        attach(case, parent, export)
+        if parent in (good, second):
+            kinds = ['CHGCAR', 'WAVECAR'] if parent is good else []
+            proof, contents = validation(export, *kinds)
+            case['validations'][parent['node_id']] = proof
+            files.update(contents)
+    bad = 'WAVECAR_run_1001'
+    files[bad] = b'x'*len(files[bad])
+    case['artifact_refs'] = sorted(files)
+    return case, files
+
+
+def write_demo(directory):
+    """Test fixture builder only. Exclusive creation under an empty temporary directory."""
+    import json
+    assert not list(directory.iterdir())
+    target = directory/'synthetic-artifacts'
+    target.mkdir(mode=0o700)
+    for index in range(1, 7):
+        with (directory/f'scene-{index}.json').open('x') as stream:
+            json.dump(scene(index), stream, sort_keys=True, indent=2)
+    for active, name in [(True, 'graph-active'), (False, 'graph-terminal')]:
+        case, files = graph_scene(active)
+        with (directory/(name+'.json')).open('x') as stream:
+            json.dump(case, stream, sort_keys=True, indent=2)
+    for ref, data in files.items():
+        with (target/(ref+'.fixture')).open('xb') as stream:
+            stream.write(data)

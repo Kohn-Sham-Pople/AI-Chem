@@ -22,6 +22,7 @@ def armed(case, profile, as_of, report):
     require(case['source'] == 'synthetic_sge' and case['as_of'] == as_of
             and canonical(case['profile']) == canonical(profile), 'LEDGER_SCOPE')
     row, _, _, submitted = submission(case)
+    require(canonical(row['profile']) == canonical(profile), 'LEDGER_SCOPE')
     axes = report['axes']
     state = axes['submission']['state']
     require(state == 'NOT_DISPATCHED' or
