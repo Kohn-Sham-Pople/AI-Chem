@@ -1,0 +1,20 @@
+{
+  "as_of": 1800000001,
+  "schema_version": 1,
+  "source": "synthetic_summary",
+  "summary": {
+    "execution": {
+      "cleanup": "FORCED",
+      "disposition": "REJECTED",
+      "natural_waits": 0,
+      "timeout": true
+    },
+    "job_id": "40052",
+    "observed_at": 1800000000,
+    "reference": "open_d_pilot",
+    "scheduler": {
+      "state": "TERMINAL"
+    }
+  },
+  "summary_sha256": "990589ec24cc98741c45a7f3ad2c626e9c3d07ccc5d71b03439d7b7c4b141af7"
+}

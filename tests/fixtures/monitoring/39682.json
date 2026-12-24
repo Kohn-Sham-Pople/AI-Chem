@@ -1,0 +1,22 @@
+{
+  "as_of": 1800000001,
+  "schema_version": 1,
+  "source": "synthetic_summary",
+  "summary": {
+    "execution": {
+      "exit_status": 73,
+      "status": "EXITED",
+      "supervisor_exit": "NOT_INDEPENDENTLY_OBSERVED",
+      "waitpid_status": 18688
+    },
+    "job_id": "39682",
+    "observed_at": 1800000000,
+    "reference": "node134_final_review",
+    "scheduler": {
+      "exit_status": 0,
+      "failed": 0,
+      "state": "TERMINAL"
+    }
+  },
+  "summary_sha256": "cf5dfd4c9c52d188a5771f555ed2593bc586b57db1a4f44f334b4297b2b8f00a"
+}

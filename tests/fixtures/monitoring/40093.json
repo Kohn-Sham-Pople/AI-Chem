@@ -1,0 +1,34 @@
+{
+  "as_of": 1800000001,
+  "schema_version": 1,
+  "source": "synthetic_summary",
+  "summary": {
+    "collector": "HELD",
+    "execution": {
+      "cleanup": "REAPED",
+      "disposition": "PASS",
+      "exit_status": 0,
+      "forced_phase": null,
+      "mapping_coverage": "SNAPSHOTS_ONLY",
+      "natural_waits": 67,
+      "runtime_integrity": "OBSERVED_AT_SAMPLES",
+      "scope": "BASH_LAUNCHER_32_RANKS_AND_TRACED_CHILDREN",
+      "status": "EXITED",
+      "supervisor_exit": "NOT_INDEPENDENTLY_OBSERVED",
+      "supervisor_failure": null,
+      "timeout": false
+    },
+    "job_id": "40093",
+    "observed_at": 1800000000,
+    "output": "VERIFIED",
+    "reference": "job_40093_closure",
+    "scf": "VERIFIED",
+    "scheduler": {
+      "exit_status": 0,
+      "failed": 0,
+      "state": "TERMINAL"
+    },
+    "scientific_gate": "PENDING"
+  },
+  "summary_sha256": "1f5ec1b1f7d0b9c62a088cc6ee8aca10f696df94450e737c89dc91445ff85c87"
+}
