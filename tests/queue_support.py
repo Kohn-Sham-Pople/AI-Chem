@@ -57,3 +57,90 @@ def batch(*nodes, bid='batch1', edges=()):
                                    version=1, status='APPROVED', valid_from=NOW-100, valid_until=NOW+100,
                                    consumed=False, allowed_profiles=[profile_ref(profile())],
                                    profile_sha256=h(profile()))))
+
+
+def query(kind, args, stdout, at):
+    from ai_chem_input.provenance import sha256
+    return dict(kind=kind, args=args, started_at=at-1, finished_at=at, success=True, timeout=False,
+                truncated=False, returncode=0, stdout=stdout, stderr='',
+                stdout_sha256=sha256(stdout.encode()), stderr_sha256=sha256(b''))
+
+
+def capture(jobs, at=NOW):
+    p = profile()
+    owner = p['expected_owner']['name']
+    rows, details = [], []
+    for job in jobs:
+        jid, name = job['job_id'], job['name']
+        rows.append(f'<job_list><JB_job_number>{jid}</JB_job_number><JB_name>{name}</JB_name>'
+                    f'<JB_owner>{owner}</JB_owner><state>{job["state"]}</state>'
+                    f'<slots>{job["slots"]}</slots></job_list>')
+        env = ('AI_CHEM_RUN_TOKEN=' + job['token'] + ',AI_CHEM_MANIFEST_SHA256=' + job['manifest']
+               if 'token' in job else 'NONE')
+        details.append(query('qstat', ['-j', jid],
+                             f'job_number: {jid}\njob_name: {name}\nowner: {owner}\n'
+                             f'sge_o_workdir: {job["cwd"]}\nenv_list: {env}\n'
+                             f'submission_time: {job["submitted"]}\nparallel environment: mpi_32 range: '
+                             f'{job.get("range", job["slots"])}\nar_id: 0\n', at))
+    xml = '<job_info><queue_info>' + ''.join(rows) + '</queue_info><job_info/></job_info>\n'
+    return dict(profile_sha256=h(p), observed_at=at, defaults=dict(cell=None, user=None),
+                queries=[query('qstat', ['-xml', '-s', 'a', '-u', owner], xml, at)] + details)
+
+
+def execution(n, mode='approved', jid='1001'):
+    """Export a synthetic attempt. Its IDs are supplied by the fixture, never by the queue."""
+    from ai_chem_input.queue.registry import identify
+    p = profile()
+    ids = identify(n, p)
+    token, owner = h(jid)[:32], p['expected_owner']['name']
+    row = dict(schema_version=1, intent_id='intent_'+jid, run_instance_id='run_'+jid,
+               token=token, cluster_id=p['cluster_id'], cluster_epoch=p['cluster_epoch'], owner=owner,
+               profile=p, request=n['request'], manifest_sha256=n['request']['expected_manifest_sha256'],
+               bundle_path=n['bundle']['path'], **{k: v for k, v in ids.items() if k != 'request_id'})
+    exported = dict(intent=row, armed_at=NOW-101, dispatch_fence=1,
+                    fence=dict(intent_id=row['intent_id'], request_digest=ids['request_digest'],
+                               state_epoch=p['state_epoch']),
+                    binding=dict(intent_id=row['intent_id'], cluster_id=p['cluster_id'],
+                                 cluster_epoch=p['cluster_epoch'], owner=owner, job_id=jid, qsub_time=NOW-100))
+    job = dict(job_id=jid, name='ac_'+token, state='r', slots=32, token=token, cwd=row['bundle_path'],
+               manifest=row['manifest_sha256'], submitted=NOW-100)
+    terminal = mode not in ('running', 'absent')
+    observation = capture([job] if mode == 'running' else [], NOW-3)
+    raw = (f'====\njobnumber {jid}\njobname ac_{token}\nowner {owner}\nqsub_time {NOW-100}\n'
+           f'granted_pe mpi_32\nslots 32\nhostname synthetic-node\nend_time {NOW-10}\n'
+           'exit_status 0\nfailed 0\narid undefined\n') if terminal else ''
+    observation['queries'].append(query('qacct', ['-o', owner, '-j', jid], raw, NOW-3))
+    case = dict(schema_version=1, source='synthetic_sge', as_of=NOW, profile=p,
+                submission=exported, observations=[observation])
+    if terminal:
+        ok = mode == 'approved'
+        review = dict(ids=dict(request_id=ids['request_id'], intent_id=row['intent_id'],
+                               run_instance_id=row['run_instance_id'], job_id=jid),
+                      profile_sha256=h(p), qsub_time=NOW-100, manifest_sha256=row['manifest_sha256'],
+                      observed_at=NOW-2, execution=dict(status='EXITED', disposition='PASS', exit_status=0,
+                      cleanup='FORCED' if mode == 'rejected' else 'REAPED', timeout=False, natural_waits=2,
+                      forced_phase=None, supervisor_failure=None), output='VERIFIED', scf='VERIFIED',
+                      collector='ACCEPTED' if ok else 'HELD', scientific_gate='APPROVED' if ok else 'PENDING')
+        if ok:
+            review['official_decision_id'] = 'simulated_'+jid
+        case.update(review=review, review_sha256=h(review))
+    return case, job
+
+
+def validation(case, *kinds):
+    from ai_chem_input.provenance import sha256
+    review = case['review']
+    intent = case['submission']['intent']
+    proof = dict(source='synthetic', status='VALIDATED', revoked=False, valid_from=NOW-1,
+                 valid_until=NOW+10, ids=dict(review['ids']), decision_id=review['official_decision_id'],
+                 calculation_key=intent['calculation_key'], input_sha256=h(case), protocol='static',
+                 version=1, artifacts={})
+    files = {}
+    for kind in kinds:
+        ref = kind+'_'+intent['run_instance_id']
+        data = ('synthetic '+ref).encode()
+        files[ref] = data
+        proof['artifacts'][kind] = dict(ref=ref, run_instance_id=intent['run_instance_id'], type=kind,
+                                      size_bytes=len(data), sha256=sha256(data), version=1, protocol='static',
+                                      compatibility={k: node('any')[k] for k in COMPAT})
+    return proof, files
