@@ -1,40 +1,63 @@
-# S13 acceptance matrix
+# Step 1-3 final acceptance matrix
 
-Evidence: [per-test results](evidence/cloud_synthetic.json), [test log](evidence/cloud_synthetic.log).
+**PASS for the submission infrastructure and the bounded Open-D pilot.** All 18 mandatory checks pass in the documented scope. Zero conditional passes, zero failures and no mandatory verification outstanding. This review records a decision about Step 1-3. It changes no collector state, scientific decision, fence or permission.
 
-PASS means automated synthetic evidence. Actual cluster checks remain NOT_RUN; no scheduler/VASP pilot or Cron was executed.
+| Decision | Verdict | Boundary |
+|---|---|---|
+| Submission infrastructure | PASS | Identity, one-use dispatch, recovery, admission and operator controls on the reviewed target |
+| Controlled production execution | PASS | Job 40093, direct-entry v9, one d-shell bundle on node134, all.q, mpi_32, 32 slots |
+| Scientific output checks | VERIFIED | Recorded outputs, method checks and SCF convergence for this calculation |
+| Independent reference comparison | UNRESOLVED | Provisional comparison only. Job 40058 execution remains REJECTED |
+| Final scientific acceptance | PENDING | Magnetic branch and reference eligibility remain unresolved |
+| Unrestricted operation | NOT AUTHORIZED | No general live mode, Cron, f-shell approval or stage transition |
 
-| Acceptance | Scope | Status | Automated cases |
-|---|---|---|---|
-| S13-01 | One dispatch and strict binding | PASS | 1 (PASS) |
-| S13-02 | Request redelivery and stable identity | PASS | 3 (PASS) |
-| S13-03 | Labels and physical/scientific aliases | PASS | 3 (PASS) |
-| S13-04 | Bundle integrity and source immutability | PASS | 7 (PASS) |
-| S13-05 | Accepted timeout/crash recovery | PASS | 6 (PASS) |
-| S13-06 | Fence-before-spawn crash | PASS | 3 (PASS) |
-| S13-07 | Immutable receipt and DB crash recovery | PASS | 15 (PASS) |
-| S13-08 | Unknown/delayed observation never retries | PASS | 8 (PASS) |
-| S13-09 | Weak/multiple identity evidence | PASS | 13 (PASS) |
-| S13-10 | Strict scheduler parsers and bounded clients | PASS | 102 (PASS) |
-| S13-11 | Controller user-wide 320-slot admission including pending/held/error | PASS | 74 (PASS) |
-| S13-12 | Reservation/PE row deduplication | PASS | 15 (PASS) |
-| S13-13 | Concurrent writers and CAS/DB failures | PASS | 3 (PASS) |
-| S13-14 | Strict dry-run and side-effect-free help | PASS | 2 (PASS) |
-| S13-15 | Actual SGE defaults/environment/CLI precedence | NOT_RUN | 25 (PASS) |
-| S13-16 | Native running-slot RQS evidence, target runtime and local pilot | NOT_RUN | 91 (PASS) |
-| S13-17 | Actual approved verified-bundle submission | NOT_RUN | 0 (NOT_RUN) |
-| S13-18 | Restore/epoch/orphan evidence blocking | PASS | 4 (PASS) |
+## Basis for the decision
 
-Full parameterized test IDs and local blockers are in acceptance_matrix.json.
+The original [S13 checks](https://github.com/Kohn-Sham-Pople/AI-Chem/blob/782e17921fc198e0ca9d50a62a9146324e526ff7/docs/step_1_3/acceptance_matrix.md), [implementation contract](https://github.com/Kohn-Sham-Pople/AI-Chem/blob/782e17921fc198e0ca9d50a62a9146324e526ff7/docs/step_1_3/implementation.md) and [pilot procedure, sections 4–5](https://github.com/Kohn-Sham-Pople/AI-Chem/blob/782e17921fc198e0ca9d50a62a9146324e526ff7/docs/step_1_3/runbook.md) define submission and identity management. The [task map](implementation.md) covers T13-01 through T13-12. The original S13-17 requires an approved submission of a verified bundle. It specifies no independent reference, cross-run tolerance, scientific sign-off, second material or Cron activation. The later [v9 review](job_40093_closure.md) retains scientific decisions separately. The controlled pilot meets S13-17 without promoting its HELD collector disposition.
 
-Full suite: 663 passed, 0 failed, 0 not run; Step 1-2 267, Step 1-3 396.
+The reviewed implementation is `324cee647bc1f8a45711b1c5ea344ab992ace0a6`. The operator confirmed the [two target regression groups](target_regression.md) and the private offline replay. Cloud did not access private HPC records. The evidence anchor is `open-d-pilot-after-40058/closure-40093-v1.json`, SHA256 `3fad89ef190640e5b026f0530e7056011167af88e5808973d34a7fb0bc0f5774`. Keep this digest with the retained site records.
 
-Cloud Python 3.9.19 / linked SQLite 3.46.0 is test evidence, not exact HPC acceptance.
+## Mandatory checks
 
-Reproduce from the repository root with the approved development dependencies:
+All rows use the target regression (1,528 of 1,528 passed across two invocations). Each test link identifies an example module. The [machine-readable matrix](acceptance_matrix.json) lists matching test IDs collected at the reviewed revision, implementation paths, rationale and field references. The test lists overlap and are traceability aids. Their results follow from the operator's complete target coverage. They are not individual HPC test logs. S13-15 through S13-17 also require the field evidence below.
 
-```sh
-PYTHONPATH=src:tests "$AI_CHEM_PY" -B tools/run_submission_acceptance.py
-```
+| ID | Requirement | Verdict | Implementation | Evidence and finding |
+|---|---|---|---|---|
+| S13-01 | One dispatch and strict binding | **PASS** | [service](../../src/ai_chem_input/submission/service.py), [store](../../src/ai_chem_input/submission/store.py), [runner](../../src/ai_chem_input/submission/runner.py) | A committed intent and command-bound permit allow one spawn. The job binding and receipt identify the same intent. [test](../../tests/integration/submission/test_service.py) |
+| S13-02 | Request redelivery and stable identity | **PASS** | [identity](../../src/ai_chem_input/submission/identity.py), [service](../../src/ai_chem_input/submission/service.py), [store](../../src/ai_chem_input/submission/store.py) | Request redelivery reuses the durable intent and token. A conflicting digest blocks. [test](../../tests/integration/submission/test_service.py) |
+| S13-03 | Labels and physical/scientific aliases | **PASS** | [identity](../../src/ai_chem_input/submission/identity.py), [store](../../src/ai_chem_input/submission/store.py) | Labels cannot create another physical or scientific run. Deliberate recovery has a separately fenced successor. [test](../../tests/integration/submission/test_safety.py) |
+| S13-04 | Bundle integrity and source immutability | **PASS** | [preflight](../../src/ai_chem_input/submission/preflight.py), [service](../../src/ai_chem_input/submission/service.py) | Validate READY, manifest, source and generated files. Reject a used directory and preserve preparation rows. [test](../../tests/integration/submission/test_safety.py) |
+| S13-05 | Accepted timeout/crash recovery | **PASS** | [reconcile](../../src/ai_chem_input/submission/reconcile.py), [service](../../src/ai_chem_input/submission/service.py) | An accepted job survives timeout or client death. Recovery binds a strong match without resubmission. [test](../../tests/integration/submission/test_service.py) |
+| S13-06 | Fence-before-spawn crash | **PASS** | [store](../../src/ai_chem_input/submission/store.py), [receipts](../../src/ai_chem_input/submission/receipts.py), [service](../../src/ai_chem_input/submission/service.py) | A crash between the fence and spawn cannot issue a second permit. [test](../../tests/integration/submission/test_service.py) |
+| S13-07 | Immutable receipt and DB crash recovery | **PASS** | [receipts](../../src/ai_chem_input/submission/receipts.py), [reconcile](../../src/ai_chem_input/submission/reconcile.py), [store](../../src/ai_chem_input/submission/store.py) | Exclusive, hashed publication survives a failed DB bind. Conflicting receipts stop recovery. [test](../../tests/integration/submission/test_safety.py) |
+| S13-08 | Unknown/delayed observation never retries | **PASS** | [reconcile](../../src/ai_chem_input/submission/reconcile.py), [worker](../../src/ai_chem_input/submission/worker.py) | Delayed visibility and elapsed grace preserve uncertainty. Neither permits another spawn. [test](../../tests/integration/submission/test_safety.py) |
+| S13-09 | Weak/multiple identity evidence | **PASS** | [reconcile](../../src/ai_chem_input/submission/reconcile.py), [sge](../../src/ai_chem_input/submission/sge.py) | Weak, conflicting and multiple candidates cannot bind an identity automatically. [test](../../tests/integration/submission/test_service.py) |
+| S13-10 | Strict scheduler parsers and bounded clients | **PASS** | [sge](../../src/ai_chem_input/submission/sge.py), [runner](../../src/ai_chem_input/submission/runner.py) | Require a strict acknowledgment and bounded output, timeout, cleanup and identity parsing. [test](../../tests/integration/submission/test_service.py) |
+| S13-11 | Controller user-wide 320-slot admission including pending/held/error | **PASS** | [admission](../../src/ai_chem_input/submission/admission.py), [sge](../../src/ai_chem_input/submission/sge.py) | Use fresh owner-wide observations, pending PE upper bounds and unseen reservations. Unknown usage or AR blocks. [test](../../tests/integration/submission/test_admission_inventory.py) |
+| S13-12 | Reservation/PE row deduplication | **PASS** | [admission](../../src/ai_chem_input/submission/admission.py), [sge](../../src/ai_chem_input/submission/sge.py) | Count a master and PE rows once, charge each unseen reservation, and count the candidate once. [test](../../tests/unit/submission/test_contracts.py) |
+| S13-13 | Concurrent writers and CAS/DB failures | **PASS** | [store](../../src/ai_chem_input/submission/store.py), [service](../../src/ai_chem_input/submission/service.py) | The shared lock, compare-and-swap and durable fence prevent concurrent or ambiguous second dispatch. [test](../../tests/integration/submission/test_safety.py) |
+| S13-14 | Strict dry-run and side-effect-free help | **PASS** | [cli](../../src/ai_chem_input/submission/cli.py), [service](../../src/ai_chem_input/submission/service.py), [preview](../../src/ai_chem_input/submission/preview.py) | Dry-run and help avoid mutations and dispatch. Preview of an unapproved draft cannot authorize submission. [test](../../tests/integration/submission/test_safety.py) |
+| S13-15 | Actual SGE defaults/environment/CLI precedence | **PASS** | [sge](../../src/ai_chem_input/submission/sge.py), [preflight](../../src/ai_chem_input/submission/preflight.py), [pilot_review](../../tools/boundary/pilot_review.py), [mpi_supervisor](../../tools/boundary/mpi_supervisor.py), [pilot_node](../../tools/boundary/pilot_node.py) | The approved direct-entry command and actual environment were checked for this d-shell policy on node134. Ordinary-script equivalence is unverified. [test](../../tests/integration/submission/test_hpc_acceptance.py) + [field](#s13-15) |
+| S13-16 | Native running-slot RQS evidence, target runtime and local pilot | **PASS** | [evidence](../../src/ai_chem_input/submission/evidence.py), [admission](../../src/ai_chem_input/submission/admission.py), [field_rehearsal](../../tools/boundary/field_rehearsal.py), [pilot_closure](../../tools/boundary/pilot_closure.py) | Exact target regression, benign scheduler and MPI evidence, reviewed non-AR RQS and Dialect, and the recorded 320-slot admission support the single-job scope. [test](../../tests/integration/submission/test_queue_scoped_rqs.py) + [field](#s13-16) |
+| S13-17 | Actual approved verified-bundle submission | **PASS** | [pilot_retry](../../tools/boundary/pilot_retry.py), [field_rehearsal](../../tools/boundary/field_rehearsal.py), [pilot_node](../../tools/boundary/pilot_node.py), [pilot_closure](../../tools/boundary/pilot_closure.py) | Job 40093 binds the authorized verified bundle, distinct identity, permanent fence, scheduler receipt and terminal evidence. The actual pilot supplies the field result. [test](../../tests/integration/submission/test_pilot_closure.py) + [field](#s13-17) |
+| S13-18 | Restore/epoch/orphan evidence blocking | **PASS** | [store](../../src/ai_chem_input/submission/store.py), [worker](../../src/ai_chem_input/submission/worker.py), [reconcile](../../src/ai_chem_input/submission/reconcile.py) | Restore pause, epoch drift, orphan evidence or lost DB with retained anchor blocks new work. [test](../../tests/integration/submission/test_safety.py) |
 
-This writes public synthetic evidence only; do not use it to publish private HPC outputs.
+## Field evidence
+
+### S13-15
+
+**PASS for the explicitly approved v9 command.** Jobs 39330 and 39331 established the PATH difference. Job 39677 observed direct-entry SHELL=/bin/csh. The explicit interpreter remained /bin/bash. Job 39682 demonstrated the Bash boundary and retained its accounting disagreement. The [execution review](node134_final_review.md) and [v9 authorization binding](../../tools/boundary/pilot_review.py) distinguish these observations.
+
+The direct command clears defaults, uses binary mode with the SGE shell disabled, specifies the working directory, queue, PE, walltime and job variables, and runs the preserved script through explicit Bash. The approved command and environment changes are bound to the release and fence. Node entry checks the spool arguments, allocation, cwd, exact TMPDIR-prefixed PATH and fixed environment. The trace checks Bash, launcher and rank library paths. Job 40093 replay verified the command binding, identity, node observations and mapped libraries including MKL AVX2. This establishes the actual effective policy for this pilot. It does not establish general equivalence to ordinary script mode, arbitrary JSV behavior or authorization for other hosts.
+
+### S13-16
+
+**PASS.** The operator confirmed the exact target and both complementary test groups. The lightweight SGE pilots and accepted non-scientific MPI rehearsal 40051 provide actual scheduler evidence. The v9 replay checks the retained authorization, reviewed RQS and Dialect records, and recorded admission. The queue-scoped rule covers the owner on the sole queue all.q for non-AR running slots. The Controller separately counts pending, held and error demand at requested upper bounds and unseen reservations. The recorded fence requires permission, cap 320, request 32 and `S_seen + S_unseen + 32 <= 320`. AR remains prohibited. This is historical admission evidence for one submission, with no assertion of cluster-wide safety against external writers.
+
+### S13-17
+
+**PASS.** Job 40093 binds the original verified static d-shell input manifest and calculation identity to a separate v9 bundle, token, command, reviewed single-job authorization, permanent fence, terse receipt, scheduler identity and terminal observations. The [offline replay](../../tools/boundary/pilot_closure.py) checked archived accounting and absence, 67 natural waits, runtime observations and scientific measurements. The [closure record](job_40093_closure.md) documents scope and limitations. It is an actual controlled submission through the specialized field path. The generic service's DB, receipt, CAS, restore and crash paths have regression coverage. No claim is made that the live pilot exercised those fault paths.
+
+## Preservation
+
+The original 663-test [Cloud matrix](acceptance_matrix.cloud_663.md) and [JSON](acceptance_matrix.cloud_663.json) are preserved byte-for-byte from the prior revision, along with their [results](evidence/cloud_synthetic.json) and [log](evidence/cloud_synthetic.log). Their NOT_RUN entries describe that earlier synthetic run. Relative matrix links inside those historical snapshots refer to filenames at that revision. Future runs of `tools/run_submission_acceptance.py` write synthetic-only results to a new private temporary directory printed at startup. Retain that directory separately if needed. The tool cannot overwrite this decision or grant approval.

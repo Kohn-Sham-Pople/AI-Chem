@@ -1,6 +1,6 @@
 # CaCu(SeO3)2 production recovery on node134
 
-For completed v9 Job 40093 use the [offline closure review](job_40093_closure.md). The preparation, approval and collection procedures below are historical for this run.
+**Job 40093 completed and offline replay is VERIFIED.** See the [closure record](job_40093_closure.md) and [final acceptance matrix](acceptance_matrix.md). Stop here for this pilot. All preparation, approval, dispatch and replay instructions below are historical.
 
 ## Job 40058 and the v9 stopping point
 

@@ -3,6 +3,17 @@
     "id": "S13-01",
     "title": "One dispatch and strict binding",
     "status": "PASS",
+    "scope": "Step 1-3 controlled d-shell submission",
+    "basis": "A committed intent and command-bound permit allow one spawn. The job binding and receipt identify the same intent.",
+    "implementation": [
+      "src/ai_chem_input/submission/service.py",
+      "src/ai_chem_input/submission/store.py",
+      "src/ai_chem_input/submission/runner.py"
+    ],
+    "evidence": [
+      "Target regression"
+    ],
+    "revision": "324cee647bc1f8a45711b1c5ea344ab992ace0a6",
     "automated_status": "PASS",
     "test_ids": [
       "tests/integration/submission/test_service.py::test_s13_01_submit_once"
@@ -13,6 +24,17 @@
     "id": "S13-02",
     "title": "Request redelivery and stable identity",
     "status": "PASS",
+    "scope": "Step 1-3 controlled d-shell submission",
+    "basis": "Request redelivery reuses the durable intent and token. A conflicting digest blocks.",
+    "implementation": [
+      "src/ai_chem_input/submission/identity.py",
+      "src/ai_chem_input/submission/service.py",
+      "src/ai_chem_input/submission/store.py"
+    ],
+    "evidence": [
+      "Target regression"
+    ],
+    "revision": "324cee647bc1f8a45711b1c5ea344ab992ace0a6",
     "automated_status": "PASS",
     "test_ids": [
       "tests/integration/submission/test_safety.py::test_restarted_client_object_uses_only_durable_server_state",
@@ -25,6 +47,16 @@
     "id": "S13-03",
     "title": "Labels and physical/scientific aliases",
     "status": "PASS",
+    "scope": "Step 1-3 controlled d-shell submission",
+    "basis": "Labels cannot create another physical or scientific run. Deliberate recovery has a separately fenced successor.",
+    "implementation": [
+      "src/ai_chem_input/submission/identity.py",
+      "src/ai_chem_input/submission/store.py"
+    ],
+    "evidence": [
+      "Target regression"
+    ],
+    "revision": "324cee647bc1f8a45711b1c5ea344ab992ace0a6",
     "automated_status": "PASS",
     "test_ids": [
       "tests/integration/submission/test_safety.py::test_s13_03_same_physical_bundle_cannot_get_a_new_manifest_run",
@@ -37,6 +69,16 @@
     "id": "S13-04",
     "title": "Bundle integrity and source immutability",
     "status": "PASS",
+    "scope": "Step 1-3 controlled d-shell submission",
+    "basis": "Validate READY, manifest, source and generated files. Reject a used directory and preserve preparation rows.",
+    "implementation": [
+      "src/ai_chem_input/submission/preflight.py",
+      "src/ai_chem_input/submission/service.py"
+    ],
+    "evidence": [
+      "Target regression"
+    ],
+    "revision": "324cee647bc1f8a45711b1c5ea344ab992ace0a6",
     "automated_status": "PASS",
     "test_ids": [
       "tests/integration/submission/test_safety.py::test_preparation_rows_never_change",
@@ -53,8 +95,19 @@
     "id": "S13-05",
     "title": "Accepted timeout/crash recovery",
     "status": "PASS",
+    "scope": "Step 1-3 controlled d-shell submission",
+    "basis": "An accepted job survives timeout or client death. Recovery binds a strong match without resubmission.",
+    "implementation": [
+      "src/ai_chem_input/submission/reconcile.py",
+      "src/ai_chem_input/submission/service.py"
+    ],
+    "evidence": [
+      "Target regression"
+    ],
+    "revision": "324cee647bc1f8a45711b1c5ea344ab992ace0a6",
     "automated_status": "PASS",
     "test_ids": [
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_05_uncertain_controller_job_conflicting_ar_never_resubmits",
       "tests/integration/submission/test_oge62_service.py::test_oge_timeout_recovery_uses_pinned_kst_and_never_resubmits[False]",
       "tests/integration/submission/test_oge62_service.py::test_oge_timeout_recovery_uses_pinned_kst_and_never_resubmits[True]",
       "tests/integration/submission/test_safety.py::test_restarted_client_object_uses_only_durable_server_state",
@@ -68,6 +121,17 @@
     "id": "S13-06",
     "title": "Fence-before-spawn crash",
     "status": "PASS",
+    "scope": "Step 1-3 controlled d-shell submission",
+    "basis": "A crash between the fence and spawn cannot issue a second permit.",
+    "implementation": [
+      "src/ai_chem_input/submission/store.py",
+      "src/ai_chem_input/submission/receipts.py",
+      "src/ai_chem_input/submission/service.py"
+    ],
+    "evidence": [
+      "Target regression"
+    ],
+    "revision": "324cee647bc1f8a45711b1c5ea344ab992ace0a6",
     "automated_status": "PASS",
     "test_ids": [
       "tests/integration/submission/test_safety.py::test_s13_13_fence_commit_unknown_never_returns_second_permit",
@@ -80,8 +144,20 @@
     "id": "S13-07",
     "title": "Immutable receipt and DB crash recovery",
     "status": "PASS",
+    "scope": "Step 1-3 controlled d-shell submission",
+    "basis": "Exclusive, hashed publication survives a failed DB bind. Conflicting receipts stop recovery.",
+    "implementation": [
+      "src/ai_chem_input/submission/receipts.py",
+      "src/ai_chem_input/submission/reconcile.py",
+      "src/ai_chem_input/submission/store.py"
+    ],
+    "evidence": [
+      "Target regression"
+    ],
+    "revision": "324cee647bc1f8a45711b1c5ea344ab992ace0a6",
     "automated_status": "PASS",
     "test_ids": [
+      "tests/integration/submission/test_open_d_production.py::test_receipt_loss_signal_and_disjoint_identity",
       "tests/integration/submission/test_safety.py::test_receipt_exclusive_same_content_and_conflict",
       "tests/integration/submission/test_safety.py::test_receipt_tampering_requires_review_not_loose_job_id_recovery",
       "tests/integration/submission/test_safety.py::test_s13_07_parent_fsync_failure_after_receipt_publish_is_recoverable",
@@ -104,6 +180,16 @@
     "id": "S13-08",
     "title": "Unknown/delayed observation never retries",
     "status": "PASS",
+    "scope": "Step 1-3 controlled d-shell submission",
+    "basis": "Delayed visibility and elapsed grace preserve uncertainty. Neither permits another spawn.",
+    "implementation": [
+      "src/ai_chem_input/submission/reconcile.py",
+      "src/ai_chem_input/submission/worker.py"
+    ],
+    "evidence": [
+      "Target regression"
+    ],
+    "revision": "324cee647bc1f8a45711b1c5ea344ab992ace0a6",
     "automated_status": "PASS",
     "test_ids": [
       "tests/integration/submission/test_safety.py::test_s13_08_grace_expiry_is_not_nonacceptance",
@@ -121,6 +207,16 @@
     "id": "S13-09",
     "title": "Weak/multiple identity evidence",
     "status": "PASS",
+    "scope": "Step 1-3 controlled d-shell submission",
+    "basis": "Weak, conflicting and multiple candidates cannot bind an identity automatically.",
+    "implementation": [
+      "src/ai_chem_input/submission/reconcile.py",
+      "src/ai_chem_input/submission/sge.py"
+    ],
+    "evidence": [
+      "Target regression"
+    ],
+    "revision": "324cee647bc1f8a45711b1c5ea344ab992ace0a6",
     "automated_status": "PASS",
     "test_ids": [
       "tests/integration/submission/test_oge62_service.py::test_oge_dates_do_not_bypass_identity_postfilters[cwd-/SYNTHETIC/wrong]",
@@ -143,8 +239,28 @@
     "id": "S13-10",
     "title": "Strict scheduler parsers and bounded clients",
     "status": "PASS",
+    "scope": "Step 1-3 controlled d-shell submission",
+    "basis": "Require a strict acknowledgment and bounded output, timeout, cleanup and identity parsing.",
+    "implementation": [
+      "src/ai_chem_input/submission/sge.py",
+      "src/ai_chem_input/submission/runner.py"
+    ],
+    "evidence": [
+      "Target regression"
+    ],
+    "revision": "324cee647bc1f8a45711b1c5ea344ab992ace0a6",
     "automated_status": "PASS",
     "test_ids": [
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_10_accounting_master_and_pe_task[-arid undefined\\n-absent]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_10_accounting_master_and_pe_task[arid undefined\\n-arid 42\\n-unknown]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_10_retained_oge_ar_contract[-absent]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_10_retained_oge_ar_contract[arid 0\\n-non_ar]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_10_retained_oge_ar_contract[arid 42\\n-ar]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_10_retained_oge_ar_contract[arid 42\\nar_id 43\\n-unknown]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_10_retained_oge_ar_contract[arid bad\\n-unknown]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_10_retained_oge_ar_contract[arid undefined\\n-non_ar]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_10_retained_oge_ar_contract[arid undefined\\nar_id 42\\n-unknown]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_10_retained_oge_ar_contract[arid undefined\\narid_other 42\\n-unknown]",
       "tests/integration/submission/test_runner.py::test_bounded_synthetic_process_and_protocol[import os,signal\\nos.kill(os.getpid(),signal.SIGTERM)\\n-None]",
       "tests/integration/submission/test_runner.py::test_bounded_synthetic_process_and_protocol[import sys\\nsys.stdout.buffer.write(b'12345\\\\n')\\nsys.stderr.buffer.write(b'warning')\\n-12345]",
       "tests/integration/submission/test_runner.py::test_bounded_synthetic_process_and_protocol[import sys\\nsys.stdout.buffer.write(b'\\\\xff')\\n-None]",
@@ -254,8 +370,38 @@
     "id": "S13-11",
     "title": "Controller user-wide 320-slot admission including pending/held/error",
     "status": "PASS",
+    "scope": "Step 1-3 controlled d-shell submission",
+    "basis": "Use fresh owner-wide observations, pending PE upper bounds and unseen reservations. Unknown usage or AR blocks.",
+    "implementation": [
+      "src/ai_chem_input/submission/admission.py",
+      "src/ai_chem_input/submission/sge.py"
+    ],
+    "evidence": [
+      "Target regression"
+    ],
+    "revision": "324cee647bc1f8a45711b1c5ea344ab992ace0a6",
     "automated_status": "PASS",
     "test_ids": [
+      "tests/integration/submission/test_admission_inventory.py::test_active_job_only_in_default_view_requires_review",
+      "tests/integration/submission/test_admission_inventory.py::test_approved_flags_alone_cannot_replace_pending_and_selector_records",
+      "tests/integration/submission/test_admission_inventory.py::test_collector_preserves_inputs_and_reports_both_missing_capabilities",
+      "tests/integration/submission/test_admission_inventory.py::test_filtered_default_blocks_even_when_both_xml_sections_exist",
+      "tests/integration/submission/test_admission_inventory.py::test_omitted_ar_resolved_only_by_matching_qmaster_xml[-False-AR_STATUS_UNKNOWN]",
+      "tests/integration/submission/test_admission_inventory.py::test_omitted_ar_resolved_only_by_matching_qmaster_xml[<JB_ar>0</JB_ar>-False-None]",
+      "tests/integration/submission/test_admission_inventory.py::test_omitted_ar_resolved_only_by_matching_qmaster_xml[<JB_ar>0</JB_ar>-True-RESOURCE_UNKNOWN]",
+      "tests/integration/submission/test_admission_inventory.py::test_omitted_ar_resolved_only_by_matching_qmaster_xml[<JB_ar>42</JB_ar>-False-EXTERNAL_AR_JOB]",
+      "tests/integration/submission/test_admission_inventory.py::test_only_identified_retained_rows_are_excluded[finished-]",
+      "tests/integration/submission/test_admission_inventory.py::test_only_identified_retained_rows_are_excluded[zombie-z]",
+      "tests/integration/submission/test_admission_inventory.py::test_real_pending_summary_is_not_the_requested_upper[288-True]",
+      "tests/integration/submission/test_admission_inventory.py::test_real_pending_summary_is_not_the_requested_upper[289-False]",
+      "tests/integration/submission/test_admission_inventory.py::test_requested_pe_xml_and_unbounded_detail",
+      "tests/integration/submission/test_admission_inventory.py::test_retained_and_active_rows_for_same_identity_block[False]",
+      "tests/integration/submission/test_admission_inventory.py::test_retained_and_active_rows_for_same_identity_block[True]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_11_untrusted_ar_fields_reject_before_submission[enabled]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_11_untrusted_ar_fields_reject_before_submission[profile_options]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_11_untrusted_ar_fields_reject_before_submission[request_ar]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_11_untrusted_ar_fields_reject_before_submission[request_options]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_11_untrusted_ar_fields_reject_before_submission[site_options]",
       "tests/integration/submission/test_hpc_acceptance.py::test_s13_11_ar_gate_on_final_observation[-explicit_only-AR_STATUS_UNKNOWN]",
       "tests/integration/submission/test_hpc_acceptance.py::test_s13_11_ar_gate_on_final_observation[-verified_omission_means_non_ar-None]",
       "tests/integration/submission/test_hpc_acceptance.py::test_s13_11_ar_gate_on_final_observation[advance_reservation: 45\\n-verified_omission_means_non_ar-EXTERNAL_AR_JOB]",
@@ -299,9 +445,19 @@
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_admission_requires_explicit_conservative_policy[running_only]",
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_admission_requires_explicit_conservative_policy[unknown]",
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-E]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-EhRqw]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-Ehqw]",
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-Eqw]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-RS]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-RT]",
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-Rq]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-Rqw]",
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-Rr]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-Rs]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-RtS]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-RtT]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-Rt]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-Rts]",
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-S]",
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-T]",
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-d]",
@@ -313,11 +469,24 @@
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-qw]",
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-r]",
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-s]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-tS]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-tT]",
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-t]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[288-True-ts]",
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-E]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-EhRqw]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-Ehqw]",
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-Eqw]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-RS]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-RT]",
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-Rq]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-Rqw]",
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-Rr]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-Rs]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-RtS]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-RtT]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-Rt]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-Rts]",
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-S]",
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-T]",
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-d]",
@@ -329,7 +498,10 @@
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-qw]",
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-r]",
       "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-s]",
-      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-t]"
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-tS]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-tT]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-t]",
+      "tests/unit/submission/test_rqs_admission.py::test_s13_11_controller_counts_all_active_states_at_boundary[289-False-ts]"
     ],
     "local_blocker": null
   },
@@ -337,6 +509,16 @@
     "id": "S13-12",
     "title": "Reservation/PE row deduplication",
     "status": "PASS",
+    "scope": "Step 1-3 controlled d-shell submission",
+    "basis": "Count a master and PE rows once, charge each unseen reservation, and count the candidate once.",
+    "implementation": [
+      "src/ai_chem_input/submission/admission.py",
+      "src/ai_chem_input/submission/sge.py"
+    ],
+    "evidence": [
+      "Target regression"
+    ],
+    "revision": "324cee647bc1f8a45711b1c5ea344ab992ace0a6",
     "automated_status": "PASS",
     "test_ids": [
       "tests/integration/submission/test_rqs_service.py::test_s13_12_unseen_pending_still_obeys_single_job_pilot_limit",
@@ -361,8 +543,23 @@
     "id": "S13-13",
     "title": "Concurrent writers and CAS/DB failures",
     "status": "PASS",
+    "scope": "Step 1-3 controlled d-shell submission",
+    "basis": "The shared lock, compare-and-swap and durable fence prevent concurrent or ambiguous second dispatch.",
+    "implementation": [
+      "src/ai_chem_input/submission/store.py",
+      "src/ai_chem_input/submission/service.py"
+    ],
+    "evidence": [
+      "Target regression"
+    ],
+    "revision": "324cee647bc1f8a45711b1c5ea344ab992ace0a6",
     "automated_status": "PASS",
     "test_ids": [
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_13_bound_permit_cannot_override_disabled_ar[-@]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_13_bound_permit_cannot_override_disabled_ar[-C]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_13_bound_permit_cannot_override_disabled_ar[-ar=42]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_13_bound_permit_cannot_override_disabled_ar[-ar]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_13_bound_permit_cannot_override_disabled_ar[-jsv]",
       "tests/integration/submission/test_safety.py::test_s13_13_cas_rollback_and_command_bound_permit",
       "tests/integration/submission/test_safety.py::test_s13_13_fence_commit_unknown_never_returns_second_permit",
       "tests/integration/submission/test_safety.py::test_s13_13_two_process_writers_and_common_lock"
@@ -373,8 +570,40 @@
     "id": "S13-14",
     "title": "Strict dry-run and side-effect-free help",
     "status": "PASS",
+    "scope": "Step 1-3 controlled d-shell submission",
+    "basis": "Dry-run and help avoid mutations and dispatch. Preview of an unapproved draft cannot authorize submission.",
+    "implementation": [
+      "src/ai_chem_input/submission/cli.py",
+      "src/ai_chem_input/submission/service.py",
+      "src/ai_chem_input/submission/preview.py"
+    ],
+    "evidence": [
+      "Target regression"
+    ],
+    "revision": "324cee647bc1f8a45711b1c5ea344ab992ace0a6",
     "automated_status": "PASS",
     "test_ids": [
+      "tests/integration/submission/test_draft_preview.py::test_preview_bundle_failure_stops_execution_analysis[changed_manifest]",
+      "tests/integration/submission/test_draft_preview.py::test_preview_bundle_failure_stops_execution_analysis[changed_payload]",
+      "tests/integration/submission/test_draft_preview.py::test_preview_bundle_failure_stops_execution_analysis[missing]",
+      "tests/integration/submission/test_draft_preview.py::test_preview_bundle_failure_stops_execution_analysis[stage]",
+      "tests/integration/submission/test_draft_preview.py::test_preview_bundle_failure_stops_execution_analysis[unknown_ref]",
+      "tests/integration/submission/test_draft_preview.py::test_preview_bundle_failure_stops_execution_analysis[used]",
+      "tests/integration/submission/test_draft_preview.py::test_preview_inputs_still_fail_production_validation[False]",
+      "tests/integration/submission/test_draft_preview.py::test_preview_inputs_still_fail_production_validation[True]",
+      "tests/integration/submission/test_draft_preview.py::test_preview_is_read_only_even_with_pending_evidence",
+      "tests/integration/submission/test_draft_preview.py::test_preview_keeps_ar_and_pinned_path_blockers",
+      "tests/integration/submission/test_draft_preview.py::test_preview_module_entrypoint",
+      "tests/integration/submission/test_draft_preview.py::test_preview_requires_explicit_offline_draft[bad_port]",
+      "tests/integration/submission/test_draft_preview.py::test_preview_requires_explicit_offline_draft[completed_review]",
+      "tests/integration/submission/test_draft_preview.py::test_preview_requires_explicit_offline_draft[live]",
+      "tests/integration/submission/test_draft_preview.py::test_preview_requires_explicit_offline_draft[missing_live]",
+      "tests/integration/submission/test_draft_preview.py::test_preview_requires_explicit_offline_draft[other_field]",
+      "tests/integration/submission/test_draft_preview.py::test_preview_requires_explicit_offline_draft[partial_review]",
+      "tests/integration/submission/test_draft_preview.py::test_preview_separates_schema_and_reference_failures[malformed_both]",
+      "tests/integration/submission/test_draft_preview.py::test_preview_separates_schema_and_reference_failures[profile_id]",
+      "tests/integration/submission/test_draft_preview.py::test_preview_separates_schema_and_reference_failures[revision]",
+      "tests/integration/submission/test_draft_preview.py::test_preview_separates_schema_and_reference_failures[schema]",
       "tests/integration/submission/test_safety.py::test_help_is_process_and_state_free",
       "tests/integration/submission/test_safety.py::test_s13_14_strict_dry_run_no_writes_queries_tokens_or_lock"
     ],
@@ -383,10 +612,38 @@
   {
     "id": "S13-15",
     "title": "Actual SGE defaults/environment/CLI precedence",
-    "status": "NOT_RUN",
+    "status": "PASS",
+    "scope": "Step 1-3 controlled d-shell submission",
+    "basis": "The approved direct-entry command and actual environment were checked for this d-shell policy on node134. Ordinary-script equivalence is unverified.",
+    "implementation": [
+      "src/ai_chem_input/submission/sge.py",
+      "src/ai_chem_input/submission/preflight.py",
+      "tools/boundary/pilot_review.py",
+      "tools/boundary/mpi_supervisor.py",
+      "tools/boundary/pilot_node.py"
+    ],
+    "evidence": [
+      "Target regression",
+      "39330/39331",
+      "39677",
+      "39682",
+      "40093"
+    ],
+    "revision": "324cee647bc1f8a45711b1c5ea344ab992ace0a6",
     "automated_status": "PASS",
     "test_ids": [
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_15_sealed_script_ar_rejected_before_fence[#$ -@ opts]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_15_sealed_script_ar_rejected_before_fence[#$ -C ALT]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_15_sealed_script_ar_rejected_before_fence[#$ -ar 42]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_15_sealed_script_ar_rejected_before_fence[#$ -cwd -ar 42]",
+      "tests/integration/submission/test_direct_env.py::test_archive_pair_rejects_identity_conflicts_and_hides_values",
+      "tests/integration/submission/test_direct_env.py::test_diagnostic_spec_and_collection",
+      "tests/integration/submission/test_direct_env.py::test_overlay_changes_only_reviewed_code_without_new_imports",
+      "tests/integration/submission/test_direct_env.py::test_reconcile_rejected_wait_and_preserve_all_evidence",
+      "tests/integration/submission/test_direct_env.py::test_successor_reuses_external_pins_and_rejects_changed_source",
       "tests/integration/submission/test_hpc_acceptance.py::test_s13_15_job_path_bound_to_command_and_separate_from_client",
+      "tests/integration/submission/test_hpc_acceptance.py::test_s13_15_job_tmpdir_comparison_cannot_release_dispatch[PATH_sha256-EXECUTION_ENV_MISMATCH]",
+      "tests/integration/submission/test_hpc_acceptance.py::test_s13_15_job_tmpdir_comparison_cannot_release_dispatch[job_entry_PATH_sha256-JOB_PATH_EXPORT_UNVERIFIED]",
       "tests/integration/submission/test_hpc_acceptance.py::test_s13_15_literal_path_rejects_ambiguous_entries[paths0]",
       "tests/integration/submission/test_hpc_acceptance.py::test_s13_15_literal_path_rejects_ambiguous_entries[paths10]",
       "tests/integration/submission/test_hpc_acceptance.py::test_s13_15_literal_path_rejects_ambiguous_entries[paths11]",
@@ -406,20 +663,69 @@
       "tests/integration/submission/test_hpc_acceptance.py::test_s13_15_repinning_mismatched_capture_cannot_clear_gate[PATH_sha256]",
       "tests/integration/submission/test_hpc_acceptance.py::test_s13_15_repinning_mismatched_capture_cannot_clear_gate[command_policy_sha256]",
       "tests/integration/submission/test_hpc_acceptance.py::test_s13_15_repinning_mismatched_capture_cannot_clear_gate[job_entry_PATH_sha256]",
+      "tests/integration/submission/test_hpc_acceptance.py::test_s13_15_writable_scratch_can_shadow_a_launcher[executable]",
+      "tests/integration/submission/test_hpc_acceptance.py::test_s13_15_writable_scratch_can_shadow_a_launcher[symlink]",
+      "tests/integration/submission/test_mpi_node_runtime.py::test_production_preflight_and_replay_use_actual_vasp_node",
       "tests/integration/submission/test_safety.py::test_qmaster_change_blocks_client_execution[reconcile]",
       "tests/integration/submission/test_safety.py::test_qmaster_change_blocks_client_execution[submit]",
       "tests/unit/submission/test_contracts.py::test_default_live_false_and_exact_command",
       "tests/unit/submission/test_contracts.py::test_s13_15_effective_precedence_needs_explicit_local_approval[d-export_all_removed]",
-      "tests/unit/submission/test_contracts.py::test_s13_15_effective_precedence_needs_explicit_local_approval[f-node_selection_removed]"
+      "tests/unit/submission/test_contracts.py::test_s13_15_effective_precedence_needs_explicit_local_approval[f-node_selection_removed]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_ambiguous_capture_rejected[JOB_ID=102-JOB_ID=103]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_ambiguous_capture_rejected[PATH=-PATH=/bin\\x00PATH=]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_ambiguous_capture_rejected[QUEUE=all.q-QUEUE=other.q]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_ambiguous_capture_rejected[SGE_TASK_ID=undefined-SGE_TASK_ID=1]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_ambiguous_capture_rejected[TMPDIR=-TMPDIR=/other\\x00TMPDIR=]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_ambiguous_capture_rejected[second line\\x00-second line]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_baseline_digest_from_independent_record",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_compare_prefixed_path_without_execution",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_reject_nonliteral_or_unverified_prefix[./tmp/102.1.all.q-/SYNTHETIC/intel/bin:/usr/bin:/bin-/tmp/102.1.all.q]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_reject_nonliteral_or_unverified_prefix[/opt/other-/SYNTHETIC/intel/bin:/usr/bin:/bin-/tmp/102.1.all.q]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_reject_nonliteral_or_unverified_prefix[/tmp/102.1.all.q-/SYNTHETIC/intel/bin:/usr/bin:/bin-/tmp/101.1.all.q]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_reject_nonliteral_or_unverified_prefix[/tmp/102.1.all.q-/SYNTHETIC/intel/bin:/usr/bin:/bin-None]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_reject_nonliteral_or_unverified_prefix[/tmp/102.1.all.q-/SYNTHETIC/intel/bin:/usr/bin:/bin:-/tmp/102.1.all.q]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_reject_nonliteral_or_unverified_prefix[/tmp/102.1.all.q-/SYNTHETIC/intel/bin:/usr/bin:/bin\\n-/tmp/102.1.all.q]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_reject_nonliteral_or_unverified_prefix[/tmp/102.1.all.q-/tmp/102.1.all.q:/SYNTHETIC/intel/bin:/usr/bin:/bin-/tmp/102.1.all.q]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_reject_nonliteral_or_unverified_prefix[/tmp/102.1.all.q-/usr/bin:/SYNTHETIC/intel/bin:/bin-/tmp/102.1.all.q]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_reject_nonliteral_or_unverified_prefix[/tmp/102.1.all.q/-/SYNTHETIC/intel/bin:/usr/bin:/bin-/tmp/102.1.all.q]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_reject_nonliteral_or_unverified_prefix[/tmp/other-/SYNTHETIC/intel/bin:/usr/bin:/bin-/tmp/other]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_scratch_and_unsafe_baselines[.:/bin]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_scratch_and_unsafe_baselines[/:/bin]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_scratch_and_unsafe_baselines[/bin::/usr/bin]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_scratch_and_unsafe_baselines[/tmp/102.1.all.q:/bin]",
+      "tests/unit/submission/test_tmpdir_path.py::test_s13_15_scratch_and_unsafe_baselines[/tmp:/bin]"
     ],
-    "local_blocker": "HPC baseline comparison reports a PATH difference only. Retain LD_LIBRARY_PATH, Intel/MKL and master ldd results. For the actual d bundle, verify the approved job PATH and bind environment evidence to the selected command."
+    "local_blocker": null,
+    "closure_sha256": "3fad89ef190640e5b026f0530e7056011167af88e5808973d34a7fb0bc0f5774"
   },
   {
     "id": "S13-16",
     "title": "Native running-slot RQS evidence, target runtime and local pilot",
-    "status": "NOT_RUN",
+    "status": "PASS",
+    "scope": "Step 1-3 controlled d-shell submission",
+    "basis": "Exact target regression, benign scheduler and MPI evidence, reviewed non-AR RQS and Dialect, and the recorded 320-slot admission support the single-job scope.",
+    "implementation": [
+      "src/ai_chem_input/submission/evidence.py",
+      "src/ai_chem_input/submission/admission.py",
+      "tools/boundary/field_rehearsal.py",
+      "tools/boundary/pilot_closure.py"
+    ],
+    "evidence": [
+      "Target regression",
+      "40051",
+      "40093"
+    ],
+    "revision": "324cee647bc1f8a45711b1c5ea344ab992ace0a6",
     "automated_status": "PASS",
     "test_ids": [
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_16_capabilities_cannot_authorize_dialect_ar[--AR_STATUS_UNKNOWN]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_16_capabilities_cannot_authorize_dialect_ar[-arid 42\\n-DIALECT_AR_JOB]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_16_capabilities_cannot_authorize_dialect_ar[-arid undefined\\n-None]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_16_capabilities_cannot_authorize_dialect_ar[ar_id: 0\\n-arid undefined\\n-None]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_16_capabilities_cannot_authorize_dialect_ar[ar_id: 41\\n-arid 42\\n-AR_STATUS_UNKNOWN]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_16_capabilities_cannot_authorize_dialect_ar[ar_id: 42\\n-arid undefined\\n-AR_STATUS_UNKNOWN]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_16_capabilities_cannot_authorize_dialect_ar[ar_id: nonsense\\n-arid undefined\\n-AR_STATUS_UNKNOWN]",
+      "tests/integration/submission/test_dialect_ar_policy.py::test_s13_16_historic_unmarked_pilot_is_identity_only",
       "tests/integration/submission/test_hpc_acceptance.py::test_s13_16_dialect_rejects_unrelated_retained_accounting",
       "tests/integration/submission/test_hpc_acceptance.py::test_s13_16_legacy_dialect_only_usable_for_fenced_reconciliation",
       "tests/integration/submission/test_hpc_acceptance.py::test_s13_16_missing_or_changed_underlying_record_blocks[dialect_evidence-detail]",
@@ -435,6 +741,8 @@
       "tests/integration/submission/test_hpc_acceptance.py::test_s13_16_reviewed_native_non_ar_rule[limit users {*} to slots=320-True]",
       "tests/integration/submission/test_hpc_acceptance.py::test_s13_16_reviewed_native_non_ar_rule[limit users {*} to slots=640\\nlimit users {*} to slots=320-False]",
       "tests/integration/submission/test_hpc_acceptance.py::test_s13_16_unmodified_rqs_v2_cannot_authorize_dispatch",
+      "tests/integration/submission/test_mpi_release.py::test_static_release_and_isolated_imports",
+      "tests/integration/submission/test_open_d_pilot.py::test_release_uses_separate_static_pilot_entry",
       "tests/integration/submission/test_queue_scoped_rqs.py::test_s13_16_independent_per_queue_budgets_do_not_prove_a_shared_320_cap",
       "tests/integration/submission/test_queue_scoped_rqs.py::test_s13_16_inventory_must_include_the_registered_submission_queue",
       "tests/integration/submission/test_queue_scoped_rqs.py::test_s13_16_offline_queue_checker_uses_actual_account[False]",
@@ -512,20 +820,87 @@
       "tests/unit/submission/test_rqs_runbook.py::test_s13_16_documented_rqs_revalidation_is_read_only[unreviewed-RQS_EVIDENCE_INVALID]",
       "tests/unit/submission/test_rqs_runbook.py::test_s13_16_documented_rqs_revalidation_is_read_only[v2-None]"
     ],
-    "local_blocker": "User reports the exact target runtime, 635 tests, parser/accounting and four completed lightweight OGE pilots. Validate this revision and the independent full queue and rule listings for queue-scoped non-AR RQS privately. Controller admission evaluates only the observed owner and does not prove cluster-wide AR safety."
+    "local_blocker": null,
+    "closure_sha256": "3fad89ef190640e5b026f0530e7056011167af88e5808973d34a7fb0bc0f5774"
   },
   {
     "id": "S13-17",
     "title": "Actual approved verified-bundle submission",
-    "status": "NOT_RUN",
-    "automated_status": "NOT_RUN",
-    "test_ids": [],
-    "local_blocker": "No actual private Input/POTCAR was accessed; actual single-job d/f pilot and Cron require separate authorization."
+    "status": "PASS",
+    "scope": "Step 1-3 controlled d-shell submission",
+    "basis": "Job 40093 binds the authorized verified bundle, distinct identity, permanent fence, scheduler receipt and terminal evidence. The actual pilot supplies the field result.",
+    "implementation": [
+      "tools/boundary/pilot_retry.py",
+      "tools/boundary/field_rehearsal.py",
+      "tools/boundary/pilot_node.py",
+      "tools/boundary/pilot_closure.py"
+    ],
+    "evidence": [
+      "Target regression",
+      "40093"
+    ],
+    "revision": "324cee647bc1f8a45711b1c5ea344ab992ace0a6",
+    "automated_status": "PASS",
+    "test_ids": [
+      "tests/integration/submission/test_pilot_closure.py::test_archive_drift_cannot_close[bin/src/pilot_node.py-CLOSURE_SOURCE]",
+      "tests/integration/submission/test_pilot_closure.py::test_archive_drift_cannot_close[node-runtime.json-PILOT_EVIDENCE]",
+      "tests/integration/submission/test_pilot_closure.py::test_archive_drift_cannot_close[pilot-after.json-PILOT_EVIDENCE]",
+      "tests/integration/submission/test_pilot_closure.py::test_archive_drift_cannot_close[pilot.wait.json-PILOT_WAIT_STATUS]",
+      "tests/integration/submission/test_pilot_closure.py::test_archive_drift_cannot_close[qacct.stdout-CLOSURE_ACCOUNTING]",
+      "tests/integration/submission/test_pilot_closure.py::test_archive_drift_cannot_close[scientific-measurements.json-CLOSURE_MEASUREMENTS]",
+      "tests/integration/submission/test_pilot_closure.py::test_archive_drift_cannot_close[scientific-review.json-OPEN_D_SITE_PIN]",
+      "tests/integration/submission/test_pilot_closure.py::test_archive_drift_cannot_close[termination.json-CLOSURE_TERMINATION]",
+      "tests/integration/submission/test_pilot_closure.py::test_no_comparison_of_incompatible_observations[atoms-CLOSURE_COMPARABILITY]",
+      "tests/integration/submission/test_pilot_closure.py::test_no_comparison_of_incompatible_observations[entropy-CLOSURE_ENERGY]",
+      "tests/integration/submission/test_pilot_closure.py::test_no_comparison_of_incompatible_observations[force-CLOSURE_FORCE]",
+      "tests/integration/submission/test_pilot_closure.py::test_no_comparison_of_incompatible_observations[missing-CLOSURE_SHAPE]",
+      "tests/integration/submission/test_pilot_closure.py::test_no_comparison_of_incompatible_observations[moment-CLOSURE_SHAPE]",
+      "tests/integration/submission/test_pilot_closure.py::test_no_comparison_of_incompatible_observations[nan-INCAR_NUMBER]",
+      "tests/integration/submission/test_pilot_closure.py::test_offline_replay_is_idempotent_and_held",
+      "tests/integration/submission/test_pilot_closure.py::test_printed_values_and_quantitative_differences",
+      "tests/integration/submission/test_pilot_recovery.py::test_locked_v8_rejection_and_scoped_successor",
+      "tests/integration/submission/test_pilot_review.py::test_dispatch_rejects_drift[auth-PILOT_APPROVAL_CHANGED]",
+      "tests/integration/submission/test_pilot_review.py::test_dispatch_rejects_drift[budget-PILOT_REVIEW_SCOPE]",
+      "tests/integration/submission/test_pilot_review.py::test_dispatch_rejects_drift[changed_profile-PILOT_REVIEW_SCOPE]",
+      "tests/integration/submission/test_pilot_review.py::test_dispatch_rejects_drift[command-PILOT_REVIEW_SCOPE]",
+      "tests/integration/submission/test_pilot_review.py::test_dispatch_rejects_drift[deadline-PILOT_REVIEW_SCOPE]",
+      "tests/integration/submission/test_pilot_review.py::test_dispatch_rejects_drift[duplicate-PILOT_DUPLICATE]",
+      "tests/integration/submission/test_pilot_review.py::test_dispatch_rejects_drift[environment-PILOT_REVIEW_SCOPE]",
+      "tests/integration/submission/test_pilot_review.py::test_dispatch_rejects_drift[fence-FIELD_ALREADY_ARMED]",
+      "tests/integration/submission/test_pilot_review.py::test_dispatch_rejects_drift[missing_resource-PILOT_APPROVAL_CHANGED]",
+      "tests/integration/submission/test_pilot_review.py::test_dispatch_rejects_drift[plan-PILOT_APPROVAL]",
+      "tests/integration/submission/test_pilot_review.py::test_dispatch_rejects_drift[quota-QUOTA_EXCEEDED]",
+      "tests/integration/submission/test_pilot_review.py::test_dispatch_rejects_drift[release-OPEN_D_SITE_PIN]",
+      "tests/integration/submission/test_pilot_review.py::test_dispatch_rejects_drift[token-PILOT_APPROVAL]",
+      "tests/integration/submission/test_pilot_review.py::test_dispatch_rejects_drift[unapproved_environment-PILOT_APPROVAL_CHANGED]",
+      "tests/integration/submission/test_pilot_review.py::test_missing_decision_and_confirmation",
+      "tests/integration/submission/test_pilot_review.py::test_no_reference_proposal_and_single_dispatch",
+      "tests/integration/submission/test_pilot_review.py::test_operator_path_replays_frozen_plan_without_repreparing",
+      "tests/integration/submission/test_pilot_review.py::test_resource_gate[margin]",
+      "tests/integration/submission/test_pilot_review.py::test_resource_gate[preflight]",
+      "tests/integration/submission/test_pilot_review.py::test_resource_gate[registered]",
+      "tests/integration/submission/test_pilot_review.py::test_resource_gate[time]",
+      "tests/integration/submission/test_pilot_review.py::test_resource_gate[walltime]",
+      "tests/integration/submission/test_pilot_review.py::test_uncertain_response_never_retries"
+    ],
+    "local_blocker": null,
+    "closure_sha256": "3fad89ef190640e5b026f0530e7056011167af88e5808973d34a7fb0bc0f5774"
   },
   {
     "id": "S13-18",
     "title": "Restore/epoch/orphan evidence blocking",
     "status": "PASS",
+    "scope": "Step 1-3 controlled d-shell submission",
+    "basis": "Restore pause, epoch drift, orphan evidence or lost DB with retained anchor blocks new work.",
+    "implementation": [
+      "src/ai_chem_input/submission/store.py",
+      "src/ai_chem_input/submission/worker.py",
+      "src/ai_chem_input/submission/reconcile.py"
+    ],
+    "evidence": [
+      "Target regression"
+    ],
+    "revision": "324cee647bc1f8a45711b1c5ea344ab992ace0a6",
     "automated_status": "PASS",
     "test_ids": [
       "tests/integration/submission/test_safety.py::test_restore_pause_allows_explicit_reconcile_but_never_new_dispatch",
