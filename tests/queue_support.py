@@ -1,4 +1,5 @@
 """Synthetic M3 exports only. No scheduler client, input generator or operational profile."""
+from copy import deepcopy
 from ai_chem_input.monitoring.identity import fingerprint as h
 from ai_chem_input.queue.models import POLICY, COMPAT, plan_digest, profile_ref
 
@@ -95,7 +96,7 @@ def execution(n, mode='approved', jid='1001'):
     token, owner = h(jid)[:32], p['expected_owner']['name']
     row = dict(schema_version=1, intent_id='intent_'+jid, run_instance_id='run_'+jid,
                token=token, cluster_id=p['cluster_id'], cluster_epoch=p['cluster_epoch'], owner=owner,
-               profile=p, request=n['request'], manifest_sha256=n['request']['expected_manifest_sha256'],
+               profile=p, request=deepcopy(n['request']), manifest_sha256=n['request']['expected_manifest_sha256'],
                bundle_path=n['bundle']['path'], **{k: v for k, v in ids.items() if k != 'request_id'})
     exported = dict(intent=row, armed_at=NOW-101, dispatch_fence=1,
                     fence=dict(intent_id=row['intent_id'], request_digest=ids['request_digest'],
@@ -144,3 +145,50 @@ def validation(case, *kinds):
                                       size_bytes=len(data), sha256=sha256(data), version=1, protocol='static',
                                       compatibility={k: node('any')[k] for k in COMPAT})
     return proof, files
+
+
+def manual(jid, slots=32, state='r'):
+    return dict(job_id=str(jid), name='external_'+str(jid), state=state, slots=slots,
+                cwd='/SYNTHETIC/manual', submitted=NOW-120)
+
+
+def queue_case(*batches, jobs=()):
+    p = profile()
+    inv = capture(jobs)
+    inv.update(complete=True, scope=dict(cluster_id=p['cluster_id'], cluster_epoch=p['cluster_epoch'],
+                                       owner=p['expected_owner']['name'], revision=p['revision']))
+    return dict(schema_version=1, source='synthetic_queue', policy_version=POLICY, as_of=NOW,
+                profile=p, inventory=inv, batches=list(batches), ledger={}, validations={}, summaries={},
+                control=dict(paused=False, paused_restore=False, ledger_complete=True, ledger_consistent=True,
+                             receipts_consistent=True, consumed_approvals=[]),
+                settled={b['batch_id']: {} for b in batches},
+                policy_evidence=dict(source='synthetic', profile_sha256=h(p), hard_cap=p['user_quota_slots'],
+                                     all_active_states=True, requested_upper_slots=True, coverage_reviewed=True,
+                                     queues='all.q\n', rqs='{\n name synthetic\n enabled TRUE\n'
+                                     ' limit users {*} queues all.q to slots=320\n}\n'))
+
+
+def attach(case, n, export):
+    row = export['submission']['intent']
+    case['ledger'][row['intent_id']] = export
+    if 'review' in export:
+        bid = next(b['batch_id'] for b in case['batches'] if n in b['nodes'])
+        case['settled'][bid][row['run_instance_id']] = dict(jobs=1, slot_seconds=2880, storage_bytes=125)
+
+
+def scene(index):
+    n = node('independent')
+    jobs = [manual(2000+i) for i in range({1: 10, 2: 9, 3: 8, 4: 8, 5: 8, 6: 8}[index])]
+    batches = [batch(n)]
+    if index in (3, 4, 5):
+        parent, child = node('parent'), node('child', priority=50)
+        batches.append(batch(parent, child, bid='related', edges=[edge(parent, child)]))
+        export, job = execution(parent, {3: 'absent', 4: 'running', 5: 'pending'}[index])
+        if index == 4:
+            jobs.append(job)
+    case = queue_case(*batches, jobs=jobs)
+    if index in (3, 4, 5):
+        attach(case, parent, export)
+    if index == 6:
+        case['inventory']['complete'] = False
+    return case
