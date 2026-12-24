@@ -1,5 +1,7 @@
 # CaCu(SeO3)2 production recovery on node134
 
+For completed v9 Job 40093 use the [offline closure review](job_40093_closure.md). The preparation, approval and collection procedures below are historical for this run.
+
 ## Job 40058 and the v9 stopping point
 
 SGE reported failed 0 and exit_status 0 after 61,901 s. The field observations include 27 DAV iterations, the EDIFF message and a final timing section at 61,893.381 s. The first VASP map examined at exit contained an unpinned AVX2 object. There were zero natural waits and 67 forced waits with raw status 9. Complete forced receipts cover the tracked tasks only. Normal termination, complete rank mapping coverage and the supervisor's final OS exit remain unestablished. Execution is REJECTED. Final scientific acceptance remains PENDING even if the offline output is valid.
