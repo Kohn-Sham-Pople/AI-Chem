@@ -264,3 +264,31 @@ def test_seeded_running_attempt_holds_pilot_and_unseen_slots():
     result = c.cycle('restore',NOW)
     assert result['active_controller_jobs'] == 1 and result['S_unseen'] == 32
     assert result['mock_submit_calls'] == 0 and 'PILOT_LIMIT' in result['blocked']['fresh']
+
+
+def test_lost_response_first_seen_terminal_allows_other_batch_same_tick(trace):
+    root = create(queue_case(batch(node('first',50)), batch(node('second'),bid='second')))
+    c = Controller(root)
+    trace(root,'before')
+    assert c.cycle('send',NOW,mode='lost')['submission_state'] == 'SUBMISSION_UNCERTAIN'
+    trace(root,'lost')
+    c.server.show('90001','terminal',NOW+1)
+    result = Controller(root).worker('recover',NOW+1)
+    assert result['selected_request_id'] == 'req_second' and result['recovered_bindings'] == 1
+    assert result['active_controller_jobs'] == 1 and result['scheduler_job_id'] == '90002'
+    after = trace(root,'after',result)
+    assert after['bindings'] == ['90001','90002'] and after['samples'] == 1
+    assert after['mock_submit_calls'] == after['mock_accepted_jobs'] == 2
+
+
+def test_profile_marker_is_reread_immediately_before_cas():
+    root = create(queue_case(batch(node('one'))))
+    c = Controller(root)
+    def replace(point):
+        if point == 'E02':
+            marker = root/'lab.json'
+            data = json.loads(marker.read_bytes())
+            data['profile']['cluster_epoch'] = 'different'
+            marker.write_text(text(data))
+    assert c.worker('verify',NOW,hook=replace)['global_reasons'] == ['LAB_PROFILE_CHANGED']
+    assert c.server.records() == [] and not c.lab.all_intents()[0]['dispatch_fence']

@@ -142,6 +142,8 @@ class Lab(SubmissionStore):
 
     def guard(self, allow_paused=False):
         p = self.profile
+        require(read_small(self.root/'lab.json') == canonical(dict(kind='synthetic-m3e', profile=p)),
+                'LAB_PROFILE_CHANGED')
         with closing(self.connect()) as db:
             require(db.execute('PRAGMA application_id').fetchone()[0] == 33001
                     and db.execute('PRAGMA user_version').fetchone()[0] == 1, 'LAB_SCHEMA')

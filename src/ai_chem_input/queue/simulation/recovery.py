@@ -101,7 +101,11 @@ def recover(lab, server, captured, case):
         export, attempt = export_submission(lab, row, call)
         receipt = export.get('receipt')
         parsed = receipt['result']['parsed_job_id'] if receipt else None
-        batch = server.observe(captured, row, row['job_id'] or parsed)
+        # Use the original receipt selector throughout the evidence timeline.
+        # Recovery can learn an ID between two locked reads of the same tick.
+        # Changing the query alone would look like a conflicting observation.
+        # M3-A still checks each subsequent candidate against the recovered ID.
+        batch = server.observe(captured, row, parsed)
         require(batch['complete'] is True, 'SNAPSHOT_INCOMPLETE')
         data = dict(schema_version=1, source='synthetic_sge', profile=lab.profile, as_of=lab.now,
                     submission=export, observations=history(lab, key, batch))
