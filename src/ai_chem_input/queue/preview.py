@@ -20,6 +20,9 @@ def normalize(case):
     require(isinstance(data, dict) and type(data.get('schema_version')) is int and data['schema_version'] == 1
             and data.get('source') == 'synthetic_queue' and data.get('policy_version') == POLICY,
             'QUEUE_SCHEMA')
+    # Never drop an actual inventory when M3-E initializes its simulated world.
+    if isinstance(data.get('inventory'), dict):
+        require('observation_source' not in data['inventory'], 'OBSERVATION_ONLY')
     number(data.get('as_of'))
     require(isinstance(data.get('batches'), list) and data['batches'], 'EMPTY_QUEUE')
     for batch in data['batches']:
@@ -48,6 +51,9 @@ def controls(control):
 
 def preview(case, artifacts=None):
     """Return a stable report, never an intent, permit, approval or reservation."""
+    if isinstance(case, dict) and case.get('source') == 'observed_queue':
+        from .observed import observed_preview
+        return observed_preview(case, artifacts)
     try:
         data = normalize(case)
         profile = data['profile']

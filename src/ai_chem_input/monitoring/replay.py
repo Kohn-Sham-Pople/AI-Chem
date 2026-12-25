@@ -122,6 +122,9 @@ def timeline(case, report, row, state, known, bound_time):
     profile = case['profile']
     batches = {}
     for batch in case.get('observations', []):
+        if 'observation_source' in batch:
+            require((case['source'], batch['observation_source']) in
+                    (('archived_sge','field_sge'), ('synthetic_sge','synthetic_capture')), 'MIXED_SOURCES')
         at = instant(batch['observed_at'])
         if at <= report['as_of']:
             require(fingerprint(batches.setdefault(at, batch)) == fingerprint(batch), 'OBSERVATION_CONFLICT')
