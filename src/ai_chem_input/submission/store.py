@@ -140,13 +140,19 @@ class SubmissionStore:
                 con.execute('INSERT INTO submission_requests VALUES (?,?,?,?,?,?)',(request['request_id'],row['request_digest'],row['intent_id'],request['calculation_id'],request['stage_id'],time.time()))
                 return True
         finally: con.close()
+    def _now(self):
+        return time.time()
+
+    def _new_identity(self,plan):
+        return uuid.uuid4().hex,str(uuid.uuid4()),secrets.token_hex(16)
+
     def create_or_get_intent(self,plan):
         self.initialize(); request=loads(plan.request_json)
         existing=self.lookup(request_id=request['request_id']) or self.find(plan)
         if existing:
             require(existing['request_digest']==plan.request_digest,'IDENTITY_CONFLICT',exit_code=7)
             self.alias(request,existing); return existing
-        intent_id=uuid.uuid4().hex; run_id=str(uuid.uuid4()); token=secrets.token_hex(16); now=time.time()
+        intent_id,run_id,token=self._new_identity(plan); now=self._now()
         bundle=loads(plan.bundle.manifest_json); p=self.profile
         record=dict(schema_version=1,intent_id=intent_id,run_instance_id=run_id,token=token,cluster_id=p['cluster_id'],cluster_epoch=p['cluster_epoch'],owner=p['expected_owner']['name'],
                     request_digest=plan.request_digest,manifest_sha256=plan.bundle.manifest_sha256,bundle_path=plan.bundle.path,calculation_key=plan.calculation_key,bundle_key=plan.bundle_key,
@@ -166,7 +172,7 @@ class SubmissionStore:
         finally: con.close()
         return self.lookup(intent_id=intent_id)
     def arm_dispatch(self,intent_id,expected_version,command_json,command_digest,admission):
-        con=self.connect(True); now=time.time()
+        con=self.connect(True); now=self._now()
         try:
             with con:
                 changed=con.execute("UPDATE submission_intents SET state='DISPATCH_ARMED',dispatch_fence=1,version=version+1,armed_at=?,updated_at=? WHERE intent_id=? AND state='SUBMIT_PENDING' AND dispatch_fence=0 AND version=?",(now,now,intent_id,expected_version)).rowcount
@@ -183,7 +189,7 @@ class SubmissionStore:
             row=con.execute('SELECT * FROM submission_attempts WHERE intent_id=?',(intent_id,)).fetchone(); return dict(row) if row else None
         finally: con.close()
     def transition(self,row,state,reason,job=None,evidence=None,terminal=False,scheduler_time=None):
-        con=self.connect(True); now=time.time()
+        con=self.connect(True); now=self._now()
         try:
             with con:
                 changed=con.execute('UPDATE submission_intents SET state=?,version=version+1,updated_at=?,terminal_observed=? WHERE intent_id=? AND version=?',
