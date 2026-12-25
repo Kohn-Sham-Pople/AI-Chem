@@ -60,7 +60,7 @@ def isolated_processes_only():
         if not active:
             return
         if event == 'sqlite3.connect':
-            db = Path(unquote(urlsplit(str(args[0])).path))
+            db = Path(unquote(urlsplit(os.fsdecode(args[0])).path))
             if (db.parent.parent == base and db.parent.name.startswith('ai-chem-m3e-')
                     and db.name in ('controller.sqlite3','server.sqlite3')):
                 return

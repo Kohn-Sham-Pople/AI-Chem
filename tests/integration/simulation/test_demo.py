@@ -28,7 +28,7 @@ def test_demo_twice_with_process_database_and_file_audit(capsys, monkeypatch):
         if event.startswith(('socket.', 'os.fork', 'os.system', 'subprocess.', 'os.exec', 'os.posix_spawn')):
             violation(event)
         if event == 'sqlite3.connect':
-            path = Path(unquote(urlsplit(args[0]).path))
+            path = Path(unquote(urlsplit(os.fsdecode(args[0])).path))
             if (path.parent.parent != base or not path.parent.name.startswith('ai-chem-m3e-')
                     or path.name not in ('controller.sqlite3', 'server.sqlite3')):
                 violation(event)
