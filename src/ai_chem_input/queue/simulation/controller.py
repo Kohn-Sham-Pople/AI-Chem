@@ -20,8 +20,14 @@ LIMIT = 32 * 1024 * 1024
 
 
 def seed(case):
-    return fingerprint({k: case[k] for k in ('profile', 'policy_version', 'policy_evidence',
-                                             'ledger', 'settled', 'summaries', 'artifact_refs')})
+    pinned = {k: case[k] for k in ('profile', 'policy_version', 'policy_evidence',
+                                   'ledger', 'settled', 'summaries', 'artifact_refs')}
+    # The live status can revoke an existing proof. It cannot update the
+    # expected hashes to match replacement bytes in the same recheck.
+    pinned['validation_scope'] = {
+        name: {k: v for k, v in proof.items() if k not in ('status', 'revoked')}
+        for name, proof in case['validations'].items()}
+    return fingerprint(pinned)
 
 
 def create(case, artifacts=None):
@@ -39,6 +45,9 @@ def create(case, artifacts=None):
         write_new(files/(name+'.fixture'), value)
     with lab.transaction() as db:
         audit(db, data['as_of'], 'SEED', seed(data))
+        active = sorted(k for k, v in data['validations'].items()
+                        if v.get('status') == 'VALIDATED' and v.get('revoked') is False)
+        audit(db, data['as_of'], 'ACTIVE_PROOFS', active)
     Server(lab, create=True)
     return lab.root
 
@@ -49,6 +58,9 @@ def world(lab):
         require(text(seed(data)) == db.execute("SELECT detail FROM audit WHERE event='SEED'").fetchone()[0]
                 and canonical(data['profile']) == canonical(lab.profile), 'SEED_CHANGED')
         require(canonical(data['batches']) == canonical(lab.batches()), 'REGISTRATION_CHANGED')
+        active = loads(db.execute("SELECT detail FROM audit WHERE event='ACTIVE_PROOFS'").fetchone()[0])
+        require(all(k in active or v.get('status') != 'VALIDATED' or v.get('revoked') is not False
+                    for k, v in data['validations'].items()), 'NEW_VALIDATION')
         for bid, run, amount in db.execute('SELECT batch_id,run_instance_id,amount FROM settlements '
                                            'JOIN reservations USING(intent_id)'):
             data['settled'][bid][run] = loads(amount)
@@ -139,7 +151,7 @@ class Controller:
 
     def _record(self, cycle, report, key=None, result=None):
         lab = self.lab
-        decision = text(dict(selected=report['selected_request_id'], blocked=report['blocked'],
+        decision = text(dict(operation=self.operation, selected=report['selected_request_id'], blocked=report['blocked'],
                              resources=report['resource_breakdown'], budget=report['budget_breakdown'],
                              evidence=report['evidence_refs']))
         with lab.transaction() as db:
@@ -167,7 +179,8 @@ class Controller:
         with closing(self.lab.connect()) as db:
             old = db.execute('SELECT * FROM cycles WHERE cycle_id=?', (cycle,)).fetchone()
             if old:
-                require(old['as_of'] == self.lab.now, 'CYCLE_ID_CONFLICT')
+                require(old['as_of'] == self.lab.now and loads(old['decision'])['operation'] == self.operation,
+                        'CYCLE_ID_CONFLICT')
                 if old['result']:
                     return loads(old['result'])
             require(self.lab.now >= db.execute('SELECT max(at) FROM audit').fetchone()[0], 'CLOCK_ROLLBACK')
@@ -191,6 +204,7 @@ class Controller:
     def _cycle(self, cycle, now, mode, handoff, requested, hook):
         lab = self.lab
         lab.now = now
+        self.operation = fingerprint([mode, handoff, requested])
         require(mode in RESPONSES and type(handoff) is bool, 'MOCK_MODE')
         with lab.locked():
             cached = self._cached(cycle)
