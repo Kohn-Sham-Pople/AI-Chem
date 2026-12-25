@@ -144,7 +144,11 @@ def observe(batch, profile, row, known, bound_time, previous):
     pending = candidate['state'] in sge.PENDING_STATES
     require((displayed == 32 or (pending and displayed < 32))
             and re.fullmatch(r'mpi_32\s+range:\s*32', candidate['pe_request']), 'WEAK_IDENTITY')
-    state = candidate['state']
+    return candidate, live_state(candidate['state']), dict(sge_state=candidate['state'])
+
+
+def live_state(state):
+    require(state in sge.ACTIVE, 'LIVE_STATE_CONFLICT')
     if state in sge.PENDING_STATES:
         label = 'ERROR' if 'E' in state else 'HELD' if 'h' in state else 'QUEUED'
     elif state.startswith('d'):
@@ -153,4 +157,4 @@ def observe(batch, profile, row, known, bound_time, previous):
         label = 'SUSPENDED'
     else:
         label = 'RUNNING' if 'r' in state else 'TRANSFERRING'
-    return candidate, label, dict(sge_state=state)
+    return label

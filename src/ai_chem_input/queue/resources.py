@@ -19,6 +19,12 @@ def snapshot(batch, evidence, profile, as_of):
             and evidence['hard_cap'] == profile['user_quota_slots'], 'POLICY_UNVERIFIED')
     check_non_ar_rule(evidence['rqs'].encode(), owner, evidence['queues'].encode(),
                       submission_queue=profile['queue'])
+    return inventory_snapshot(batch, profile, as_of)
+
+
+def inventory_snapshot(batch, profile, as_of):
+    """Parse observations only. The synthetic approval gate remains in snapshot()."""
+    owner = profile['expected_owner']['name']
     require(batch['complete'] is True, 'SNAPSHOT_INCOMPLETE')
     require(type(batch['scope']['revision']) is int and batch['scope'] == dict(
         cluster_id=profile['cluster_id'], cluster_epoch=profile['cluster_epoch'],
