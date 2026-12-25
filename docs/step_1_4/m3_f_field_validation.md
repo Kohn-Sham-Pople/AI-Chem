@@ -140,7 +140,7 @@ PY
 "$PY" -B - <<'PY' | tee "$EV/counts.txt"
 import json, os, pathlib
 ids = set()
-for group, n in [('f1',127),('e',115),('abcd',701),('prior',92)]:
+for group, n in [('f1',130),('e',115),('abcd',701),('prior',92)]:
     path = pathlib.Path(os.environ['EV']) / group / 'm3-tests.jsonl'
     with path.open() as f:
         rows = [json.loads(line) for line in f]
@@ -159,8 +159,9 @@ m3f_monitor compare --case tests/fixtures/observation/capture.json \
 ```
 
 4회 pytest의 `run.log`·`m3-tests.jsonl`, `counts.txt`, 합성 JSON 두 개를 남긴다.
-기존 908건과 신규 127건의 고유 ID 1035개 전부 PASS, 공개 표본 비교 코드 0에서만 F2-04로 간다.
-중복·누락·실패가 있으면 중단한다. 시험용 로컬 Python client만 실행하며 외부 보고는 건수만 허용한다.
+기존 908건과 신규 130건의 고유 ID 1038개 전부 PASS, 공개 표본 비교 코드 0에서만 F2-04로 간다.
+`fake_calls.monitor_qstat`·`monitor_qacct`는 합성 관측 응답 수, `cited_summaries`는 재생한 공개 요약 출처다.
+실제 조회 횟수는 F2-12에서 별도로 확인한다. 중복·누락·실패가 있으면 중단한다. 시험용 로컬 Python client만 실행하며 외부 보고는 건수만 허용한다.
 
 ### F2-04 — 조회 구성과 원본 검토 근거 확인
 

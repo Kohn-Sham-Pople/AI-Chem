@@ -23,6 +23,17 @@ def normalize(case):
     # Never drop an actual inventory when M3-E initializes its simulated world.
     if isinstance(data.get('inventory'), dict):
         synthetic_inventory(data['inventory'])
+    # create() persists the seed before its first preview. Reject archived cases
+    # and tagged batches here, even when embedded under a synthetic label.
+    for group in ('ledger', 'summaries'):
+        exports = data.get(group)
+        if isinstance(exports, dict):
+            synthetic_inventory(exports)
+            for export in exports.values():
+                if isinstance(export, dict):
+                    synthetic_inventory(export)
+                    for observation in export.get('observations', []):
+                        synthetic_inventory(observation)
     number(data.get('as_of'))
     require(isinstance(data.get('batches'), list) and data['batches'], 'EMPTY_QUEUE')
     for batch in data['batches']:

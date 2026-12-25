@@ -41,7 +41,7 @@ def pytest_runtest_setup(item):
                    evidence=item.config.m3_log.name, checks=[], inputs=[], replay_clocks=[],
                    expectations=[line.strip() for line in inspect.getsource(item.function).splitlines()
                                  if 'assert ' in line or 'pytest.raises' in line],
-                   profile_sha256=[], fake_calls={}, synthetic=True)
+                   profile_sha256=[], fake_calls={}, cited_summaries=[], synthetic=True)
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -53,10 +53,14 @@ def pytest_runtest_call(item):
             return
         name = frame.f_code.co_name
         if name not in ('preview', 'replay', 'register', 'evaluate', 'snapshot', 'check_admission',
-                        '_run', 'parse_qstat', 'parse_detail', 'parse_accounting'):
+                        '_run', 'encode_query', 'parse_qstat', 'parse_detail', 'parse_accounting'):
             return
         values = frame.f_locals
         module = frame.f_globals['__name__']
+        if module == 'ai_chem_input.monitoring.capture' and name == 'encode_query':
+            calls = record['fake_calls']
+            key = 'monitor_' + values['spec'].kind
+            calls[key] = calls.get(key, 0) + 1
         if module == 'submission_support' and name == '_run':
             calls = record['fake_calls']
             key = values['spec'].kind
@@ -76,6 +80,11 @@ def pytest_runtest_call(item):
             payload = [values[k] for k in ('entry', 'reports', 'validations', 'artifacts')]
         if name in ('preview', 'replay') and isinstance(payload, dict):
             profile, at = payload.get('profile'), payload.get('as_of')
+            summary = payload.get('summary')
+            if payload.get('source') == 'synthetic_summary' and isinstance(summary, dict):
+                ref = summary.get('reference')
+                if isinstance(ref, str) and ref not in record['cited_summaries']:
+                    record['cited_summaries'].append(ref)
         if name == 'check_admission':
             payload = [values['snapshot'], values['reservations']]
         if payload is not None:

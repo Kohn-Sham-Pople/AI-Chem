@@ -305,3 +305,22 @@ def test_synthetic_policy_cannot_approve_observation_batch():
     inv = dict(c['inventory'],observation_source=actual['source'])
     with pytest.raises(InputError,match='OBSERVATION_ONLY'):
         snapshot(inv,c['policy_evidence'],p,T)
+
+
+@pytest.mark.parametrize('where',['ledger','summaries','nested'])
+def test_field_data_rejected_before_simulation_persistence(where,monkeypatch):
+    from ai_chem_input.queue.simulation.lab import Lab
+    def forbidden(*args,**kwargs):
+        pytest.fail('simulation allocated before source check')
+    monkeypatch.setattr(Lab,'create',forbidden)
+    case = queue_case(batch(node('other')))
+    p,records,ledger = scenario(bundle='/ARCHIVE/example')
+    ledger['source'] = FIELD
+    ledger['cases'][0]['source'] = 'archived_sge'
+    entry, = to_replay_cases(sample(p,records,ledger,source=FIELD))
+    if where == 'nested':
+        entry['source'] = 'synthetic_sge'
+    case['summaries' if where == 'summaries' else 'ledger']['entry'] = entry
+    for action in (create,preview):
+        with pytest.raises(InputError,match='OBSERVATION_ONLY'):
+            action(case)
