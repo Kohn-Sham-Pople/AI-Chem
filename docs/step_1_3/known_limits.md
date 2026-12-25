@@ -1,5 +1,7 @@
 # Outstanding external gates and supported boundaries
 
+**Final status.** See the [reviewed acceptance matrix](acceptance_matrix.md) for the completed target checks and bounded v9 pilot. Earlier test counts and open field gates below describe historical milestones.
+
 - The user reports 635 tests on target, four lightweight pilots, verified d input,
   parser/accounting PASS, matching LD_LIBRARY_PATH and master-node ldd, and a PATH
   difference. The remaining local checks are in [final HPC acceptance](final_hpc_acceptance.md).

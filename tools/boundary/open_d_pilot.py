@@ -314,9 +314,10 @@ def trace_context(r,job):
     return trace,start,scope,trace_digest
 
 
-def runtime_checks(r,trace,scope):
+def runtime_checks(r,trace,scope,*,report=None):
     root = node.release_root(r)
-    report = loads(read_small(root/'node-runtime.json',node.LIMIT))
+    if report is None:
+        report = loads(read_small(root/'node-runtime.json',node.LIMIT))
     view = runtime.replay(r,report,scope)
     after = loads(read_small(root/'pilot-after.json',node.LIMIT))
     require(all(after[k] == report[k] for k in ('runtime_files','mca','candidate_search'))
@@ -352,6 +353,19 @@ def cleanup_summary(trace):
     return summary
 
 
+def verified_execution(r,trace,start,scope):
+    """Shared by live collection and offline replay. Never query the scheduler here."""
+    root = node.release_root(r)
+    node.termination(trace,scope)
+    result = loads(read_small(root/'pilot-result.json'))
+    require(not os.path.lexists(root/'pilot-failure.json') and
+            all(result[k] == v for k,v in start.items()) and
+            result['evidence'] == {name:inspect(root/name)['sha256'] for name in node.ARTIFACTS},'PILOT_EVIDENCE')
+    view = runtime_checks(r,trace,scope)
+    integrity.verify_loaded(trace['maps'],view,production=True,node_verified=trace['verified_maps'])
+    return result,view
+
+
 def collect(profile,r,plan,species,audit):
     root = node.release_root(r)
     job,acct,audit = scheduler_checks(profile,r,audit)
@@ -374,13 +388,7 @@ def collect(profile,r,plan,species,audit):
                 process = dict(status='EXITED',value=os.WEXITSTATUS(word),scope='Bash boundary')
             elif os.WIFSIGNALED(word):
                 process = dict(status='SIGNALED',value=os.WTERMSIG(word),scope='Bash boundary')
-        node.termination(trace,scope)
-        result = loads(read_small(root/'pilot-result.json'))
-        require(not os.path.lexists(root/'pilot-failure.json') and
-                all(result[k] == v for k,v in start.items()) and
-                result['evidence'] == {name:inspect(root/name)['sha256'] for name in node.ARTIFACTS},'PILOT_EVIDENCE')
-        view = runtime_checks(r,trace,scope)
-        integrity.verify_loaded(trace['maps'],view,production=True,node_verified=trace['verified_maps'])
+        result,_ = verified_execution(r,trace,start,scope)
         process = dict(status='EXITED',value=0,scope='Bash, launcher, 32 VASP ranks and traced children')
         node.inputs(r,False)
         joined = read_small(root/'joined.log',128*1024*1024)

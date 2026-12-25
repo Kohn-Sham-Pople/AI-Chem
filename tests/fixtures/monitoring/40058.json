@@ -1,0 +1,21 @@
+{
+  "as_of": 1800000001,
+  "schema_version": 1,
+  "source": "synthetic_summary",
+  "summary": {
+    "collector": "HELD",
+    "execution": {
+      "cleanup": "FORCED",
+      "disposition": "REJECTED"
+    },
+    "job_id": "40058",
+    "observed_at": 1800000000,
+    "output": "VERIFIED",
+    "reference": "open_d_pilot",
+    "scheduler": {
+      "state": "TERMINAL"
+    },
+    "scientific_gate": "PENDING"
+  },
+  "summary_sha256": "7569122635e2916adcaea97d3610d0e3801542047cdd49738badc09324c46d95"
+}

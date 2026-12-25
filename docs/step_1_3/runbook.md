@@ -1,9 +1,6 @@
 # Step 1-3 local registration, effective execution and single-job pilot
 
-For the current user-level HPC acceptance, evidence fields, PATH decision and
-approved-only d-shell procedure, use [the final acceptance checklist](final_hpc_acceptance.md).
-The [parser replay](oge_6_2u7_parser_acceptance.md) and
-[RQS migration check](rqs_admission_migration.md) can run on retained records.
+**Step 1-3 is closed for the controlled d-shell submission scope.** See the [final acceptance matrix](acceptance_matrix.md), [operator decision](final_hpc_acceptance.md), [target regression record](target_regression.md) and [verified Job 40093 closure](job_40093_closure.md). No commands remain for acceptance. Preserve all original records and the armed fence. The instructions below document prior setup and separately authorized operations. They are not a request to repeat the pilot.
 
 No command in this document was executed on an actual scheduler by cloud Codex.
 Real HPC pilot and Cron activation require **separate user authorization**. Cloud
@@ -34,18 +31,7 @@ Use the existing isolated checkout; no worktree is needed. Transfer code and
 synthetic fixtures only, then use the already provisioned Python 3.9.19 linked to
 SQLite 3.46.1 on CentOS 6.9. Runtime has stdlib dependencies only. With approved
 offline dev wheels, install requirements-dev.txt in a separate approved dev env.
-Run the complete tests with -B. No OS or system library upgrade is part of this task.
-
-```sh
-PYTHONPATH=src:tests "$AI_CHEM_PY" -B -m pytest -q
-PYTHONPATH=src "$AI_CHEM_PY" -B -m ai_chem_input.submission --help
-```
-
-Live real clients are independently gated on exact Python/linked SQLite/CentOS
-runtime. The bounded runner cannot execute real SGE on the cloud's unmatched
-runtime. Synthetic subprocess tests replace that check only for hand-authored
-harmless clients under temporary runner directories, protected by execution spies.
-This does not mark S13-16 target/cluster acceptance as run.
+The [partitioned procedure](target_regression.md) isolates the private static library directory to the two tests that need it. Both groups passed. The synthetic report generator writes a new private temporary report on each run. Only the reviewed matrix combines synthetic and HPC evidence.
 
 ## 2. Private submission config and bundle reference registration
 

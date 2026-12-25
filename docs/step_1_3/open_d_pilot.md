@@ -1,14 +1,16 @@
 # CaCu(SeO3)2 production recovery on node134
 
+**Job 40093 completed and offline replay is VERIFIED.** See the [closure record](job_40093_closure.md) and [final acceptance matrix](acceptance_matrix.md). Stop here for this pilot. All preparation, approval, dispatch and replay instructions below are historical.
+
 ## Job 40058 and the v9 stopping point
 
 SGE reported failed 0 and exit_status 0 after 61,901 s. The field observations include 27 DAV iterations, the EDIFF message and a final timing section at 61,893.381 s. The first VASP map examined at exit contained an unpinned AVX2 object. There were zero natural waits and 67 forced waits with raw status 9. Complete forced receipts cover the tracked tasks only. Normal termination, complete rank mapping coverage and the supervisor's final OS exit remain unestablished. Execution is REJECTED. Final scientific acceptance remains PENDING even if the offline output is valid.
 
 Use ordinary account access from the existing checkout on the master. These commands use the original configs and data. No diagnostic allocation, VASP execution, live authorization or submission is part of the procedure. Stop on any error. Never edit a retained record, delete a fence, substitute a master system hash or retry a partial deployment.
 
-### Resume C and D after the VASP 5.4.4 compatibility update
+### Resume D only after the verified Job 40058 scientific review
 
-Job 40058 reconciliation has already completed. Preserve the existing predecessor, terminal marker, permanent fence and all prior incompatibility reports for LASPH, PILOT_VERSION and PREC. Only run the offline scientific review and master inventory here. Both steps require the sealed predecessor digest below.
+Reconciliation and offline output review are complete. Preserve the predecessor, terminal marker, permanent fence, scientific review and prior incompatibility reports. The inventory command verifies the sealed review and the retained files without running the scientific parser or publishing another review.
 
 Run in Bash from the existing checkout with `RECOVERY_COMMIT` set to the published commit SHA. Reuse the absolute `SUBMIT_CONFIG` from Job 40051 and the original `PILOT_CONFIG` and `PILOT_REQUEST`. The block also recognizes the original preview variables. If unset, it uses the documented admission-reviewed field config and requires unique original filenames under the private runtime root. Stop if any path cannot be identified. The recovery tool verifies the draft digest and request against the pinned candidate. Never substitute a new profile or a quarantined copy.
 
@@ -44,15 +46,25 @@ Run in Bash from the existing checkout with `RECOVERY_COMMIT` set to the publish
   export SUBMIT_CONFIG PILOT_CONFIG PILOT_REQUEST
   tool=tools/boundary/pilot_recovery.py
   predecessor=e6930204042317257cf70ed0d8d63c4d764ece7249a67c70492f5ffc86f72a98
-  printf '%s  %s\n' "$predecessor" "$root/predecessor.json" | sha256sum -c -
-  "$AI_CHEM_PY" -B "$tool" review
+  review=8dbf2430359904114989bcaa9e9767ad0d4de3c6d63ec546f7284ba8cd169081
+  verify_records() {
+    printf '%s  %s\n' "$predecessor" "$root/predecessor.json" \
+      "$review" "$root/scientific-review.json" | sha256sum -c -
+  }
+  verify_records
   "$AI_CHEM_PY" -B "$tool" inventory
-  printf '%s  %s\n' "$predecessor" "$root/predecessor.json" | sha256sum -c -
-  sha256sum "$root/scientific-review.json" "$root/mkl-inventory.json"
+  verify_records
+  sha256sum "$root/mkl-inventory.json"
 )
 ```
 
-**Stop after inventory.** Preserve any new incompatibility report. Do not advance to the separate proposal stage below.
+**Stop after inventory.** The command prints the inventory digest, candidate names and node provenance. Check that the digest matches the final sha256sum and that node measurement remains REQUIRED and approval PENDING. Preserve any existing inventory if a discrepancy stops the command.
+
+The v2 MKL inventory binds the sealed predecessor to the v8 release, allocation, trace, node-runtime.json and post-run record. Replay verifies node134 observations, trust classes, the ELF graph, loader probes, search aliases, MCA records and node pin digest. The pinned Direct Wait recovery policy supplies the historical Bash closure. Check that the replayed `node_provenance.libc` identifies `/lib64/libc-2.12.so` with the reported node digest `b887febac25c2ad51bf91b924c56ecb7373d3d6f2c8d8753dc9a64322762060d` and that each corresponding operand in `libc_classes` is `historical_node`. The reported master digest `73458495d508b86b0ef6cbabeb9c9a9576a4610dc1696d4181a1fbb3963fbefe` belongs to a different host.
+
+Inspect `node_closures` for the recursive dependencies of each proposed shared kernel. The master measures shared candidates and shared dependencies directly. System dependencies come from the replayed graph. The two hosts have separate cache entries, recorded as `master_cache` and `node_cache`. Node cache entries come from the retained full loader listing and require reviewed aliases. Future node preflight must freshly verify the loader cache, pin set, graph, shared files and alias resolutions before execution. Inventory does not establish which optional kernel bytes ran in Job 40058.
+
+### Retained scientific evidence
 
 The XML generator and the single OUTCAR header must agree on exactly `5.4.4` or `5.4.4.18Apr17-6-g9f103f2a35`. For Job 40058 expect the full extended identifier in `measurements.vasp_version`. The review also retains the XML generator text in `measurements.xml_generator` and the OUTCAR line in `measurements.outcar_header`. These are output identifiers. The existing execution evidence and binary pins remain separate.
 

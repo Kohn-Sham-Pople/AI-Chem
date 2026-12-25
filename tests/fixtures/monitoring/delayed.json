@@ -1,0 +1,280 @@
+{
+  "as_of": 1794153186,
+  "observations": [
+    {
+      "defaults": {
+        "cell": null,
+        "user": null
+      },
+      "observed_at": 1794153166,
+      "profile_sha256": "26f81103ded09fd667483f70497cffd08fb3f7d0947538b81110689d9d13d91d",
+      "queries": [
+        {
+          "args": [
+            "-xml",
+            "-s",
+            "a",
+            "-u",
+            "synthetic_owner"
+          ],
+          "finished_at": 1794153166,
+          "kind": "qstat",
+          "returncode": 0,
+          "started_at": 1794153165,
+          "stderr": "",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stdout": "<job_info><queue_info><job_list state=\"running\"><JB_job_number>1001</JB_job_number><JB_name>ac_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</JB_name><JB_owner>synthetic_owner</JB_owner><state>r</state><slots>32</slots></job_list></queue_info><job_info/></job_info>\n",
+          "stdout_sha256": "860e98d55d91b76172b1a1a4895bde2eb73bd3ef1e4133d865e92bc7d4554623",
+          "success": true,
+          "timeout": false,
+          "truncated": false
+        },
+        {
+          "args": [
+            "-j",
+            "1001"
+          ],
+          "finished_at": 1794153166,
+          "kind": "qstat",
+          "returncode": 0,
+          "started_at": 1794153165,
+          "stderr": "",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stdout": "job_number:                 1001\njob_name:                   ac_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nowner:                      synthetic_owner\nsge_o_workdir:              /SYNTHETIC/output/calc/stage\nenv_list:                   AI_CHEM_RUN_TOKEN=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,AI_CHEM_MANIFEST_SHA256=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\nsubmission_time:            Mon Nov  9 00:52:42 2026\nparallel environment:       mpi_32 range: 32\nar_id: 0\n",
+          "stdout_sha256": "5e9678758f2dd90228312e818ec73401eddb12e4e3e54abf8ccd9c6f3b963cb2",
+          "success": true,
+          "timeout": false,
+          "truncated": false
+        },
+        {
+          "args": [
+            "-o",
+            "synthetic_owner",
+            "-j",
+            "1001"
+          ],
+          "finished_at": 1794153166,
+          "kind": "qacct",
+          "returncode": 0,
+          "started_at": 1794153165,
+          "stderr": "",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stdout": "",
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "success": true,
+          "timeout": false,
+          "truncated": false
+        }
+      ]
+    },
+    {
+      "defaults": {
+        "cell": null,
+        "user": null
+      },
+      "observed_at": 1794153175,
+      "profile_sha256": "26f81103ded09fd667483f70497cffd08fb3f7d0947538b81110689d9d13d91d",
+      "queries": [
+        {
+          "args": [
+            "-xml",
+            "-s",
+            "a",
+            "-u",
+            "synthetic_owner"
+          ],
+          "finished_at": 1794153173,
+          "kind": "qstat",
+          "returncode": 0,
+          "started_at": 1794153172,
+          "stderr": "",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stdout": "<job_info><queue_info/><job_info/></job_info>\n",
+          "stdout_sha256": "968f3119631e8521819c9000f84dfb6109c17f102c246df781ca2341c10d8325",
+          "success": true,
+          "timeout": false,
+          "truncated": false
+        },
+        {
+          "args": [
+            "-o",
+            "synthetic_owner",
+            "-j",
+            "1001"
+          ],
+          "finished_at": 1794153175,
+          "kind": "qacct",
+          "returncode": 0,
+          "started_at": 1794153174,
+          "stderr": "",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stdout": "",
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "success": true,
+          "timeout": false,
+          "truncated": false
+        }
+      ]
+    },
+    {
+      "defaults": {
+        "cell": null,
+        "user": null
+      },
+      "observed_at": 1794153185,
+      "profile_sha256": "26f81103ded09fd667483f70497cffd08fb3f7d0947538b81110689d9d13d91d",
+      "queries": [
+        {
+          "args": [
+            "-xml",
+            "-s",
+            "a",
+            "-u",
+            "synthetic_owner"
+          ],
+          "finished_at": 1794153183,
+          "kind": "qstat",
+          "returncode": 0,
+          "started_at": 1794153182,
+          "stderr": "",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stdout": "<job_info><queue_info/><job_info/></job_info>\n",
+          "stdout_sha256": "968f3119631e8521819c9000f84dfb6109c17f102c246df781ca2341c10d8325",
+          "success": true,
+          "timeout": false,
+          "truncated": false
+        },
+        {
+          "args": [
+            "-o",
+            "synthetic_owner",
+            "-j",
+            "1001"
+          ],
+          "finished_at": 1794153185,
+          "kind": "qacct",
+          "returncode": 0,
+          "started_at": 1794153184,
+          "stderr": "",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stdout": "==============================================================\nqname        all.q\nhostname     synthetic-node\nowner        synthetic_owner\njobname      ac_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\njobnumber    1001\nqsub_time    Mon Nov  9 00:52:42 2026\nstart_time   Mon Nov  9 00:52:45 2026\nend_time     Mon Nov  9 00:52:46 2026\nfailed       0\nexit_status  0\ngranted_pe   mpi_32\nslots        32\ntaskid       undefined\narid undefined\n",
+          "stdout_sha256": "271ebac629af2a8ef3f767555cded628b9fd22b0d6750366d140034e4996fba3",
+          "success": true,
+          "timeout": false,
+          "truncated": false
+        }
+      ]
+    }
+  ],
+  "profile": {
+    "cluster_epoch": "epoch1",
+    "cluster_id": "synthetic",
+    "cluster_timezone": "Asia/Seoul",
+    "expected_owner": {
+      "name": "synthetic_owner",
+      "uid": 123
+    },
+    "id": "offline",
+    "max_queries": 5,
+    "reconcile_grace_seconds": 60,
+    "reconcile_max_observations": 3,
+    "revision": 1,
+    "state_epoch": "ledger1"
+  },
+  "schema_version": 1,
+  "source": "synthetic_sge",
+  "submission": {
+    "armed_at": 1794153161,
+    "binding": {
+      "cluster_epoch": "epoch1",
+      "cluster_id": "synthetic",
+      "intent_id": "intent1",
+      "job_id": "1001",
+      "owner": "synthetic_owner",
+      "qsub_time": 1794153161
+    },
+    "command_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "dispatch_fence": 1,
+    "fence": {
+      "intent_id": "intent1",
+      "request_digest": "bb9dd9fa7ff27a84709b29a0eac883d69c3548a43b5d11bf9ff1d635bceb0e5a",
+      "state_epoch": "ledger1"
+    },
+    "intent": {
+      "bundle_key": "87ea9c88e124c05af353f82668fad19d04776333d9b609d7053151cbecde77b7",
+      "bundle_path": "/SYNTHETIC/output/calc/stage",
+      "calculation_key": "5555555555555555555555555555555555555555555555555555555555555555",
+      "cluster_epoch": "epoch1",
+      "cluster_id": "synthetic",
+      "intent_id": "intent1",
+      "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "owner": "synthetic_owner",
+      "profile": {
+        "cluster_epoch": "epoch1",
+        "cluster_id": "synthetic",
+        "cluster_timezone": "Asia/Seoul",
+        "expected_owner": {
+          "name": "synthetic_owner",
+          "uid": 123
+        },
+        "id": "offline",
+        "max_queries": 5,
+        "reconcile_grace_seconds": 60,
+        "reconcile_max_observations": 3,
+        "revision": 1,
+        "state_epoch": "ledger1"
+      },
+      "request": {
+        "bundle_ref": "synthetic",
+        "calculation_id": "test",
+        "expected_manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "request_id": "request1",
+        "schema_version": 1,
+        "stage_id": "first",
+        "submission_profile": {
+          "id": "offline",
+          "revision": 1
+        }
+      },
+      "request_digest": "bb9dd9fa7ff27a84709b29a0eac883d69c3548a43b5d11bf9ff1d635bceb0e5a",
+      "run_instance_id": "run1",
+      "schema_version": 1,
+      "token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "receipt": {
+      "result": {
+        "cluster_epoch": "epoch1",
+        "cluster_id": "synthetic",
+        "command_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "cwd_digest": "6d09fef2d3ba172a94cb2890d6890b18171c4aff54f054614557a594203a4aa0",
+        "finished_at": "1794153163",
+        "intent_id": "intent1",
+        "intent_sha256": "ce35c29a4ee9ce36750fa0773f3abfdc4afaa7e72b41835d6e9a1643adaec6e4",
+        "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "output_overflow": false,
+        "owner": "synthetic_owner",
+        "parsed_job_id": "1001",
+        "request_digest": "bb9dd9fa7ff27a84709b29a0eac883d69c3548a43b5d11bf9ff1d635bceb0e5a",
+        "returncode": 0,
+        "run_instance_id": "run1",
+        "schema_version": 1,
+        "signal": null,
+        "spawn_status": "PROCESS_STARTED",
+        "started_at": "1794153162",
+        "stderr": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "size_bytes": 0
+        },
+        "stdout": {
+          "sha256": "d6a1a767319c3bf2a337b16e3a14916f63e432872e0f8df1cb73b32a8b338ae4",
+          "size_bytes": 5
+        },
+        "timed_out": false,
+        "token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "sha256": "59fec09f1600822d2b10f4c64f610d326cde8bfbee4635c901a884d17df6a20c",
+      "stderr": "",
+      "stdout": "1001\n"
+    }
+  }
+}

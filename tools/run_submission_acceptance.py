@@ -9,13 +9,13 @@ import json
 import platform
 import sqlite3
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PREFIX = ROOT / 'docs/step_1_3/evidence/cloud_synthetic'
 BASE = 'b510177725075ce549ef5d5fca8bcf050ab8ed03'
 REGRESSION_BASE = 'cdb6c7aff682976f5ada3ab5c8a997da3d99afbf'
 CHECKS = [
@@ -39,9 +39,9 @@ CHECKS = [
     ('S13-18', 'Restore/epoch/orphan evidence blocking', ['test_s13_18_', 'test_restore_pause_']),
 ]
 LOCAL = {
-    'S13-15': 'HPC baseline comparison reports a PATH difference only. Retain LD_LIBRARY_PATH, Intel/MKL and master ldd results. For the actual d bundle, verify the approved job PATH and bind environment evidence to the selected command.',
-    'S13-16': 'User reports the exact target runtime, 635 tests, parser/accounting and four completed lightweight OGE pilots. Validate this revision and the independent full queue and rule listings for queue-scoped non-AR RQS privately. Controller admission evaluates only the observed owner and does not prove cluster-wide AR safety.',
-    'S13-17': 'No actual private Input/POTCAR was accessed; actual single-job d/f pilot and Cron require separate authorization.',
+    'S13-15': 'Synthetic tests cannot establish actual SGE precedence or execution environment.',
+    'S13-16': 'This report does not assess target, quota or local pilot evidence.',
+    'S13-17': 'An actual approved verified-bundle submission requires separate field evidence.',
 }
 
 
@@ -71,6 +71,10 @@ def source_digest():
 def main():
     if Path.cwd() != ROOT:
         raise SystemExit('Run from the repository root.')
+    # Keep each synthetic run separate from the reviewed HPC matrix and past evidence.
+    output = Path(tempfile.mkdtemp(prefix='s13-synthetic-'))
+    prefix = output / 'evidence/cloud_synthetic'
+    print('Synthetic report directory', output, flush=True)
     plugin = Evidence()
     started = datetime.datetime.now(datetime.timezone.utc).isoformat()
     code = pytest.main(['-q', '--tb=short'], plugins=[plugin])
@@ -94,13 +98,13 @@ def main():
                   step_1_3_count=sum('/submission/' in r['test_id'] for r in tests),
                   outcomes={state: sum(r['outcome'] == state for r in tests) for state in ('PASS','FAIL','NOT_RUN')},
                   tests=tests)
-    PREFIX.parent.mkdir(parents=True, exist_ok=True)
-    PREFIX.with_suffix('.json').write_text(json.dumps(report, indent=2) + '\n')
-    PREFIX.with_suffix('.log').write_text('CLOUD_SYNTHETIC_ONLY\n' + '\n'.join(r['outcome'] + ' ' + r['test_id'] for r in tests) + '\n')
-    (PREFIX.parent.parent / 'acceptance_matrix.json').write_text(json.dumps(matrix, indent=2) + '\n')
+    prefix.parent.mkdir(parents=True, exist_ok=True)
+    prefix.with_suffix('.json').write_text(json.dumps(report, indent=2) + '\n')
+    prefix.with_suffix('.log').write_text('CLOUD_SYNTHETIC_ONLY\n' + '\n'.join(r['outcome'] + ' ' + r['test_id'] for r in tests) + '\n')
+    (output / 'acceptance_matrix.json').write_text(json.dumps(matrix, indent=2) + '\n')
     lines = ['# S13 acceptance matrix', '',
              'Evidence: [per-test results](evidence/cloud_synthetic.json), [test log](evidence/cloud_synthetic.log).', '',
-             'PASS means automated synthetic evidence. Actual cluster checks remain NOT_RUN; no scheduler/VASP pilot or Cron was executed.', '',
+             'PASS covers synthetic tests only. NOT_RUN identifies field checks outside this run. See the reviewed Step 1-3 matrix in the repository for site results.', '',
              '| Acceptance | Scope | Status | Automated cases |', '|---|---|---|---|']
     lines += ['| {id} | {title} | {status} | {count} ({automated_status}) |'.format(count=len(r['test_ids']), **r) for r in matrix]
     lines += ['', 'Full parameterized test IDs and local blockers are in acceptance_matrix.json.', '',
@@ -110,7 +114,7 @@ def main():
               'Reproduce from the repository root with the approved development dependencies:', '',
               '```sh', 'PYTHONPATH=src:tests "$AI_CHEM_PY" -B tools/run_submission_acceptance.py', '```', '',
               'This writes public synthetic evidence only; do not use it to publish private HPC outputs.', '']
-    (PREFIX.parent.parent / 'acceptance_matrix.md').write_text('\n'.join(lines))
+    (output / 'acceptance_matrix.md').write_text('\n'.join(lines))
     return int(code) or int(any(r['status'] == 'FAIL' for r in matrix))
 
 

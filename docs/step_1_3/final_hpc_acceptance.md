@@ -1,4 +1,20 @@
-# Step 1-3 최종 HPC Acceptance · d-shell 단일 작업
+# Step 1-3 최종 HPC 판정
+
+**PASS — 제출 인프라와 node134의 단일 d-shell v9 실행 범위.** [최종 판정표](acceptance_matrix.md)의 S13-01부터 S13-18까지 18개 항목이 모두 통과했다. 필수 미해결 항목은 0개이며 **추가 HPC 명령은 없다.** 이전 제출, 수집, 비교 또는 회귀 절차를 다시 수행하지 않는다.
+
+| 판정 근거 | 확인 결과 |
+|---|---|
+| 대상 리비전 | `324cee647bc1f8a45711b1c5ea344ab992ace0a6` |
+| S13-15 | 명시적으로 승인된 직접 실행 명령, 고정 환경, Bash와 MPI 실행 경로를 node134에서 확인했다. 일반 스크립트 모드와의 동등성은 미확인이다. |
+| S13-16 | CentOS 6.9, glibc 2.12, Python 3.9.19, SQLite 3.46.1. [두 번의 분리 회귀](target_regression.md)에서 정적 링크 2개와 나머지 1,526개가 통과했다. 실제 경량 작업, 40051 MPI 검증, RQS·Dialect 및 320슬롯 승인 내역을 근거로 삼았다. |
+| S13-17 | [Job 40093](job_40093_closure.md)의 승인된 입력 번들, 명령, 영구 펜스, 작업 ID, 종료 증거와 오프라인 검증 결과가 일치했다. |
+| 실행 관찰 한계 | 자연 종료 67건, 강제 정리 없음. MKL AVX2 매핑은 관찰 시점에 확인했다. 감독 프로세스 자체의 최종 OS 종료값은 독립적으로 측정하지 않았다. |
+| 과학적 판정 | 출력과 SCF는 VERIFIED. Job 40058 실행은 REJECTED. 독립 기준 계산의 적격성과 자기 상태는 미확정이며 최종 과학적 승인은 PENDING이다. |
+
+최초 제출 사양에서 S13-17의 목적은 승인된 검증 번들의 실제 제출이다. 독립 기준 계산이나 과학적 최종 승인은 인프라 종료 요건에 포함되지 않는다. 과학적 판정, 수집기의 HELD 상태, 영구 펜스와 기존 단일 작업 제한을 유지한다. 이 판정으로 Cron, 일반 운영 제출, f-shell, 후속 단계를 활성화하지 않는다.
+
+<details>
+<summary>이전 리비전의 준비 절차와 당시 미해결 사항 보관본 — 완료된 v9 작업에 재적용하지 않음</summary>
 
 운영자는 기존 네 경량 Pilot의 비공개 기록을 우선 사용한다. 이 절차는 사용자 계정에서
 코드와 증거를 검증하는 단계와, 연구실 규정에 따라 실제 계산을 승인하고 제출하는 단계를 구분한다.
@@ -184,3 +200,5 @@ Timeout·uncertain·충돌이면 새 qsub 없이 기존 intent를 조회하고
 `python -B -m ai_chem_input.submission reconcile --config "$APPROVED_D_PILOT_CONFIG" --intent-id "$SUBMIT_INTENT_ID"`
 로 복구한다(`PYTHONPATH=src`, 같은 승인된 Python). weak/multiple identity는 수동 검토한다.
 이 절차는 Cron이나 후속 stage를 활성화하지 않는다.
+
+</details>

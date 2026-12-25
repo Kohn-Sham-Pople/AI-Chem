@@ -1,0 +1,750 @@
+{
+  "as_of": 1800000001,
+  "batches": [
+    {
+      "approval": {
+        "allowed_profiles": [
+          {
+            "id": "demo",
+            "revision": 1
+          }
+        ],
+        "approval_id": "sim_batch1",
+        "approver": "synthetic_reviewer",
+        "consumed": false,
+        "plan_sha256": "c9a7d245f0c55e08b1157ced36ef38a03857b7dc51573e3dfd123b1c496dd4b4",
+        "profile_sha256": "d696abcc6dc757037f3e0562b174aabe6807ff8539fee872470a5481990deafc",
+        "source": "synthetic",
+        "status": "APPROVED",
+        "valid_from": 1799999901,
+        "valid_until": 1800000101,
+        "version": 1
+      },
+      "batch_id": "batch1",
+      "budget": {
+        "jobs": 20,
+        "slot_seconds": 64000,
+        "storage_bytes": 4000
+      },
+      "edges": [],
+      "nodes": [
+        {
+          "atom_order_sha256": "78000f9390ebddc1e3b0f86185c1d8cd13af4d44854b6927f8f360492cfd4607",
+          "bundle": {
+            "approved": true,
+            "bundle_ref": "independent",
+            "manifest": {
+              "atom_order_sha256": "78000f9390ebddc1e3b0f86185c1d8cd13af4d44854b6927f8f360492cfd4607",
+              "generated_files": {
+                "KPOINTS": {
+                  "sha256": "990c0b3466559cc5dddac52ad3da1662a5a834bc5c83d16780f87be52d0ee483"
+                },
+                "POSCAR": {
+                  "sha256": "0de860bb23a14a3776a1c00ead56f3b11001595e0523c14de3fff8d157509e2b"
+                },
+                "POTCAR": {
+                  "sha256": "93c96dfd7c162fb5e32b0b019aa02a702dcb7be5371e8686c4fef2e9c1cd1cd2"
+                }
+              },
+              "generator_version": "0.1.0",
+              "hash_schema_version": 1,
+              "identity": {
+                "calculation_id": "calc_independent",
+                "stage_id": "independent"
+              },
+              "resolved_refs": {
+                "protocol": "synthetic",
+                "structure_id": "demo",
+                "template": "synthetic"
+              },
+              "resource_request": {
+                "live_checked": false,
+                "pe": "mpi_32",
+                "queue": "all.q",
+                "quota_static": 320,
+                "slots": 32
+              },
+              "schema_version": 1,
+              "science_identity": {
+                "configuration_hash": "bdb6e884de35a422e58ad291ae402d80163619f7e39b5d51258f839f4e24e278",
+                "method_hash": "12f3c6c9d85294863df47508b4e53c504d212504bc2e2438a836feb18101e404",
+                "stage_input_hash": "7bf3484186917edd9b0d9e76a91d50edde74a616c98324267d1a920a3804a1a9"
+              },
+              "validation": {
+                "input_only": true,
+                "issues": [],
+                "result": "INPUT_VALIDATED"
+              }
+            },
+            "path": "/SYNTHETIC/independent",
+            "resolved": {
+              "profile": {
+                "vasp": {
+                  "version": "5.4.4"
+                }
+              }
+            }
+          },
+          "calculation_id": "calc_independent",
+          "configuration_hash": "bdb6e884de35a422e58ad291ae402d80163619f7e39b5d51258f839f4e24e278",
+          "input_state": "READY",
+          "method_hash": "12f3c6c9d85294863df47508b4e53c504d212504bc2e2438a836feb18101e404",
+          "node_id": "independent",
+          "priority": 10,
+          "request": {
+            "bundle_ref": "independent",
+            "calculation_id": "calc_independent",
+            "expected_manifest_sha256": "baf0e926adba9429709fbbd4cf10da9e3cc129951d095a033558f154654e1f33",
+            "request_id": "req_independent",
+            "schema_version": 1,
+            "stage_id": "independent",
+            "submission_profile": {
+              "id": "demo",
+              "revision": 1
+            }
+          },
+          "resources": {
+            "pe": "mpi_32",
+            "queue": "all.q",
+            "slots": 32,
+            "storage_bytes": 200,
+            "walltime_seconds": 100
+          },
+          "sequence": 1,
+          "stage_id": "independent",
+          "structure_sha256": "0de860bb23a14a3776a1c00ead56f3b11001595e0523c14de3fff8d157509e2b"
+        }
+      ],
+      "policy_version": "m3-preview-v1",
+      "revision": 1
+    },
+    {
+      "approval": {
+        "allowed_profiles": [
+          {
+            "id": "demo",
+            "revision": 1
+          }
+        ],
+        "approval_id": "sim_related",
+        "approver": "synthetic_reviewer",
+        "consumed": false,
+        "plan_sha256": "93fd8d1f6d59d59734868bc4aef088ce7f01f07e6c247d4b809c4b2dd96fb6dd",
+        "profile_sha256": "d696abcc6dc757037f3e0562b174aabe6807ff8539fee872470a5481990deafc",
+        "source": "synthetic",
+        "status": "APPROVED",
+        "valid_from": 1799999901,
+        "valid_until": 1800000101,
+        "version": 1
+      },
+      "batch_id": "related",
+      "budget": {
+        "jobs": 20,
+        "slot_seconds": 64000,
+        "storage_bytes": 4000
+      },
+      "edges": [
+        {
+          "artifacts": [],
+          "child_node_id": "child",
+          "compatibility": {
+            "atom_order_sha256": "78000f9390ebddc1e3b0f86185c1d8cd13af4d44854b6927f8f360492cfd4607",
+            "method_hash": "12f3c6c9d85294863df47508b4e53c504d212504bc2e2438a836feb18101e404",
+            "structure_sha256": "0de860bb23a14a3776a1c00ead56f3b11001595e0523c14de3fff8d157509e2b"
+          },
+          "parent_node_id": "parent",
+          "protocol": "static",
+          "version": 1
+        }
+      ],
+      "nodes": [
+        {
+          "atom_order_sha256": "78000f9390ebddc1e3b0f86185c1d8cd13af4d44854b6927f8f360492cfd4607",
+          "bundle": {
+            "approved": true,
+            "bundle_ref": "parent",
+            "manifest": {
+              "atom_order_sha256": "78000f9390ebddc1e3b0f86185c1d8cd13af4d44854b6927f8f360492cfd4607",
+              "generated_files": {
+                "KPOINTS": {
+                  "sha256": "990c0b3466559cc5dddac52ad3da1662a5a834bc5c83d16780f87be52d0ee483"
+                },
+                "POSCAR": {
+                  "sha256": "0de860bb23a14a3776a1c00ead56f3b11001595e0523c14de3fff8d157509e2b"
+                },
+                "POTCAR": {
+                  "sha256": "93c96dfd7c162fb5e32b0b019aa02a702dcb7be5371e8686c4fef2e9c1cd1cd2"
+                }
+              },
+              "generator_version": "0.1.0",
+              "hash_schema_version": 1,
+              "identity": {
+                "calculation_id": "calc_parent",
+                "stage_id": "parent"
+              },
+              "resolved_refs": {
+                "protocol": "synthetic",
+                "structure_id": "demo",
+                "template": "synthetic"
+              },
+              "resource_request": {
+                "live_checked": false,
+                "pe": "mpi_32",
+                "queue": "all.q",
+                "quota_static": 320,
+                "slots": 32
+              },
+              "schema_version": 1,
+              "science_identity": {
+                "configuration_hash": "bdb6e884de35a422e58ad291ae402d80163619f7e39b5d51258f839f4e24e278",
+                "method_hash": "12f3c6c9d85294863df47508b4e53c504d212504bc2e2438a836feb18101e404",
+                "stage_input_hash": "c7a19825e9c22a6cac495a9e26908276d5c342abdd3f345414b3ac426a71413c"
+              },
+              "validation": {
+                "input_only": true,
+                "issues": [],
+                "result": "INPUT_VALIDATED"
+              }
+            },
+            "path": "/SYNTHETIC/parent",
+            "resolved": {
+              "profile": {
+                "vasp": {
+                  "version": "5.4.4"
+                }
+              }
+            }
+          },
+          "calculation_id": "calc_parent",
+          "configuration_hash": "bdb6e884de35a422e58ad291ae402d80163619f7e39b5d51258f839f4e24e278",
+          "input_state": "READY",
+          "method_hash": "12f3c6c9d85294863df47508b4e53c504d212504bc2e2438a836feb18101e404",
+          "node_id": "parent",
+          "priority": 10,
+          "request": {
+            "bundle_ref": "parent",
+            "calculation_id": "calc_parent",
+            "expected_manifest_sha256": "f01c8e5e27172406cde36c6a701748be48cfaab772c730d893606d5023e718af",
+            "request_id": "req_parent",
+            "schema_version": 1,
+            "stage_id": "parent",
+            "submission_profile": {
+              "id": "demo",
+              "revision": 1
+            }
+          },
+          "resources": {
+            "pe": "mpi_32",
+            "queue": "all.q",
+            "slots": 32,
+            "storage_bytes": 200,
+            "walltime_seconds": 100
+          },
+          "sequence": 1,
+          "stage_id": "parent",
+          "structure_sha256": "0de860bb23a14a3776a1c00ead56f3b11001595e0523c14de3fff8d157509e2b"
+        },
+        {
+          "atom_order_sha256": "78000f9390ebddc1e3b0f86185c1d8cd13af4d44854b6927f8f360492cfd4607",
+          "bundle": {
+            "approved": true,
+            "bundle_ref": "child",
+            "manifest": {
+              "atom_order_sha256": "78000f9390ebddc1e3b0f86185c1d8cd13af4d44854b6927f8f360492cfd4607",
+              "generated_files": {
+                "KPOINTS": {
+                  "sha256": "990c0b3466559cc5dddac52ad3da1662a5a834bc5c83d16780f87be52d0ee483"
+                },
+                "POSCAR": {
+                  "sha256": "0de860bb23a14a3776a1c00ead56f3b11001595e0523c14de3fff8d157509e2b"
+                },
+                "POTCAR": {
+                  "sha256": "93c96dfd7c162fb5e32b0b019aa02a702dcb7be5371e8686c4fef2e9c1cd1cd2"
+                }
+              },
+              "generator_version": "0.1.0",
+              "hash_schema_version": 1,
+              "identity": {
+                "calculation_id": "calc_child",
+                "stage_id": "child"
+              },
+              "resolved_refs": {
+                "protocol": "synthetic",
+                "structure_id": "demo",
+                "template": "synthetic"
+              },
+              "resource_request": {
+                "live_checked": false,
+                "pe": "mpi_32",
+                "queue": "all.q",
+                "quota_static": 320,
+                "slots": 32
+              },
+              "schema_version": 1,
+              "science_identity": {
+                "configuration_hash": "bdb6e884de35a422e58ad291ae402d80163619f7e39b5d51258f839f4e24e278",
+                "method_hash": "12f3c6c9d85294863df47508b4e53c504d212504bc2e2438a836feb18101e404",
+                "stage_input_hash": "a342f162632478e543dedbf06bf3ac3d6df9b1c2b40aa89cc0134979f6150ec5"
+              },
+              "validation": {
+                "input_only": true,
+                "issues": [],
+                "result": "INPUT_VALIDATED"
+              }
+            },
+            "path": "/SYNTHETIC/child",
+            "resolved": {
+              "profile": {
+                "vasp": {
+                  "version": "5.4.4"
+                }
+              }
+            }
+          },
+          "calculation_id": "calc_child",
+          "configuration_hash": "bdb6e884de35a422e58ad291ae402d80163619f7e39b5d51258f839f4e24e278",
+          "input_state": "READY",
+          "method_hash": "12f3c6c9d85294863df47508b4e53c504d212504bc2e2438a836feb18101e404",
+          "node_id": "child",
+          "priority": 50,
+          "request": {
+            "bundle_ref": "child",
+            "calculation_id": "calc_child",
+            "expected_manifest_sha256": "fe706d9bd1a751376d86154e22da880de94c81f757d31f6f6580f1503d981e3e",
+            "request_id": "req_child",
+            "schema_version": 1,
+            "stage_id": "child",
+            "submission_profile": {
+              "id": "demo",
+              "revision": 1
+            }
+          },
+          "resources": {
+            "pe": "mpi_32",
+            "queue": "all.q",
+            "slots": 32,
+            "storage_bytes": 200,
+            "walltime_seconds": 100
+          },
+          "sequence": 1,
+          "stage_id": "child",
+          "structure_sha256": "0de860bb23a14a3776a1c00ead56f3b11001595e0523c14de3fff8d157509e2b"
+        }
+      ],
+      "policy_version": "m3-preview-v1",
+      "revision": 1
+    }
+  ],
+  "control": {
+    "consumed_approvals": [],
+    "ledger_complete": true,
+    "ledger_consistent": true,
+    "paused": false,
+    "paused_restore": false,
+    "receipts_consistent": true
+  },
+  "inventory": {
+    "complete": true,
+    "defaults": {
+      "cell": null,
+      "user": null
+    },
+    "observed_at": 1800000001,
+    "profile_sha256": "d696abcc6dc757037f3e0562b174aabe6807ff8539fee872470a5481990deafc",
+    "queries": [
+      {
+        "args": [
+          "-xml",
+          "-s",
+          "a",
+          "-u",
+          "synthetic_owner"
+        ],
+        "finished_at": 1800000001,
+        "kind": "qstat",
+        "returncode": 0,
+        "started_at": 1800000000,
+        "stderr": "",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "<job_info><queue_info><job_list><JB_job_number>2000</JB_job_number><JB_name>external_2000</JB_name><JB_owner>synthetic_owner</JB_owner><state>r</state><slots>32</slots></job_list><job_list><JB_job_number>2001</JB_job_number><JB_name>external_2001</JB_name><JB_owner>synthetic_owner</JB_owner><state>r</state><slots>32</slots></job_list><job_list><JB_job_number>2002</JB_job_number><JB_name>external_2002</JB_name><JB_owner>synthetic_owner</JB_owner><state>r</state><slots>32</slots></job_list><job_list><JB_job_number>2003</JB_job_number><JB_name>external_2003</JB_name><JB_owner>synthetic_owner</JB_owner><state>r</state><slots>32</slots></job_list><job_list><JB_job_number>2004</JB_job_number><JB_name>external_2004</JB_name><JB_owner>synthetic_owner</JB_owner><state>r</state><slots>32</slots></job_list><job_list><JB_job_number>2005</JB_job_number><JB_name>external_2005</JB_name><JB_owner>synthetic_owner</JB_owner><state>r</state><slots>32</slots></job_list><job_list><JB_job_number>2006</JB_job_number><JB_name>external_2006</JB_name><JB_owner>synthetic_owner</JB_owner><state>r</state><slots>32</slots></job_list><job_list><JB_job_number>2007</JB_job_number><JB_name>external_2007</JB_name><JB_owner>synthetic_owner</JB_owner><state>r</state><slots>32</slots></job_list></queue_info><job_info/></job_info>\n",
+        "stdout_sha256": "e3fd4c5aa81423f5b51eac4ac3751fe0b112a41b4cbab7468f858d26be611bf6",
+        "success": true,
+        "timeout": false,
+        "truncated": false
+      },
+      {
+        "args": [
+          "-j",
+          "2000"
+        ],
+        "finished_at": 1800000001,
+        "kind": "qstat",
+        "returncode": 0,
+        "started_at": 1800000000,
+        "stderr": "",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "job_number: 2000\njob_name: external_2000\nowner: synthetic_owner\nsge_o_workdir: /SYNTHETIC/manual\nenv_list: NONE\nsubmission_time: 1799999881\nparallel environment: mpi_32 range: 32\nar_id: 0\n",
+        "stdout_sha256": "f77f0e6439dc701e25ca796a62304e53e50e6ecabbf37c9d2822eefa012e62a3",
+        "success": true,
+        "timeout": false,
+        "truncated": false
+      },
+      {
+        "args": [
+          "-j",
+          "2001"
+        ],
+        "finished_at": 1800000001,
+        "kind": "qstat",
+        "returncode": 0,
+        "started_at": 1800000000,
+        "stderr": "",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "job_number: 2001\njob_name: external_2001\nowner: synthetic_owner\nsge_o_workdir: /SYNTHETIC/manual\nenv_list: NONE\nsubmission_time: 1799999881\nparallel environment: mpi_32 range: 32\nar_id: 0\n",
+        "stdout_sha256": "82dc7e9b9ddce1ee449e67092f633d1732beb2822de3b4296b87527542bba845",
+        "success": true,
+        "timeout": false,
+        "truncated": false
+      },
+      {
+        "args": [
+          "-j",
+          "2002"
+        ],
+        "finished_at": 1800000001,
+        "kind": "qstat",
+        "returncode": 0,
+        "started_at": 1800000000,
+        "stderr": "",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "job_number: 2002\njob_name: external_2002\nowner: synthetic_owner\nsge_o_workdir: /SYNTHETIC/manual\nenv_list: NONE\nsubmission_time: 1799999881\nparallel environment: mpi_32 range: 32\nar_id: 0\n",
+        "stdout_sha256": "f02622843ca6ad1265ebd2801f36a36d7955489fc84a483abc3446136b64b245",
+        "success": true,
+        "timeout": false,
+        "truncated": false
+      },
+      {
+        "args": [
+          "-j",
+          "2003"
+        ],
+        "finished_at": 1800000001,
+        "kind": "qstat",
+        "returncode": 0,
+        "started_at": 1800000000,
+        "stderr": "",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "job_number: 2003\njob_name: external_2003\nowner: synthetic_owner\nsge_o_workdir: /SYNTHETIC/manual\nenv_list: NONE\nsubmission_time: 1799999881\nparallel environment: mpi_32 range: 32\nar_id: 0\n",
+        "stdout_sha256": "889e6bae52fe443a6204f5ea3cbe07416b8c0e31738772265f67fb712844996d",
+        "success": true,
+        "timeout": false,
+        "truncated": false
+      },
+      {
+        "args": [
+          "-j",
+          "2004"
+        ],
+        "finished_at": 1800000001,
+        "kind": "qstat",
+        "returncode": 0,
+        "started_at": 1800000000,
+        "stderr": "",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "job_number: 2004\njob_name: external_2004\nowner: synthetic_owner\nsge_o_workdir: /SYNTHETIC/manual\nenv_list: NONE\nsubmission_time: 1799999881\nparallel environment: mpi_32 range: 32\nar_id: 0\n",
+        "stdout_sha256": "3cd7247b620a041a181f6ea94ce3976d592db5ac86db68d658a1cbaa106150ab",
+        "success": true,
+        "timeout": false,
+        "truncated": false
+      },
+      {
+        "args": [
+          "-j",
+          "2005"
+        ],
+        "finished_at": 1800000001,
+        "kind": "qstat",
+        "returncode": 0,
+        "started_at": 1800000000,
+        "stderr": "",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "job_number: 2005\njob_name: external_2005\nowner: synthetic_owner\nsge_o_workdir: /SYNTHETIC/manual\nenv_list: NONE\nsubmission_time: 1799999881\nparallel environment: mpi_32 range: 32\nar_id: 0\n",
+        "stdout_sha256": "2b2cd546125a77e392f47949fc968fb479c8f4c48954e785321ba995c1a68127",
+        "success": true,
+        "timeout": false,
+        "truncated": false
+      },
+      {
+        "args": [
+          "-j",
+          "2006"
+        ],
+        "finished_at": 1800000001,
+        "kind": "qstat",
+        "returncode": 0,
+        "started_at": 1800000000,
+        "stderr": "",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "job_number: 2006\njob_name: external_2006\nowner: synthetic_owner\nsge_o_workdir: /SYNTHETIC/manual\nenv_list: NONE\nsubmission_time: 1799999881\nparallel environment: mpi_32 range: 32\nar_id: 0\n",
+        "stdout_sha256": "7074806bd7b50ec9149ddfad2e65cc58c2d17a8388722511312d498e2e73a134",
+        "success": true,
+        "timeout": false,
+        "truncated": false
+      },
+      {
+        "args": [
+          "-j",
+          "2007"
+        ],
+        "finished_at": 1800000001,
+        "kind": "qstat",
+        "returncode": 0,
+        "started_at": 1800000000,
+        "stderr": "",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "job_number: 2007\njob_name: external_2007\nowner: synthetic_owner\nsge_o_workdir: /SYNTHETIC/manual\nenv_list: NONE\nsubmission_time: 1799999881\nparallel environment: mpi_32 range: 32\nar_id: 0\n",
+        "stdout_sha256": "d2c15569dc6ffd24890e5f6e5ea70fb282a89146f8daf9cfb803a92ffb8f945e",
+        "success": true,
+        "timeout": false,
+        "truncated": false
+      }
+    ],
+    "scope": {
+      "cluster_epoch": "epoch1",
+      "cluster_id": "synthetic_cluster",
+      "owner": "synthetic_owner",
+      "revision": 1
+    }
+  },
+  "ledger": {
+    "intent_1001": {
+      "as_of": 1800000001,
+      "observations": [
+        {
+          "defaults": {
+            "cell": null,
+            "user": null
+          },
+          "observed_at": 1799999998,
+          "profile_sha256": "d696abcc6dc757037f3e0562b174aabe6807ff8539fee872470a5481990deafc",
+          "queries": [
+            {
+              "args": [
+                "-xml",
+                "-s",
+                "a",
+                "-u",
+                "synthetic_owner"
+              ],
+              "finished_at": 1799999998,
+              "kind": "qstat",
+              "returncode": 0,
+              "started_at": 1799999997,
+              "stderr": "",
+              "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stdout": "<job_info><queue_info></queue_info><job_info/></job_info>\n",
+              "stdout_sha256": "992c60dfe74720b6ce0cf64a269314c42234625bb799e4069062ba3fc618889e",
+              "success": true,
+              "timeout": false,
+              "truncated": false
+            },
+            {
+              "args": [
+                "-o",
+                "synthetic_owner",
+                "-j",
+                "1001"
+              ],
+              "finished_at": 1799999998,
+              "kind": "qacct",
+              "returncode": 0,
+              "started_at": 1799999997,
+              "stderr": "",
+              "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stdout": "====\njobnumber 1001\njobname ac_a0064c86a582fa64f14c66f6b43708d6\nowner synthetic_owner\nqsub_time 1799999901\ngranted_pe mpi_32\nslots 32\nhostname synthetic-node\nend_time 1799999991\nexit_status 0\nfailed 0\narid undefined\n",
+              "stdout_sha256": "08116b39f30cfb2f5990bfb22f85459b57206cd77262e4b46aa81aadf044fe51",
+              "success": true,
+              "timeout": false,
+              "truncated": false
+            }
+          ]
+        }
+      ],
+      "profile": {
+        "advance_reservation_policy": "disabled",
+        "cluster_epoch": "epoch1",
+        "cluster_id": "synthetic_cluster",
+        "cluster_timezone": "UTC",
+        "controller_admission_policy": "conservative_all_active_v1",
+        "expected_owner": {
+          "name": "synthetic_owner",
+          "uid": 123
+        },
+        "id": "demo",
+        "live_enabled": false,
+        "max_new_submissions": 1,
+        "max_outstanding_controller_runs": 1,
+        "max_queries": 64,
+        "pe": "mpi_32",
+        "queue": "all.q",
+        "queue_pending_policy": "single_job_pilot",
+        "reconcile_grace_seconds": 60,
+        "reconcile_max_observations": 3,
+        "revision": 1,
+        "slots": 32,
+        "snapshot_max_age_seconds": 5,
+        "state_epoch": "47a52ac7cae2a380f7bad2fe06b3e47d03213d4cf664e2cb101aaab25a3a6a8a",
+        "user_quota_slots": 320
+      },
+      "review": {
+        "collector": "HELD",
+        "execution": {
+          "cleanup": "REAPED",
+          "disposition": "PASS",
+          "exit_status": 0,
+          "forced_phase": null,
+          "natural_waits": 2,
+          "status": "EXITED",
+          "supervisor_failure": null,
+          "timeout": false
+        },
+        "ids": {
+          "intent_id": "intent_1001",
+          "job_id": "1001",
+          "request_id": "req_parent",
+          "run_instance_id": "run_1001"
+        },
+        "manifest_sha256": "f01c8e5e27172406cde36c6a701748be48cfaab772c730d893606d5023e718af",
+        "observed_at": 1799999999,
+        "output": "VERIFIED",
+        "profile_sha256": "d696abcc6dc757037f3e0562b174aabe6807ff8539fee872470a5481990deafc",
+        "qsub_time": 1799999901,
+        "scf": "VERIFIED",
+        "scientific_gate": "PENDING"
+      },
+      "review_sha256": "4367a6ba0f2883708b26de8b519fa0921aaaf27d6756298495403d4dca999bc5",
+      "schema_version": 1,
+      "source": "synthetic_sge",
+      "submission": {
+        "armed_at": 1799999900,
+        "binding": {
+          "cluster_epoch": "epoch1",
+          "cluster_id": "synthetic_cluster",
+          "intent_id": "intent_1001",
+          "job_id": "1001",
+          "owner": "synthetic_owner",
+          "qsub_time": 1799999901
+        },
+        "dispatch_fence": 1,
+        "fence": {
+          "intent_id": "intent_1001",
+          "request_digest": "067d194e3e430c15a232dee5a31fed6a7f4ae4928a5ce480f32b352322bd353f",
+          "state_epoch": "47a52ac7cae2a380f7bad2fe06b3e47d03213d4cf664e2cb101aaab25a3a6a8a"
+        },
+        "intent": {
+          "bundle_key": "656fae5b4d6e76a26cb0a7d342d60add2d0e0477af77ac48ce5acf2bf138ce2c",
+          "bundle_path": "/SYNTHETIC/parent",
+          "calculation_key": "d09adea09dd1d2f8a216dac0bc6b3e074e8c5c4f220a8ea31c6ab8b709188727",
+          "cluster_epoch": "epoch1",
+          "cluster_id": "synthetic_cluster",
+          "intent_id": "intent_1001",
+          "manifest_sha256": "f01c8e5e27172406cde36c6a701748be48cfaab772c730d893606d5023e718af",
+          "owner": "synthetic_owner",
+          "profile": {
+            "advance_reservation_policy": "disabled",
+            "cluster_epoch": "epoch1",
+            "cluster_id": "synthetic_cluster",
+            "cluster_timezone": "UTC",
+            "controller_admission_policy": "conservative_all_active_v1",
+            "expected_owner": {
+              "name": "synthetic_owner",
+              "uid": 123
+            },
+            "id": "demo",
+            "live_enabled": false,
+            "max_new_submissions": 1,
+            "max_outstanding_controller_runs": 1,
+            "max_queries": 64,
+            "pe": "mpi_32",
+            "queue": "all.q",
+            "queue_pending_policy": "single_job_pilot",
+            "reconcile_grace_seconds": 60,
+            "reconcile_max_observations": 3,
+            "revision": 1,
+            "slots": 32,
+            "snapshot_max_age_seconds": 5,
+            "state_epoch": "47a52ac7cae2a380f7bad2fe06b3e47d03213d4cf664e2cb101aaab25a3a6a8a",
+            "user_quota_slots": 320
+          },
+          "request": {
+            "bundle_ref": "parent",
+            "calculation_id": "calc_parent",
+            "expected_manifest_sha256": "f01c8e5e27172406cde36c6a701748be48cfaab772c730d893606d5023e718af",
+            "request_id": "req_parent",
+            "schema_version": 1,
+            "stage_id": "parent",
+            "submission_profile": {
+              "id": "demo",
+              "revision": 1
+            }
+          },
+          "request_digest": "067d194e3e430c15a232dee5a31fed6a7f4ae4928a5ce480f32b352322bd353f",
+          "run_instance_id": "run_1001",
+          "schema_version": 1,
+          "token": "a0064c86a582fa64f14c66f6b43708d6"
+        }
+      }
+    }
+  },
+  "policy_evidence": {
+    "all_active_states": true,
+    "coverage_reviewed": true,
+    "hard_cap": 320,
+    "profile_sha256": "d696abcc6dc757037f3e0562b174aabe6807ff8539fee872470a5481990deafc",
+    "queues": "all.q\n",
+    "requested_upper_slots": true,
+    "rqs": "{\n name synthetic\n enabled TRUE\n limit users {*} queues all.q to slots=320\n}\n",
+    "source": "synthetic"
+  },
+  "policy_version": "m3-preview-v1",
+  "profile": {
+    "advance_reservation_policy": "disabled",
+    "cluster_epoch": "epoch1",
+    "cluster_id": "synthetic_cluster",
+    "cluster_timezone": "UTC",
+    "controller_admission_policy": "conservative_all_active_v1",
+    "expected_owner": {
+      "name": "synthetic_owner",
+      "uid": 123
+    },
+    "id": "demo",
+    "live_enabled": false,
+    "max_new_submissions": 1,
+    "max_outstanding_controller_runs": 1,
+    "max_queries": 64,
+    "pe": "mpi_32",
+    "queue": "all.q",
+    "queue_pending_policy": "single_job_pilot",
+    "reconcile_grace_seconds": 60,
+    "reconcile_max_observations": 3,
+    "revision": 1,
+    "slots": 32,
+    "snapshot_max_age_seconds": 5,
+    "state_epoch": "47a52ac7cae2a380f7bad2fe06b3e47d03213d4cf664e2cb101aaab25a3a6a8a",
+    "user_quota_slots": 320
+  },
+  "schema_version": 1,
+  "settled": {
+    "batch1": {},
+    "related": {
+      "run_1001": {
+        "jobs": 1,
+        "slot_seconds": 2880,
+        "storage_bytes": 125
+      }
+    }
+  },
+  "source": "synthetic_queue",
+  "summaries": {},
+  "validations": {}
+}

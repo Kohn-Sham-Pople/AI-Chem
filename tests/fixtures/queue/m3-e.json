@@ -1,0 +1,452 @@
+{
+  "case": {
+    "as_of": 1800000001,
+    "batches": [
+      {
+        "approval": {
+          "allowed_profiles": [
+            {
+              "id": "demo",
+              "revision": 1
+            }
+          ],
+          "approval_id": "sim_batch1",
+          "approver": "synthetic_reviewer",
+          "consumed": false,
+          "plan_sha256": "acc7795122a5bf5fe6a70dc271d57149e540b84224735f76259fcf59e65ffb23",
+          "profile_sha256": "d696abcc6dc757037f3e0562b174aabe6807ff8539fee872470a5481990deafc",
+          "source": "synthetic",
+          "status": "APPROVED",
+          "valid_from": 1799999901,
+          "valid_until": 1800000101,
+          "version": 1
+        },
+        "batch_id": "batch1",
+        "budget": {
+          "jobs": 20,
+          "slot_seconds": 64000,
+          "storage_bytes": 4000
+        },
+        "edges": [
+          {
+            "artifacts": [],
+            "child_node_id": "child",
+            "compatibility": {
+              "atom_order_sha256": "78000f9390ebddc1e3b0f86185c1d8cd13af4d44854b6927f8f360492cfd4607",
+              "method_hash": "12f3c6c9d85294863df47508b4e53c504d212504bc2e2438a836feb18101e404",
+              "structure_sha256": "0de860bb23a14a3776a1c00ead56f3b11001595e0523c14de3fff8d157509e2b"
+            },
+            "parent_node_id": "parent",
+            "protocol": "static",
+            "version": 1
+          }
+        ],
+        "nodes": [
+          {
+            "atom_order_sha256": "78000f9390ebddc1e3b0f86185c1d8cd13af4d44854b6927f8f360492cfd4607",
+            "bundle": {
+              "approved": true,
+              "bundle_ref": "parent",
+              "manifest": {
+                "atom_order_sha256": "78000f9390ebddc1e3b0f86185c1d8cd13af4d44854b6927f8f360492cfd4607",
+                "generated_files": {
+                  "KPOINTS": {
+                    "sha256": "990c0b3466559cc5dddac52ad3da1662a5a834bc5c83d16780f87be52d0ee483"
+                  },
+                  "POSCAR": {
+                    "sha256": "0de860bb23a14a3776a1c00ead56f3b11001595e0523c14de3fff8d157509e2b"
+                  },
+                  "POTCAR": {
+                    "sha256": "93c96dfd7c162fb5e32b0b019aa02a702dcb7be5371e8686c4fef2e9c1cd1cd2"
+                  }
+                },
+                "generator_version": "0.1.0",
+                "hash_schema_version": 1,
+                "identity": {
+                  "calculation_id": "calc_parent",
+                  "stage_id": "parent"
+                },
+                "resolved_refs": {
+                  "protocol": "synthetic",
+                  "structure_id": "demo",
+                  "template": "synthetic"
+                },
+                "resource_request": {
+                  "live_checked": false,
+                  "pe": "mpi_32",
+                  "queue": "all.q",
+                  "quota_static": 320,
+                  "slots": 32
+                },
+                "schema_version": 1,
+                "science_identity": {
+                  "configuration_hash": "bdb6e884de35a422e58ad291ae402d80163619f7e39b5d51258f839f4e24e278",
+                  "method_hash": "12f3c6c9d85294863df47508b4e53c504d212504bc2e2438a836feb18101e404",
+                  "stage_input_hash": "c7a19825e9c22a6cac495a9e26908276d5c342abdd3f345414b3ac426a71413c"
+                },
+                "validation": {
+                  "input_only": true,
+                  "issues": [],
+                  "result": "INPUT_VALIDATED"
+                }
+              },
+              "path": "/SYNTHETIC/parent",
+              "resolved": {
+                "profile": {
+                  "vasp": {
+                    "version": "5.4.4"
+                  }
+                }
+              }
+            },
+            "calculation_id": "calc_parent",
+            "configuration_hash": "bdb6e884de35a422e58ad291ae402d80163619f7e39b5d51258f839f4e24e278",
+            "input_state": "READY",
+            "method_hash": "12f3c6c9d85294863df47508b4e53c504d212504bc2e2438a836feb18101e404",
+            "node_id": "parent",
+            "priority": 50,
+            "request": {
+              "bundle_ref": "parent",
+              "calculation_id": "calc_parent",
+              "expected_manifest_sha256": "f01c8e5e27172406cde36c6a701748be48cfaab772c730d893606d5023e718af",
+              "request_id": "req_parent",
+              "schema_version": 1,
+              "stage_id": "parent",
+              "submission_profile": {
+                "id": "demo",
+                "revision": 1
+              }
+            },
+            "resources": {
+              "pe": "mpi_32",
+              "queue": "all.q",
+              "slots": 32,
+              "storage_bytes": 200,
+              "walltime_seconds": 100
+            },
+            "sequence": 1,
+            "stage_id": "parent",
+            "structure_sha256": "0de860bb23a14a3776a1c00ead56f3b11001595e0523c14de3fff8d157509e2b"
+          },
+          {
+            "atom_order_sha256": "78000f9390ebddc1e3b0f86185c1d8cd13af4d44854b6927f8f360492cfd4607",
+            "bundle": {
+              "approved": true,
+              "bundle_ref": "child",
+              "manifest": {
+                "atom_order_sha256": "78000f9390ebddc1e3b0f86185c1d8cd13af4d44854b6927f8f360492cfd4607",
+                "generated_files": {
+                  "KPOINTS": {
+                    "sha256": "990c0b3466559cc5dddac52ad3da1662a5a834bc5c83d16780f87be52d0ee483"
+                  },
+                  "POSCAR": {
+                    "sha256": "0de860bb23a14a3776a1c00ead56f3b11001595e0523c14de3fff8d157509e2b"
+                  },
+                  "POTCAR": {
+                    "sha256": "93c96dfd7c162fb5e32b0b019aa02a702dcb7be5371e8686c4fef2e9c1cd1cd2"
+                  }
+                },
+                "generator_version": "0.1.0",
+                "hash_schema_version": 1,
+                "identity": {
+                  "calculation_id": "calc_child",
+                  "stage_id": "child"
+                },
+                "resolved_refs": {
+                  "protocol": "synthetic",
+                  "structure_id": "demo",
+                  "template": "synthetic"
+                },
+                "resource_request": {
+                  "live_checked": false,
+                  "pe": "mpi_32",
+                  "queue": "all.q",
+                  "quota_static": 320,
+                  "slots": 32
+                },
+                "schema_version": 1,
+                "science_identity": {
+                  "configuration_hash": "bdb6e884de35a422e58ad291ae402d80163619f7e39b5d51258f839f4e24e278",
+                  "method_hash": "12f3c6c9d85294863df47508b4e53c504d212504bc2e2438a836feb18101e404",
+                  "stage_input_hash": "a342f162632478e543dedbf06bf3ac3d6df9b1c2b40aa89cc0134979f6150ec5"
+                },
+                "validation": {
+                  "input_only": true,
+                  "issues": [],
+                  "result": "INPUT_VALIDATED"
+                }
+              },
+              "path": "/SYNTHETIC/child",
+              "resolved": {
+                "profile": {
+                  "vasp": {
+                    "version": "5.4.4"
+                  }
+                }
+              }
+            },
+            "calculation_id": "calc_child",
+            "configuration_hash": "bdb6e884de35a422e58ad291ae402d80163619f7e39b5d51258f839f4e24e278",
+            "input_state": "READY",
+            "method_hash": "12f3c6c9d85294863df47508b4e53c504d212504bc2e2438a836feb18101e404",
+            "node_id": "child",
+            "priority": 10,
+            "request": {
+              "bundle_ref": "child",
+              "calculation_id": "calc_child",
+              "expected_manifest_sha256": "fe706d9bd1a751376d86154e22da880de94c81f757d31f6f6580f1503d981e3e",
+              "request_id": "req_child",
+              "schema_version": 1,
+              "stage_id": "child",
+              "submission_profile": {
+                "id": "demo",
+                "revision": 1
+              }
+            },
+            "resources": {
+              "pe": "mpi_32",
+              "queue": "all.q",
+              "slots": 32,
+              "storage_bytes": 200,
+              "walltime_seconds": 100
+            },
+            "sequence": 1,
+            "stage_id": "child",
+            "structure_sha256": "0de860bb23a14a3776a1c00ead56f3b11001595e0523c14de3fff8d157509e2b"
+          }
+        ],
+        "policy_version": "m3-preview-v1",
+        "revision": 1
+      },
+      {
+        "approval": {
+          "allowed_profiles": [
+            {
+              "id": "demo",
+              "revision": 1
+            }
+          ],
+          "approval_id": "sim_other",
+          "approver": "synthetic_reviewer",
+          "consumed": false,
+          "plan_sha256": "d43e9db57970ece7b48c9f424981bb93a5f1dd7976eb9ea56a78dfa69f300874",
+          "profile_sha256": "d696abcc6dc757037f3e0562b174aabe6807ff8539fee872470a5481990deafc",
+          "source": "synthetic",
+          "status": "APPROVED",
+          "valid_from": 1799999901,
+          "valid_until": 1800000101,
+          "version": 1
+        },
+        "batch_id": "other",
+        "budget": {
+          "jobs": 20,
+          "slot_seconds": 64000,
+          "storage_bytes": 4000
+        },
+        "edges": [],
+        "nodes": [
+          {
+            "atom_order_sha256": "78000f9390ebddc1e3b0f86185c1d8cd13af4d44854b6927f8f360492cfd4607",
+            "bundle": {
+              "approved": true,
+              "bundle_ref": "independent",
+              "manifest": {
+                "atom_order_sha256": "78000f9390ebddc1e3b0f86185c1d8cd13af4d44854b6927f8f360492cfd4607",
+                "generated_files": {
+                  "KPOINTS": {
+                    "sha256": "990c0b3466559cc5dddac52ad3da1662a5a834bc5c83d16780f87be52d0ee483"
+                  },
+                  "POSCAR": {
+                    "sha256": "0de860bb23a14a3776a1c00ead56f3b11001595e0523c14de3fff8d157509e2b"
+                  },
+                  "POTCAR": {
+                    "sha256": "93c96dfd7c162fb5e32b0b019aa02a702dcb7be5371e8686c4fef2e9c1cd1cd2"
+                  }
+                },
+                "generator_version": "0.1.0",
+                "hash_schema_version": 1,
+                "identity": {
+                  "calculation_id": "calc_independent",
+                  "stage_id": "independent"
+                },
+                "resolved_refs": {
+                  "protocol": "synthetic",
+                  "structure_id": "demo",
+                  "template": "synthetic"
+                },
+                "resource_request": {
+                  "live_checked": false,
+                  "pe": "mpi_32",
+                  "queue": "all.q",
+                  "quota_static": 320,
+                  "slots": 32
+                },
+                "schema_version": 1,
+                "science_identity": {
+                  "configuration_hash": "bdb6e884de35a422e58ad291ae402d80163619f7e39b5d51258f839f4e24e278",
+                  "method_hash": "12f3c6c9d85294863df47508b4e53c504d212504bc2e2438a836feb18101e404",
+                  "stage_input_hash": "7bf3484186917edd9b0d9e76a91d50edde74a616c98324267d1a920a3804a1a9"
+                },
+                "validation": {
+                  "input_only": true,
+                  "issues": [],
+                  "result": "INPUT_VALIDATED"
+                }
+              },
+              "path": "/SYNTHETIC/independent",
+              "resolved": {
+                "profile": {
+                  "vasp": {
+                    "version": "5.4.4"
+                  }
+                }
+              }
+            },
+            "calculation_id": "calc_independent",
+            "configuration_hash": "bdb6e884de35a422e58ad291ae402d80163619f7e39b5d51258f839f4e24e278",
+            "input_state": "READY",
+            "method_hash": "12f3c6c9d85294863df47508b4e53c504d212504bc2e2438a836feb18101e404",
+            "node_id": "independent",
+            "priority": 10,
+            "request": {
+              "bundle_ref": "independent",
+              "calculation_id": "calc_independent",
+              "expected_manifest_sha256": "baf0e926adba9429709fbbd4cf10da9e3cc129951d095a033558f154654e1f33",
+              "request_id": "req_independent",
+              "schema_version": 1,
+              "stage_id": "independent",
+              "submission_profile": {
+                "id": "demo",
+                "revision": 1
+              }
+            },
+            "resources": {
+              "pe": "mpi_32",
+              "queue": "all.q",
+              "slots": 32,
+              "storage_bytes": 200,
+              "walltime_seconds": 100
+            },
+            "sequence": 1,
+            "stage_id": "independent",
+            "structure_sha256": "0de860bb23a14a3776a1c00ead56f3b11001595e0523c14de3fff8d157509e2b"
+          }
+        ],
+        "policy_version": "m3-preview-v1",
+        "revision": 1
+      }
+    ],
+    "control": {
+      "consumed_approvals": [],
+      "ledger_complete": true,
+      "ledger_consistent": true,
+      "paused": false,
+      "paused_restore": false,
+      "receipts_consistent": true
+    },
+    "ledger": {},
+    "policy_evidence": {
+      "all_active_states": true,
+      "coverage_reviewed": true,
+      "hard_cap": 320,
+      "profile_sha256": "d696abcc6dc757037f3e0562b174aabe6807ff8539fee872470a5481990deafc",
+      "queues": "all.q\n",
+      "requested_upper_slots": true,
+      "rqs": "{\n name synthetic\n enabled TRUE\n limit users {*} queues all.q to slots=320\n}\n",
+      "source": "synthetic"
+    },
+    "policy_version": "m3-preview-v1",
+    "profile": {
+      "advance_reservation_policy": "disabled",
+      "cluster_epoch": "epoch1",
+      "cluster_id": "synthetic_cluster",
+      "cluster_timezone": "UTC",
+      "controller_admission_policy": "conservative_all_active_v1",
+      "expected_owner": {
+        "name": "synthetic_owner",
+        "uid": 123
+      },
+      "id": "demo",
+      "live_enabled": false,
+      "max_new_submissions": 1,
+      "max_outstanding_controller_runs": 1,
+      "max_queries": 64,
+      "pe": "mpi_32",
+      "queue": "all.q",
+      "queue_pending_policy": "single_job_pilot",
+      "reconcile_grace_seconds": 60,
+      "reconcile_max_observations": 3,
+      "revision": 1,
+      "slots": 32,
+      "snapshot_max_age_seconds": 5,
+      "state_epoch": "47a52ac7cae2a380f7bad2fe06b3e47d03213d4cf664e2cb101aaab25a3a6a8a",
+      "user_quota_slots": 320
+    },
+    "schema_version": 1,
+    "settled": {
+      "batch1": {},
+      "other": {}
+    },
+    "source": "synthetic_queue",
+    "summaries": {},
+    "validations": {}
+  },
+  "cycles": [
+    {
+      "as_of": 1800000001,
+      "cycle_id": "c1",
+      "external": 320,
+      "fault": "",
+      "handoff": true,
+      "mode": "ok",
+      "visibility": null
+    },
+    {
+      "as_of": 1800000002,
+      "cycle_id": "c2",
+      "external": 288,
+      "fault": "",
+      "handoff": true,
+      "mode": "lost",
+      "visibility": null
+    },
+    {
+      "as_of": 1800000003,
+      "cycle_id": "c3",
+      "external": 288,
+      "fault": "",
+      "handoff": true,
+      "mode": "ok",
+      "visibility": "running"
+    },
+    {
+      "as_of": 1800000004,
+      "cycle_id": "c4",
+      "external": 288,
+      "fault": "",
+      "handoff": true,
+      "mode": "ok",
+      "visibility": "running"
+    },
+    {
+      "as_of": 1800000005,
+      "cycle_id": "c5",
+      "external": 288,
+      "fault": "",
+      "handoff": true,
+      "mode": "ok",
+      "visibility": "absent"
+    },
+    {
+      "as_of": 1800000006,
+      "cycle_id": "c6",
+      "external": 288,
+      "fault": "",
+      "handoff": false,
+      "mode": "ok",
+      "visibility": "terminal"
+    }
+  ],
+  "schema_version": 1,
+  "source": "synthetic_m3e"
+}

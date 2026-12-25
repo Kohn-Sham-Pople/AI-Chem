@@ -1,0 +1,451 @@
+{
+  "39682": {
+    "as_of": 1800000001,
+    "axes": {
+      "collector": {
+        "reasons": [
+          "NO_RECORDED_DECISION"
+        ],
+        "state": "UNKNOWN"
+      },
+      "execution": {
+        "cleanup": null,
+        "exit_status": 73,
+        "reasons": [
+          "NONZERO_EXIT",
+          "ACCOUNTING_DISAGREEMENT"
+        ],
+        "state": "ACCOUNTING_DISAGREEMENT",
+        "supervisor_exit": "NOT_INDEPENDENTLY_OBSERVED",
+        "waitpid_status": 18688
+      },
+      "output": {
+        "reasons": [
+          "NO_RECORDED_DECISION"
+        ],
+        "state": "UNKNOWN"
+      },
+      "scf": {
+        "reasons": [
+          "NO_RECORDED_DECISION"
+        ],
+        "state": "UNKNOWN"
+      },
+      "scheduler": {
+        "exit_status": 0,
+        "failed": 0,
+        "reasons": [
+          "REPORTED_TERMINAL_ONLY"
+        ],
+        "state": "TERMINAL"
+      },
+      "scientific_gate": {
+        "reasons": [
+          "NO_RECORDED_DECISION"
+        ],
+        "state": "UNKNOWN"
+      },
+      "submission": {
+        "reasons": [
+          "NO_LEDGER_SUMMARY_ONLY"
+        ],
+        "state": "UNKNOWN"
+      }
+    },
+    "child_eligible": false,
+    "dispatch_allowed": false,
+    "evidence_refs": [
+      "node134_final_review",
+      "summary:cf5dfd4c9c52d188a5771f555ed2593bc586b57db1a4f44f334b4297b2b8f00a"
+    ],
+    "history": [],
+    "ids": {
+      "intent_id": null,
+      "job_id": "39682",
+      "request_id": null,
+      "run_instance_id": null
+    },
+    "input_sha256": "3dcf1a1a0f7eb36cb481c643adc95c6cb93cdea840346af844e3957ee3b49d50",
+    "observation_count": 0,
+    "observed_at": 1800000000,
+    "policy_version": "m3-a-v1",
+    "profile_sha256": null,
+    "reference_eligible": false,
+    "release_eligible": false,
+    "reservation": "NOT_APPLICABLE",
+    "review_at": null,
+    "review_required": true,
+    "schema_version": 1,
+    "source": "synthetic_summary",
+    "unresolved": [
+      "submission",
+      "execution",
+      "output",
+      "scf",
+      "collector",
+      "scientific_gate"
+    ]
+  },
+  "40052": {
+    "as_of": 1800000001,
+    "axes": {
+      "collector": {
+        "reasons": [
+          "NO_RECORDED_DECISION"
+        ],
+        "state": "UNKNOWN"
+      },
+      "execution": {
+        "cleanup": "FORCED",
+        "exit_status": null,
+        "natural_waits": 0,
+        "reasons": [
+          "TIMEOUT",
+          "FORCED_CLEANUP",
+          "RECORDED_REJECTION"
+        ],
+        "state": "REJECTED"
+      },
+      "output": {
+        "reasons": [
+          "NO_RECORDED_DECISION"
+        ],
+        "state": "UNKNOWN"
+      },
+      "scf": {
+        "reasons": [
+          "NO_RECORDED_DECISION"
+        ],
+        "state": "UNKNOWN"
+      },
+      "scheduler": {
+        "exit_status": null,
+        "failed": null,
+        "reasons": [
+          "REPORTED_TERMINAL_ONLY"
+        ],
+        "state": "TERMINAL"
+      },
+      "scientific_gate": {
+        "reasons": [
+          "NO_RECORDED_DECISION"
+        ],
+        "state": "UNKNOWN"
+      },
+      "submission": {
+        "reasons": [
+          "NO_LEDGER_SUMMARY_ONLY"
+        ],
+        "state": "UNKNOWN"
+      }
+    },
+    "child_eligible": false,
+    "dispatch_allowed": false,
+    "evidence_refs": [
+      "open_d_pilot",
+      "summary:990589ec24cc98741c45a7f3ad2c626e9c3d07ccc5d71b03439d7b7c4b141af7"
+    ],
+    "history": [],
+    "ids": {
+      "intent_id": null,
+      "job_id": "40052",
+      "request_id": null,
+      "run_instance_id": null
+    },
+    "input_sha256": "f15313b50cae937cde380c28f5ef61a8ee3c386ca31f9f53a8b8eddccb1c6680",
+    "observation_count": 0,
+    "observed_at": 1800000000,
+    "policy_version": "m3-a-v1",
+    "profile_sha256": null,
+    "reference_eligible": false,
+    "release_eligible": false,
+    "reservation": "NOT_APPLICABLE",
+    "review_at": null,
+    "review_required": false,
+    "schema_version": 1,
+    "source": "synthetic_summary",
+    "unresolved": [
+      "submission",
+      "output",
+      "scf",
+      "collector",
+      "scientific_gate"
+    ]
+  },
+  "40058": {
+    "as_of": 1800000001,
+    "axes": {
+      "collector": {
+        "reasons": [
+          "RECORDED_COLLECTOR_HELD"
+        ],
+        "state": "HELD"
+      },
+      "execution": {
+        "cleanup": "FORCED",
+        "exit_status": null,
+        "reasons": [
+          "FORCED_CLEANUP",
+          "RECORDED_REJECTION"
+        ],
+        "state": "REJECTED"
+      },
+      "output": {
+        "reasons": [
+          "RECORDED_OUTPUT_VERIFIED"
+        ],
+        "state": "VERIFIED"
+      },
+      "scf": {
+        "reasons": [
+          "NO_RECORDED_DECISION"
+        ],
+        "state": "UNKNOWN"
+      },
+      "scheduler": {
+        "exit_status": null,
+        "failed": null,
+        "reasons": [
+          "REPORTED_TERMINAL_ONLY"
+        ],
+        "state": "TERMINAL"
+      },
+      "scientific_gate": {
+        "reasons": [
+          "RECORDED_SCIENTIFIC_GATE_PENDING"
+        ],
+        "state": "PENDING"
+      },
+      "submission": {
+        "reasons": [
+          "NO_LEDGER_SUMMARY_ONLY"
+        ],
+        "state": "UNKNOWN"
+      }
+    },
+    "child_eligible": false,
+    "dispatch_allowed": false,
+    "evidence_refs": [
+      "open_d_pilot",
+      "summary:7569122635e2916adcaea97d3610d0e3801542047cdd49738badc09324c46d95"
+    ],
+    "history": [],
+    "ids": {
+      "intent_id": null,
+      "job_id": "40058",
+      "request_id": null,
+      "run_instance_id": null
+    },
+    "input_sha256": "6c966b9f1c499ef3b06b30ac2c0ad34dc2e4b899d56468adb5ae45caae216253",
+    "observation_count": 0,
+    "observed_at": 1800000000,
+    "policy_version": "m3-a-v1",
+    "profile_sha256": null,
+    "reference_eligible": false,
+    "release_eligible": false,
+    "reservation": "NOT_APPLICABLE",
+    "review_at": null,
+    "review_required": false,
+    "schema_version": 1,
+    "source": "synthetic_summary",
+    "unresolved": [
+      "submission",
+      "scf",
+      "collector",
+      "scientific_gate"
+    ]
+  },
+  "40093": {
+    "as_of": 1800000001,
+    "axes": {
+      "collector": {
+        "reasons": [
+          "RECORDED_COLLECTOR_HELD"
+        ],
+        "state": "HELD"
+      },
+      "execution": {
+        "cleanup": "REAPED",
+        "exit_status": 0,
+        "mapping_coverage": "SNAPSHOTS_ONLY",
+        "natural_waits": 67,
+        "reasons": [
+          "RECORDED_PASS_MATCHES_ACCOUNTING"
+        ],
+        "runtime_integrity": "OBSERVED_AT_SAMPLES",
+        "scope": "BASH_LAUNCHER_32_RANKS_AND_TRACED_CHILDREN",
+        "state": "PASS",
+        "supervisor_exit": "NOT_INDEPENDENTLY_OBSERVED"
+      },
+      "output": {
+        "reasons": [
+          "RECORDED_OUTPUT_VERIFIED"
+        ],
+        "state": "VERIFIED"
+      },
+      "scf": {
+        "reasons": [
+          "RECORDED_SCF_VERIFIED"
+        ],
+        "state": "VERIFIED"
+      },
+      "scheduler": {
+        "exit_status": 0,
+        "failed": 0,
+        "reasons": [
+          "REPORTED_TERMINAL_ONLY"
+        ],
+        "state": "TERMINAL"
+      },
+      "scientific_gate": {
+        "reasons": [
+          "RECORDED_SCIENTIFIC_GATE_PENDING"
+        ],
+        "state": "PENDING"
+      },
+      "submission": {
+        "reasons": [
+          "NO_LEDGER_SUMMARY_ONLY"
+        ],
+        "state": "UNKNOWN"
+      }
+    },
+    "child_eligible": false,
+    "dispatch_allowed": false,
+    "evidence_refs": [
+      "job_40093_closure",
+      "summary:1f5ec1b1f7d0b9c62a088cc6ee8aca10f696df94450e737c89dc91445ff85c87"
+    ],
+    "history": [],
+    "ids": {
+      "intent_id": null,
+      "job_id": "40093",
+      "request_id": null,
+      "run_instance_id": null
+    },
+    "input_sha256": "9f491a58a33c6d05dae3fe7391974fdbcfe3d97bc48fc5b937162521855e268b",
+    "observation_count": 0,
+    "observed_at": 1800000000,
+    "policy_version": "m3-a-v1",
+    "profile_sha256": null,
+    "reference_eligible": false,
+    "release_eligible": false,
+    "reservation": "NOT_APPLICABLE",
+    "review_at": null,
+    "review_required": false,
+    "schema_version": 1,
+    "source": "synthetic_summary",
+    "unresolved": [
+      "submission",
+      "collector",
+      "scientific_gate"
+    ]
+  },
+  "delayed": {
+    "as_of": 1794153186,
+    "axes": {
+      "collector": {
+        "reasons": [
+          "NO_RECORDED_DECISION"
+        ],
+        "state": "UNKNOWN"
+      },
+      "execution": {
+        "reasons": [
+          "NO_RECORDED_DECISION"
+        ],
+        "state": "UNKNOWN"
+      },
+      "output": {
+        "reasons": [
+          "NO_RECORDED_DECISION"
+        ],
+        "state": "UNKNOWN"
+      },
+      "scf": {
+        "reasons": [
+          "NO_RECORDED_DECISION"
+        ],
+        "state": "UNKNOWN"
+      },
+      "scheduler": {
+        "end_time": 1794153166.0,
+        "exit_status": 0,
+        "failed": 0,
+        "hostname": "synthetic-node",
+        "reasons": [
+          "EXACT_MASTER"
+        ],
+        "start_time": 1794153165.0,
+        "state": "TERMINAL",
+        "task_count": 0,
+        "task_failure": false
+      },
+      "scientific_gate": {
+        "reasons": [
+          "NO_RECORDED_DECISION"
+        ],
+        "state": "UNKNOWN"
+      },
+      "submission": {
+        "reasons": [
+          "EXACT_SCHEDULER_IDENTITY"
+        ],
+        "state": "SUBMITTED"
+      }
+    },
+    "child_eligible": false,
+    "dispatch_allowed": false,
+    "evidence_refs": [
+      "submission:d786a48a299b5983d054d84e5c680f51c6ffce210d6338d4bfe5532b9b426e3e",
+      "observation:6abde3e226bdf8a71154e7fd7deda2af9c5ee35e64d4abfbb297faf8e35aa2a7",
+      "observation:4345eab2e8682eddf00142e7ce764281b40aed41fd69b0e84bdbb9b3af09d7e1",
+      "observation:ad1fd44843016dd27de9f2d483f72b93282ecddaa89a1e56efc962fa99bbd3bd"
+    ],
+    "history": [
+      {
+        "evidence_ref": "observation:6abde3e226bdf8a71154e7fd7deda2af9c5ee35e64d4abfbb297faf8e35aa2a7",
+        "observed_at": 1794153166,
+        "reason": "EXACT_ACTIVE_JOB",
+        "state": "RUNNING"
+      },
+      {
+        "evidence_ref": "observation:4345eab2e8682eddf00142e7ce764281b40aed41fd69b0e84bdbb9b3af09d7e1",
+        "observed_at": 1794153175,
+        "reason": "NO_ACCOUNTING_YET",
+        "state": "AWAITING_ACCOUNTING"
+      },
+      {
+        "evidence_ref": "observation:ad1fd44843016dd27de9f2d483f72b93282ecddaa89a1e56efc962fa99bbd3bd",
+        "observed_at": 1794153185,
+        "reason": "EXACT_MASTER",
+        "state": "TERMINAL"
+      }
+    ],
+    "ids": {
+      "intent_id": "intent1",
+      "job_id": "1001",
+      "request_id": "request1",
+      "run_instance_id": "run1"
+    },
+    "input_sha256": "d3f9cdb941a9ee517f57d92489cfb2e1737e4bcd1d179a7ed16b58a1051ed5c0",
+    "observation_count": 3,
+    "observed_at": 1794153185,
+    "policy_version": "m3-a-v1",
+    "profile_sha256": "26f81103ded09fd667483f70497cffd08fb3f7d0947538b81110689d9d13d91d",
+    "reference_eligible": false,
+    "release_eligible": true,
+    "reservation": "TERMINAL_EVIDENCE_ONLY",
+    "review_at": null,
+    "review_required": false,
+    "schema_version": 1,
+    "source": "synthetic_sge",
+    "unresolved": [
+      "execution",
+      "output",
+      "scf",
+      "collector",
+      "scientific_gate"
+    ]
+  }
+}
