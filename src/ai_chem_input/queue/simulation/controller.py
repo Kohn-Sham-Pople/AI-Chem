@@ -1,4 +1,5 @@
 """A synthetic queue adapter. There is no operational config, runner or live switch."""
+import shutil
 import sqlite3
 from contextlib import closing
 
@@ -36,6 +37,15 @@ def create(case, artifacts=None):
     data.pop('inventory', None)
     data.setdefault('artifact_refs', [])
     lab = Lab.create(data['profile'])
+    try:
+        initialize(lab, data, artifacts)
+    except BaseException:
+        shutil.rmtree(lab.root)
+        raise
+    return lab.root
+
+
+def initialize(lab, data, artifacts):
     lab.register(data['batches'])
     data['batches'] = lab.batches()
     write_new(lab.root/'world.json', canonical(data))
@@ -49,7 +59,6 @@ def create(case, artifacts=None):
                         if v.get('status') == 'VALIDATED' and v.get('revoked') is False)
         audit(db, data['as_of'], 'ACTIVE_PROOFS', active)
     Server(lab, create=True)
-    return lab.root
 
 
 def world(lab):
@@ -142,7 +151,8 @@ class Controller:
                     dispatch_fence=bool(row.get('dispatch_fence')), recovered_bindings=recovered,
                     unresolved_submissions=sum(r['state'] not in ('SUBMITTED','NOT_DISPATCHED','SUBMIT_PENDING')
                                                for r in rows),
-                    active_controller_jobs=sum(r['active'] for r in costs), reservations=costs,
+                    active_controller_jobs=max(usage.get('active_controller', 0), sum(r['active'] for r in costs)),
+                    reservations=costs,
                     S_seen=usage.get('S_seen'), S_unseen=usage.get('S_unseen'),
                     S_requested=usage.get('S_requested'), budget=report['budget_breakdown'],
                     blocked=report['blocked'], global_reasons=report['global_reasons'],
@@ -198,6 +208,14 @@ class Controller:
         except INVALID + (sqlite3.Error, OSError) as exc:
             reason = getattr(exc, 'code', 'STORAGE_FAILURE' if isinstance(exc, (sqlite3.Error, OSError))
                              else 'INVALID_EVIDENCE')
+            # Keep the external failure visible even when the DB cannot be trusted.
+            # Never repair a stale checkpoint, busy DB or broken storage on this path.
+            if isinstance(exc, InputError) and reason != 'BUSY':
+                try:
+                    with self.lab.locked(), self.lab.transaction() as db:
+                        audit(db, self.lab.now, 'HOLD_FOR_REVIEW', [cycle_id, reason])
+                except INVALID + (sqlite3.Error, OSError):
+                    pass
             return dict(cycle_id=cycle_id, global_reasons=[reason], recovery_action=['HOLD_FOR_REVIEW'],
                         selected_request_id=None, scientific_gate='PENDING', live_dispatch_allowed=False)
 

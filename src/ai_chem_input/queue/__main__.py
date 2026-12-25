@@ -9,13 +9,23 @@ from .preview import preview
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Read-only synthetic queue preview')
-    parser.add_argument('operation', choices=['preview'])
+    parser = argparse.ArgumentParser(description='Synthetic queue preview or isolated mock simulation')
+    parser.add_argument('operation', choices=['preview', 'simulate'])
     parser.add_argument('--case', required=True)
     args = parser.parse_args(argv)
     try:
         path = Path(args.case).absolute()
         case = loads(read_small(path, 32 * 1024 * 1024))
+        if args.operation == 'simulate':
+            from .simulation.demo import simulate
+            from .preview import INVALID
+            import sqlite3
+            try:
+                result = simulate(case)
+            except INVALID + (sqlite3.Error,) as exc:
+                raise InputError(getattr(exc, 'code', 'INVALID_SIMULATION')) from None
+            print(canonical(result).decode())
+            return 2 if 'HOLD_FOR_REVIEW' in result['cycles'][-1]['recovery_action'] else 0
         require(isinstance(case, dict) and case.get('source') == 'synthetic_queue', 'QUEUE_SCHEMA')
         files = {}
         refs = case.get('artifact_refs', [])

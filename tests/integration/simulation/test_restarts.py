@@ -277,3 +277,28 @@ def test_E09_two_distinct_previews_cannot_spend_last_slots(trace):
 def send_second(root):
     result = Controller(root).inbox('req_b','second',NOW)
     assert result['selected_request_id'] == 'req_b' and result['mock_submit_calls'] == 1
+
+
+def test_E02_expired_approval_cannot_resume(trace):
+    root = single()
+    trace(root,'before')
+    crash(root,'E02')
+    trace(root,'pending')
+    result = Controller(root).worker('expired',NOW+100)
+    assert result['global_reasons'] == ['PENDING_RECHECK_BLOCKED']
+    end = trace(root,'after',result)
+    assert not end['fences'] and end['mock_submit_calls'] == 0 and end['reservations'][0]['active']
+
+
+def test_E03_db_commit_without_file_is_not_retryable(monkeypatch, trace):
+    root = single()
+    trace(root,'before')
+    def fail(*args):
+        raise OSError('no directory sync')
+    with monkeypatch.context() as m:
+        m.setattr(receipts,'fence_file', fail)
+        initial = Controller(root).cycle('send',NOW)
+    assert trace(root,'after_cas',initial)['states'] == ['DISPATCH_ARMED']
+    rejected = Controller(root).cycle('repeat',NOW+1)
+    assert rejected['global_reasons'] == ['FENCE_DIVERGENCE']
+    assert trace(root,'after',rejected)['mock_submit_calls'] == 0

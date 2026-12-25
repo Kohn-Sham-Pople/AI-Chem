@@ -238,3 +238,29 @@ def test_child_positive_control_and_repeat_request():
     assert result['selected_request_id'] == 'req_child' and result['mock_submit_calls'] == 1
     again = Controller(root).inbox('req_child','again',NOW+1)
     assert again['scheduler_job_id'] == '90001' and again['mock_submit_calls'] == 1
+
+
+@pytest.mark.parametrize('job,reason', [('39682','PARENT_EXECUTION_REJECTED'), ('40052','PARENT_EXECUTION_REJECTED'),
+                                        ('40058','PARENT_EXECUTION_REJECTED'), ('40093','PARENT_HELD_OR_PENDING')])
+def test_AT17_no_historical_child_handoff(job,reason):
+    from pathlib import Path
+    a,b = node('history',state='HISTORICAL_SUMMARY'), node('child',priority=100)
+    case = queue_case(batch(a,b,node('sibling'),edges=[edge(a,b)]))
+    case['summaries']['history'] = json.loads(Path('tests/fixtures/monitoring',job+'.json').read_bytes())
+    c = Controller(create(case))
+    result = c.worker('history', NOW)
+    assert result['blocked']['child'] == [reason]
+    assert result['selected_request_id'] == 'req_sibling'
+    assert result['mock_submit_calls'] == 1 and result['scientific_gate'] == 'PENDING'
+    assert json.loads(c.server.records()[0]['identity_json'])['request']['request_id'] == 'req_sibling'
+
+
+def test_seeded_running_attempt_holds_pilot_and_unseen_slots():
+    a = node('running')
+    case = queue_case(batch(a,node('fresh')))
+    attach(case, a, execution(a,'absent',jid='7001')[0])
+    c = Controller(create(case))
+    c.server.configure(288)
+    result = c.cycle('restore',NOW)
+    assert result['active_controller_jobs'] == 1 and result['S_unseen'] == 32
+    assert result['mock_submit_calls'] == 0 and 'PILOT_LIMIT' in result['blocked']['fresh']
