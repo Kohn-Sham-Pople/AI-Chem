@@ -219,7 +219,7 @@ def evaluate(c):
     if snap is None:
         for item in account.values():
             item.update(state='UNKNOWN', reason='INVENTORY_UNVERIFIED')
-    flags = anomalies(c, jobs, reports, account)
+    flags = anomalies(c, jobs, reports, account, issues)
     for key, report in reports.items():
         # Replaying a prior decision cannot give the observer authority.
         if issues:
