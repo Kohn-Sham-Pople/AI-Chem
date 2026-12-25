@@ -1,0 +1,186 @@
+{
+  "accounting": {},
+  "anomalies": {
+    "files": {},
+    "flags": [],
+    "jobs": {
+      "1001": {
+        "elapsed_seconds": null,
+        "host_count": 0
+      }
+    },
+    "not_evaluated": [
+      "HOST_SCOPE_UNKNOWN_1001",
+      "METADATA_NOT_REQUESTED",
+      "NO_THRESHOLD_MAX_ACCOUNTING_DELAY_SECONDS",
+      "NO_THRESHOLD_MAX_ELAPSED_SECONDS",
+      "NO_THRESHOLD_MAX_OUTPUT_AGE_SECONDS",
+      "NO_THRESHOLD_MIN_FREE_BYTES",
+      "START_TIME_UNKNOWN_1001"
+    ],
+    "storage": null
+  },
+  "as_of": 1800000001,
+  "child_eligible": false,
+  "exit_code": 0,
+  "inventory": "VERIFIED",
+  "jobs": {
+    "1001": {
+      "ar_status": "non_ar",
+      "displayed_slots": 32,
+      "requested_upper": 32,
+      "slots": 32,
+      "state": "RUNNING"
+    }
+  },
+  "linked": {
+    "intent_1001": {
+      "as_of": 1800000001,
+      "axes": {
+        "collector": {
+          "reasons": [
+            "NO_RECORDED_DECISION"
+          ],
+          "state": "UNKNOWN"
+        },
+        "execution": {
+          "reasons": [
+            "NO_RECORDED_DECISION"
+          ],
+          "state": "UNKNOWN"
+        },
+        "output": {
+          "reasons": [
+            "NO_RECORDED_DECISION"
+          ],
+          "state": "UNKNOWN"
+        },
+        "scf": {
+          "reasons": [
+            "NO_RECORDED_DECISION"
+          ],
+          "state": "UNKNOWN"
+        },
+        "scheduler": {
+          "reasons": [
+            "EXACT_ACTIVE_JOB"
+          ],
+          "sge_state": "r",
+          "state": "RUNNING"
+        },
+        "scientific_gate": {
+          "reasons": [
+            "NO_RECORDED_DECISION"
+          ],
+          "state": "UNKNOWN"
+        },
+        "submission": {
+          "reasons": [
+            "EXACT_SCHEDULER_IDENTITY"
+          ],
+          "state": "SUBMITTED"
+        }
+      },
+      "child_eligible": false,
+      "dispatch_allowed": false,
+      "evidence_refs": [
+        "submission:f4a254b6daa70a72b4543f01c407b060099695838455efe3f6d826eeefec5cde",
+        "observation:5181dafcd54e834076c2b1a3d372bd668b84e847373de0ad7d99ec284998e813"
+      ],
+      "history": [
+        {
+          "evidence_ref": "observation:5181dafcd54e834076c2b1a3d372bd668b84e847373de0ad7d99ec284998e813",
+          "observed_at": 1800000001,
+          "reason": "EXACT_ACTIVE_JOB",
+          "state": "RUNNING"
+        }
+      ],
+      "ids": {
+        "intent_id": "intent_1001",
+        "job_id": "1001",
+        "request_id": "req_parent",
+        "run_instance_id": "run_1001"
+      },
+      "input_sha256": "b20de28287b4ded0a698268e737f50ca00743cdb6a21eab10c9e51eb23fa070e",
+      "observation_count": 1,
+      "observed_at": 1800000001,
+      "policy_version": "m3-a-v1",
+      "profile_sha256": "a30fa6c5f99992bc11e95eeef23c909cf1ab7441c08c6c01a8bd785ce6a335b9",
+      "reference_eligible": false,
+      "release_eligible": false,
+      "reservation": "HOLD",
+      "review_at": null,
+      "review_required": false,
+      "schema_version": 1,
+      "source": "synthetic_sge",
+      "unresolved": [
+        "execution",
+        "output",
+        "scf",
+        "collector",
+        "scientific_gate"
+      ]
+    }
+  },
+  "live_dispatch_allowed": false,
+  "observation_id": "f67452560d3ee35b0b3c9b27bbdf6d6ff0f24cc4f2bcee920cd9e7358a7fbf9f",
+  "policy_version": "m3-f1-v1",
+  "profile_sha256": "a30fa6c5f99992bc11e95eeef23c909cf1ab7441c08c6c01a8bd785ce6a335b9",
+  "quality": [],
+  "queries": [
+    {
+      "command_sha256": "cdf080ec8debdffd3c82c6c75333aa14a1552cb74344dc24b75d98f0fb66f3b2",
+      "finished_at": 1800000001,
+      "role": "opening",
+      "started_at": 1800000001,
+      "state": "RESPONSE_COMPLETE",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_sha256": "27987e73dcccb44ea96848eb7250737b6e935161b3427dee4ddc6639415868a7"
+    },
+    {
+      "command_sha256": "643feac6645341269deebe43490b242ee088f972f34e2a7d173247720c36a233",
+      "finished_at": 1800000001,
+      "role": "detail",
+      "started_at": 1800000001,
+      "state": "RESPONSE_COMPLETE",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_sha256": "a6d14e2e86ea7975c259fb4a5cdce59afdf8d32be7544fd01e4755ac0ed54210"
+    },
+    {
+      "command_sha256": "64b48c3e07db65bd12362f1207d15e41f40c4619c85156c2679634a0a8ce052b",
+      "finished_at": 1800000001,
+      "role": "accounting",
+      "started_at": 1800000001,
+      "state": "RESPONSE_COMPLETE",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command_sha256": "cdf080ec8debdffd3c82c6c75333aa14a1552cb74344dc24b75d98f0fb66f3b2",
+      "finished_at": 1800000001,
+      "role": "closing",
+      "started_at": 1800000001,
+      "state": "RESPONSE_COMPLETE",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_sha256": "27987e73dcccb44ea96848eb7250737b6e935161b3427dee4ddc6639415868a7"
+    }
+  ],
+  "reference_eligible": false,
+  "reservation_releases": 0,
+  "resources": {
+    "S_requested": 32,
+    "S_seen": 32,
+    "S_unseen": 0,
+    "active_controller": 1,
+    "cap": 320,
+    "reasons": [
+      "PILOT_LIMIT"
+    ],
+    "snapshot_at": 1800000001,
+    "total": 64
+  },
+  "schema_version": 1,
+  "scientific_gate": "PENDING",
+  "sequential": true,
+  "source": "synthetic_capture"
+}

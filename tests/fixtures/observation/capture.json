@@ -1,0 +1,281 @@
+{
+  "as_of": 1800000001,
+  "defaults": {
+    "cell": null,
+    "user": null
+  },
+  "finished_at": 1800000001,
+  "issues": [],
+  "ledger": {
+    "cases": [
+      {
+        "as_of": 1800000001,
+        "observations": [],
+        "profile": {
+          "advance_reservation_policy": "disabled",
+          "cluster_epoch": "epoch1",
+          "cluster_id": "synthetic_cluster",
+          "cluster_timezone": "UTC",
+          "controller_admission_policy": "conservative_all_active_v1",
+          "dialect": "sge_xml_v1",
+          "expected_owner": {
+            "name": "synthetic_owner",
+            "uid": 123
+          },
+          "id": "demo",
+          "live_enabled": false,
+          "max_new_submissions": 1,
+          "max_outstanding_controller_runs": 1,
+          "max_queries": 64,
+          "pe": "mpi_32",
+          "qacct_path": "/SYNTHETIC/qacct",
+          "qstat_path": "/SYNTHETIC/qstat",
+          "query_timeout_seconds": 2,
+          "queue": "all.q",
+          "queue_pending_policy": "single_job_pilot",
+          "reconcile_grace_seconds": 60,
+          "reconcile_max_observations": 3,
+          "revision": 1,
+          "sge_client_env": {},
+          "slots": 32,
+          "snapshot_max_age_seconds": 5,
+          "state_epoch": "47a52ac7cae2a380f7bad2fe06b3e47d03213d4cf664e2cb101aaab25a3a6a8a",
+          "user_quota_slots": 320,
+          "worker_budget_seconds": 30
+        },
+        "schema_version": 1,
+        "source": "synthetic_sge",
+        "submission": {
+          "armed_at": 1799999900,
+          "binding": {
+            "cluster_epoch": "epoch1",
+            "cluster_id": "synthetic_cluster",
+            "intent_id": "intent_1001",
+            "job_id": "1001",
+            "owner": "synthetic_owner",
+            "qsub_time": 1799999901
+          },
+          "dispatch_fence": 1,
+          "fence": {
+            "intent_id": "intent_1001",
+            "request_digest": "af329687582457cfac091d96b8ab9ded716616c2e1271d9687914be22fa84d88",
+            "state_epoch": "47a52ac7cae2a380f7bad2fe06b3e47d03213d4cf664e2cb101aaab25a3a6a8a"
+          },
+          "intent": {
+            "bundle_key": "656fae5b4d6e76a26cb0a7d342d60add2d0e0477af77ac48ce5acf2bf138ce2c",
+            "bundle_path": "/SYNTHETIC/parent",
+            "calculation_key": "d09adea09dd1d2f8a216dac0bc6b3e074e8c5c4f220a8ea31c6ab8b709188727",
+            "cluster_epoch": "epoch1",
+            "cluster_id": "synthetic_cluster",
+            "intent_id": "intent_1001",
+            "manifest_sha256": "f01c8e5e27172406cde36c6a701748be48cfaab772c730d893606d5023e718af",
+            "owner": "synthetic_owner",
+            "profile": {
+              "advance_reservation_policy": "disabled",
+              "cluster_epoch": "epoch1",
+              "cluster_id": "synthetic_cluster",
+              "cluster_timezone": "UTC",
+              "controller_admission_policy": "conservative_all_active_v1",
+              "dialect": "sge_xml_v1",
+              "expected_owner": {
+                "name": "synthetic_owner",
+                "uid": 123
+              },
+              "id": "demo",
+              "live_enabled": false,
+              "max_new_submissions": 1,
+              "max_outstanding_controller_runs": 1,
+              "max_queries": 64,
+              "pe": "mpi_32",
+              "qacct_path": "/SYNTHETIC/qacct",
+              "qstat_path": "/SYNTHETIC/qstat",
+              "query_timeout_seconds": 2,
+              "queue": "all.q",
+              "queue_pending_policy": "single_job_pilot",
+              "reconcile_grace_seconds": 60,
+              "reconcile_max_observations": 3,
+              "revision": 1,
+              "sge_client_env": {},
+              "slots": 32,
+              "snapshot_max_age_seconds": 5,
+              "state_epoch": "47a52ac7cae2a380f7bad2fe06b3e47d03213d4cf664e2cb101aaab25a3a6a8a",
+              "user_quota_slots": 320,
+              "worker_budget_seconds": 30
+            },
+            "request": {
+              "bundle_ref": "parent",
+              "calculation_id": "calc_parent",
+              "expected_manifest_sha256": "f01c8e5e27172406cde36c6a701748be48cfaab772c730d893606d5023e718af",
+              "request_id": "req_parent",
+              "schema_version": 1,
+              "stage_id": "parent",
+              "submission_profile": {
+                "id": "demo",
+                "revision": 1
+              }
+            },
+            "request_digest": "af329687582457cfac091d96b8ab9ded716616c2e1271d9687914be22fa84d88",
+            "run_instance_id": "run_1001",
+            "schema_version": 1,
+            "token": "a0064c86a582fa64f14c66f6b43708d6"
+          }
+        }
+      }
+    ],
+    "complete": true,
+    "observed_at": 1800000001,
+    "pending": [],
+    "profile_sha256": "a30fa6c5f99992bc11e95eeef23c909cf1ab7441c08c6c01a8bd785ce6a335b9",
+    "schema_version": 1,
+    "source": "synthetic_capture"
+  },
+  "metadata": null,
+  "observation_id": "f67452560d3ee35b0b3c9b27bbdf6d6ff0f24cc4f2bcee920cd9e7358a7fbf9f",
+  "policy": {},
+  "policy_version": "m3-f1-v1",
+  "profile": {
+    "advance_reservation_policy": "disabled",
+    "cluster_epoch": "epoch1",
+    "cluster_id": "synthetic_cluster",
+    "cluster_timezone": "UTC",
+    "controller_admission_policy": "conservative_all_active_v1",
+    "dialect": "sge_xml_v1",
+    "expected_owner": {
+      "name": "synthetic_owner",
+      "uid": 123
+    },
+    "id": "demo",
+    "live_enabled": false,
+    "max_new_submissions": 1,
+    "max_outstanding_controller_runs": 1,
+    "max_queries": 64,
+    "pe": "mpi_32",
+    "qacct_path": "/SYNTHETIC/qacct",
+    "qstat_path": "/SYNTHETIC/qstat",
+    "query_timeout_seconds": 2,
+    "queue": "all.q",
+    "queue_pending_policy": "single_job_pilot",
+    "reconcile_grace_seconds": 60,
+    "reconcile_max_observations": 3,
+    "revision": 1,
+    "sge_client_env": {},
+    "slots": 32,
+    "snapshot_max_age_seconds": 5,
+    "state_epoch": "47a52ac7cae2a380f7bad2fe06b3e47d03213d4cf664e2cb101aaab25a3a6a8a",
+    "user_quota_slots": 320,
+    "worker_budget_seconds": 30
+  },
+  "profile_id": "demo",
+  "profile_sha256": "a30fa6c5f99992bc11e95eeef23c909cf1ab7441c08c6c01a8bd785ce6a335b9",
+  "queries": [
+    {
+      "args": [
+        "-xml",
+        "-s",
+        "a",
+        "-u",
+        "synthetic_owner"
+      ],
+      "command_sha256": "cdf080ec8debdffd3c82c6c75333aa14a1552cb74344dc24b75d98f0fb66f3b2",
+      "complete": true,
+      "finished_at": 1800000001,
+      "kind": "qstat",
+      "returncode": 0,
+      "role": "opening",
+      "selector": null,
+      "spawn_status": "PROCESS_STARTED",
+      "started_at": 1800000001,
+      "stderr_b64": "",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_b64": "PGpvYl9pbmZvPjxxdWV1ZV9pbmZvPjxqb2JfbGlzdD48SkJfam9iX251bWJlcj4xMDAxPC9KQl9qb2JfbnVtYmVyPjxKQl9uYW1lPmFjX2EwMDY0Yzg2YTU4MmZhNjRmMTRjNjZmNmI0MzcwOGQ2PC9KQl9uYW1lPjxKQl9vd25lcj5zeW50aGV0aWNfb3duZXI8L0pCX293bmVyPjxzdGF0ZT5yPC9zdGF0ZT48c2xvdHM+MzI8L3Nsb3RzPjwvam9iX2xpc3Q+PC9xdWV1ZV9pbmZvPjxqb2JfaW5mby8+PC9qb2JfaW5mbz4K",
+      "stdout_sha256": "27987e73dcccb44ea96848eb7250737b6e935161b3427dee4ddc6639415868a7",
+      "success": true,
+      "timeout": false,
+      "truncated": false
+    },
+    {
+      "args": [
+        "-j",
+        "1001"
+      ],
+      "command_sha256": "643feac6645341269deebe43490b242ee088f972f34e2a7d173247720c36a233",
+      "complete": true,
+      "finished_at": 1800000001,
+      "kind": "qstat",
+      "returncode": 0,
+      "role": "detail",
+      "selector": "1001",
+      "spawn_status": "PROCESS_STARTED",
+      "started_at": 1800000001,
+      "stderr_b64": "",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_b64": "am9iX251bWJlcjogMTAwMQpqb2JfbmFtZTogYWNfYTAwNjRjODZhNTgyZmE2NGYxNGM2NmY2YjQzNzA4ZDYKb3duZXI6IHN5bnRoZXRpY19vd25lcgpzZ2Vfb193b3JrZGlyOiAvU1lOVEhFVElDL3BhcmVudAplbnZfbGlzdDogQUlfQ0hFTV9SVU5fVE9LRU49YTAwNjRjODZhNTgyZmE2NGYxNGM2NmY2YjQzNzA4ZDYsQUlfQ0hFTV9NQU5JRkVTVF9TSEEyNTY9ZjAxYzhlNWUyNzE3MjQwNmNkZTM2YzZhNzAxNzQ4YmU0OGNmYWFiNzcyYzczMGQ4OTM2MDZkNTAyM2U3MThhZgpzdWJtaXNzaW9uX3RpbWU6IDE3OTk5OTk5MDEKcGFyYWxsZWwgZW52aXJvbm1lbnQ6IG1waV8zMiByYW5nZTogMzIKYXJfaWQ6IDAK",
+      "stdout_sha256": "a6d14e2e86ea7975c259fb4a5cdce59afdf8d32be7544fd01e4755ac0ed54210",
+      "success": true,
+      "timeout": false,
+      "truncated": false
+    },
+    {
+      "args": [
+        "-o",
+        "synthetic_owner",
+        "-j",
+        "1001"
+      ],
+      "command_sha256": "64b48c3e07db65bd12362f1207d15e41f40c4619c85156c2679634a0a8ce052b",
+      "complete": true,
+      "finished_at": 1800000001,
+      "kind": "qacct",
+      "returncode": 0,
+      "role": "accounting",
+      "selector": "1001",
+      "spawn_status": "PROCESS_STARTED",
+      "started_at": 1800000001,
+      "stderr_b64": "",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_b64": "",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "success": true,
+      "timeout": false,
+      "truncated": false
+    },
+    {
+      "args": [
+        "-xml",
+        "-s",
+        "a",
+        "-u",
+        "synthetic_owner"
+      ],
+      "command_sha256": "cdf080ec8debdffd3c82c6c75333aa14a1552cb74344dc24b75d98f0fb66f3b2",
+      "complete": true,
+      "finished_at": 1800000001,
+      "kind": "qstat",
+      "returncode": 0,
+      "role": "closing",
+      "selector": null,
+      "spawn_status": "PROCESS_STARTED",
+      "started_at": 1800000001,
+      "stderr_b64": "",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_b64": "PGpvYl9pbmZvPjxxdWV1ZV9pbmZvPjxqb2JfbGlzdD48SkJfam9iX251bWJlcj4xMDAxPC9KQl9qb2JfbnVtYmVyPjxKQl9uYW1lPmFjX2EwMDY0Yzg2YTU4MmZhNjRmMTRjNjZmNmI0MzcwOGQ2PC9KQl9uYW1lPjxKQl9vd25lcj5zeW50aGV0aWNfb3duZXI8L0pCX293bmVyPjxzdGF0ZT5yPC9zdGF0ZT48c2xvdHM+MzI8L3Nsb3RzPjwvam9iX2xpc3Q+PC9xdWV1ZV9pbmZvPjxqb2JfaW5mby8+PC9qb2JfaW5mbz4K",
+      "stdout_sha256": "27987e73dcccb44ea96848eb7250737b6e935161b3427dee4ddc6639415868a7",
+      "success": true,
+      "timeout": false,
+      "truncated": false
+    }
+  ],
+  "replay_version": "m3-a-v1",
+  "requested_ids": [],
+  "schema_version": 1,
+  "scope": {
+    "cluster_epoch": "epoch1",
+    "cluster_id": "synthetic_cluster",
+    "owner": "synthetic_owner",
+    "revision": 1
+  },
+  "sequential": true,
+  "source": "synthetic_capture",
+  "started_at": 1800000001,
+  "timezone": "UTC"
+}

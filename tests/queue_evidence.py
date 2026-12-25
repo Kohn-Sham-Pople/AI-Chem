@@ -66,6 +66,10 @@ def pytest_runtest_call(item):
         payload = values.get('case', values.get('batch', values.get('data')))
         profile = values.get('profile')
         at = values.get('as_of', values.get('now'))
+        if name == 'evaluate' and module.endswith('.monitoring.assessment'):
+            payload = values['c']
+            if isinstance(payload, dict):
+                profile, at = payload.get('profile'), payload.get('as_of')
         if name == 'register' and module.endswith('.queue.registry'):
             profile = values['self']._profile
         if name == 'evaluate' and module.endswith('.queue.dependencies'):
