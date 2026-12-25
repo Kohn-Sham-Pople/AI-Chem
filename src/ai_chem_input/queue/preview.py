@@ -9,7 +9,7 @@ from ..monitoring.identity import fingerprint
 from .models import POLICY, number
 from .observations import restore
 from .registry import Registry
-from .resources import resources, snapshot
+from .resources import resources, snapshot, synthetic_inventory
 from .scheduler import rank
 
 INVALID = (InputError, AttributeError, TypeError, KeyError, ValueError, OverflowError, IndexError)
@@ -22,7 +22,7 @@ def normalize(case):
             'QUEUE_SCHEMA')
     # Never drop an actual inventory when M3-E initializes its simulated world.
     if isinstance(data.get('inventory'), dict):
-        require('observation_source' not in data['inventory'], 'OBSERVATION_ONLY')
+        synthetic_inventory(data['inventory'])
     number(data.get('as_of'))
     require(isinstance(data.get('batches'), list) and data['batches'], 'EMPTY_QUEUE')
     for batch in data['batches']:

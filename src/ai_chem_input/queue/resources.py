@@ -11,7 +11,14 @@ from ..submission.reconcile import strong_candidate
 from .models import DIMENSIONS, demand, exact, number
 
 
+def synthetic_inventory(batch):
+    require('observation_source' not in batch
+            and batch.get('source') not in ('field_sge', 'observed_queue', 'archived_sge', 'synthetic_capture'),
+            'OBSERVATION_ONLY')
+
+
 def snapshot(batch, evidence, profile, as_of):
+    synthetic_inventory(batch)
     owner = profile['expected_owner']['name']
     require(evidence['source'] == 'synthetic' and evidence['profile_sha256'] == fingerprint(profile)
             and evidence['coverage_reviewed'] is True and evidence['all_active_states'] is True

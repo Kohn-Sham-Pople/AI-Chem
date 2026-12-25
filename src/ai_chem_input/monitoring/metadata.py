@@ -7,6 +7,7 @@ import stat
 import time
 
 from ..errors import InputError, require
+from ..paths import overlaps
 from ..queue.models import exact, number
 from ..submission import sge
 from .capture import raw_stream
@@ -37,12 +38,13 @@ def directory(config, row):
     p = config['profile']
     base = Path(p['roots']['output'])
     path = Path(row['bundle_path'])
-    require(base.is_absolute() and base != Path('/') and base in path.parents and '..' not in path.parts
+    require(base.anchor == '/' and base != Path('/') and base in path.parents and '..' not in path.parts
             and str(path) == row['bundle_path'] == config['bundle_refs'].get(row['request']['bundle_ref'])
             and fingerprint(row['profile']) == fingerprint(p), 'METADATA_PATH')
     for forbidden in [*p['roots']['protected'], *p['roots']['source'], p['roots']['state'],
                       p['roots']['lock'], p['roots']['registry']]:
-        require(Path(forbidden) not in (path, *path.parents), 'METADATA_PATH')
+        require(Path(forbidden).anchor == '/' and '..' not in Path(forbidden).parts
+                and not overlaps(path, forbidden), 'METADATA_PATH')
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     fd = os.open('/', flags)
     try:
@@ -178,8 +180,8 @@ def anomalies(c, jobs, reports, account, issues):
                 if elapsed > policy.get('max_elapsed_seconds', elapsed):
                     flags.append('ELAPSED_LIMIT_'+key)
             shown = job['displayed_slots']
-            if job['slots'] != c['profile']['slots'] or (shown != job['slots']
-                    and shown*len(hosts) != job['slots']):
+            if job['requested_upper'] != c['profile']['slots'] or (shown != job['requested_upper']
+                    and shown*len(hosts) != job['requested_upper']):
                 flags.append('SLOT_MISMATCH_'+key)
     for key, item in account.items():
         if item['state'] == 'AWAITING_ACCOUNTING' and key not in jobs:
@@ -201,6 +203,32 @@ def anomalies(c, jobs, reports, account, issues):
             result['jobs'].setdefault(key,{})['accounting_wait_seconds'] = delay
             if delay > policy.get('max_accounting_delay_seconds',delay):
                 flags.append('ACCOUNTING_DELAY_'+key)
-    file_findings(c, reports, result, issues)
+    # Include PE task hosts only after the master, tasks and identity have passed.
+    terminal = {k for k, a in account.items() if a['state'] == 'TERMINAL'}
+    terminal.update(r['ids']['job_id'] for r in reports.values() if r['release_eligible'])
+    for q in c['queries']:
+        if not terminal or q['role'] != 'accounting' or not q['complete']:
+            continue
+        hosts = {}
+        for part in re.split(rb'(?m)^=+\s*$',raw_stream(q,'stdout')):
+            if part.strip():
+                try:
+                    fields = sge.fields(part)
+                    key = fields['jobnumber']
+                    if key in terminal:
+                        hosts.setdefault(key,set()).add(fields['hostname'])
+                except (InputError, KeyError):
+                    issues.add('ACCOUNTING_INVALID')
+        for key, observed in hosts.items():
+            expected = policy.get('expected_hosts',{}).get(key)
+            result['jobs'].setdefault(key,{})['accounting_host_count'] = len(observed)
+            if not expected:
+                unknown.append('HOST_SCOPE_UNKNOWN_'+key)
+            elif not observed <= set(expected):
+                flags.append('HOST_MISMATCH_'+key)
+    if not reports and c['metadata'] and c['metadata']['files'] and issues:
+        unknown.append('METADATA_SCOPE_UNVERIFIED')
+    else:
+        file_findings(c, reports, result, issues)
     result['flags'], result['not_evaluated'] = sorted(set(flags)), sorted(set(unknown))
     return result

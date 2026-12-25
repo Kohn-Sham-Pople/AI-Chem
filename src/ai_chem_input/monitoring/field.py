@@ -39,12 +39,14 @@ def defaults(p):
 
 
 def output_directory(path, p):
+    roots = p['roots']
+    excluded = roots['protected'] + roots['source'] + [roots[k] for k in ('output','registry','state','lock')]
+    require(all(Path(item).anchor == '/' and '..' not in Path(item).parts
+                and not overlaps(path, item) for item in excluded), 'OUTPUT_SCOPE')
+    require(path.anchor == '/', 'OUTPUT_SCOPE')
     path = safe_path(path)
     parent = path.parent.stat()
     require(parent.st_uid == os.getuid() and not parent.st_mode & 0o077, 'PRIVATE_PARENT_REQUIRED')
-    roots = p['roots']
-    excluded = roots['protected'] + roots['source'] + [roots[k] for k in ('output','registry','state','lock')]
-    require(all(not overlaps(path, item) for item in excluded), 'OUTPUT_SCOPE')
     path.mkdir(mode=0o700)
     fsync_dir(path.parent)
 

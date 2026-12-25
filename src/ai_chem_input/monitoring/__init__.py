@@ -1,4 +1,4 @@
-"""Offline observation replay. No scheduler, submission or state-store entry point."""
+"""Offline replay API. Only the explicit field CLI can run scheduler queries."""
 
 from .replay import replay
 

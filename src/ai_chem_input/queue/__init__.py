@@ -1,4 +1,4 @@
-"""In-memory, synthetic-only queue preview. No submission capability."""
+"""In-memory queue preview and read-only resource projection. No submission capability."""
 
 from .preview import preview
 

@@ -2,9 +2,9 @@
 from copy import deepcopy
 import re
 
-from ..errors import InputError, require
+from ..errors import require
 from ..provenance import canonical
-from ..queue.models import exact, number
+from ..queue.models import number
 from ..queue.observations import pending
 from ..queue.resources import inventory_snapshot, resources
 from ..submission import sge
@@ -99,7 +99,7 @@ def stable_inventory(c, selectors):
     require({key for k,key in keys if k == 'detail'} == needed
             and all(key in needed for k,key in keys if k == 'ar')
             and [key for k,key in keys if k == 'accounting'] == selectors, 'SNAPSHOT_INCOMPLETE')
-    require(queries[-1]['complete'], 'SNAPSHOT_INCOMPLETE')
+    require(queries[0]['complete'] and queries[-1]['complete'], 'SNAPSHOT_INCOMPLETE')
     batch = dict(profile_sha256=c['profile_sha256'], scope=c['scope'], defaults=c['defaults'],
                  observation_source=c['source'], complete=True, observed_at=c['finished_at'],
                  queries=[v1_query(q) for q in queries if q['role'] not in ('accounting','closing')])
@@ -121,7 +121,11 @@ def timelines(c, batch):
         case = deepcopy(old)
         row, _, known, _ = submission(case)
         selector = known or 'ac_'+row['token']
-        q = v1_query(accounts[selector])
+        account = accounts[selector]
+        if account['complete']:
+            # The client must already have seen the end at the time it returned.
+            scheduler.accounting(raw_stream(account,'stdout'), c['timezone'], account['finished_at'])
+        q = v1_query(account)
         case['observations'].append(dict(batch, queries=batch['queries']+[q]))
         case['as_of'] = c['as_of']
         cases.append(case)
@@ -142,7 +146,7 @@ def unbound_accounting(c, jobs, issues):
         try:
             master, end = scheduler.accounting(raw_stream(q,'stdout'), c['timezone'], q['finished_at'])
             if master is None:
-                item['state'] = 'AWAITING_ACCOUNTING'
+                item['state'] = 'NO_ACCOUNTING_YET' if key in jobs else 'AWAITING_ACCOUNTING'
                 continue
             require(master['job_id'] == key and master['owner'] == c['scope']['owner'], 'IDENTITY_CONFLICT')
             require(key not in jobs, 'LIVE_TERMINAL_CONFLICT')
@@ -171,8 +175,10 @@ def linked(c, batch, snap, issues):
         key = row['intent_id']
         reports[key] = r
         sub, sched = r['axes']['submission'], r['axes']['scheduler']
-        if sched['state'] in ('UNKNOWN','CONFLICT') or sub['state'] not in ('SUBMITTED','NOT_DISPATCHED'):
-            issues.update(sched['reasons'] + sub['reasons'])
+        if sched['state'] in ('UNKNOWN','CONFLICT'):
+            issues.update(sched['reasons'])
+        if sub['state'] not in ('SUBMITTED','NOT_DISPATCHED'):
+            issues.update(sub['reasons'])
         if 'RECONCILE_LIMIT' in sched['reasons']:
             issues.add('RECONCILE_LIMIT')
         attempts.append(dict(row=row, state='COMPLETED' if r['release_eligible'] else sub['state'],
@@ -210,7 +216,8 @@ def evaluate(c):
     try:
         batch, snap = stable_inventory(c, selectors)
         for j in snap.jobs:
-            jobs[j['job_id']] = dict(state=scheduler.live_state(j['state']), slots=j['slots'],
+            upper = sge.upper_slots(j['pe_request'].split('range:')[-1].strip())
+            jobs[j['job_id']] = dict(requested_upper=upper, state=scheduler.live_state(j['state']), slots=j['slots'],
                                      displayed_slots=j['displayed_slots'], ar_status=j['ar_status'])
         reports, cost = linked(c, batch, snap, issues)
     except INVALID as exc:
@@ -220,7 +227,9 @@ def evaluate(c):
         for item in account.values():
             item.update(state='UNKNOWN', reason='INVENTORY_UNVERIFIED')
     flags = anomalies(c, jobs, reports, account, issues)
-    for key, report in reports.items():
+    for report in reports.values():
+        if c['source'] == FIELD:
+            report['axes']['scheduler'].pop('hostname', None)
         # Replaying a prior decision cannot give the observer authority.
         if issues:
             report.update(release_eligible=False, reservation='HOLD')

@@ -6,12 +6,12 @@ import time
 
 from ..config import identifier
 from ..errors import InputError, require
-from ..provenance import canonical, sha256
+from ..provenance import sha256
 from ..queue.models import check_profile, exact, number
 from ..queue.observations import pending
 from ..submission import admission, sge
 from ..submission.identity import derive_bundle_key, request_digest
-from ..submission.models import VerifiedBundle
+from ..submission.models import VerifiedBundle, checked
 from .identity import fingerprint, instant, job_number, submission
 from .replay import POLICY as REPLAY_POLICY
 
@@ -44,6 +44,7 @@ def targets(profile, source, ids, ledger, now):
     selectors = {job_number(i) for i in ids}
     require(len(selectors) == len(ids), 'DUPLICATE_TARGET')
     if ledger is None:
+        require(len(selectors) <= profile['max_queries'], 'QUERY_LIMIT')
         return sorted(selectors)
     exact(ledger, ('schema_version','source','profile_sha256','observed_at','complete','cases','pending'))
     require(number(ledger['schema_version']) == 1 and ledger['source'] == source
@@ -51,9 +52,17 @@ def targets(profile, source, ids, ledger, now):
             and instant(ledger['observed_at']) <= now
             and all(isinstance(ledger[k], list) for k in ('cases','pending')), 'LEDGER_SCOPE')
     keys = set()
-    for entry in ledger['cases'] + ledger['pending']:
-        if entry in ledger['pending']:
+    require(len(ledger['cases']) <= profile['max_queries'], 'QUERY_LIMIT')
+    for i, entry in enumerate(ledger['cases'] + ledger['pending']):
+        if i >= len(ledger['cases']):
+            require(entry['state'] == 'SUBMIT_PENDING', 'PENDING_INVALID')
             row = pending(entry, profile)[0]
+            request = checked(row['request'], 'request')
+            require(number(row['schema_version']) == 1
+                    and request['submission_profile'] == dict(id=profile['id'], revision=profile['revision'])
+                    and request['expected_manifest_sha256'] == row['manifest_sha256']
+                    and re.fullmatch('[a-f0-9]{64}', row['calculation_key'])
+                    and row['bundle_path'].startswith('/'), 'PENDING_INVALID')
             bundle = VerifiedBundle(row['bundle_path'], row['manifest_sha256'], b'', b'')
             require(derive_bundle_key(bundle, profile) == row['bundle_key']
                     and request_digest(bundle, profile, row['calculation_key'], row['bundle_key'])
@@ -70,11 +79,18 @@ def targets(profile, source, ids, ledger, now):
             if known:
                 require(('job', known) not in keys, 'DUPLICATE_BINDING')
                 keys.add(('job', known))
+        if source == FIELD:
+            require(row.get('execution_report',{}).get('mock') is not True
+                    and not row['bundle_path'].startswith('/SYNTHETIC/'), 'MOCK_IDENTITY')
         require(fingerprint(row['profile']) == fingerprint(profile), 'INTENT_SCOPE')
+        request_key = ('request', identifier(row['request']['request_id']))
+        require(request_key not in keys, 'LEDGER_CONFLICT')
+        keys.add(request_key)
         for k in ('intent_id','run_instance_id','token','request_digest','calculation_key','bundle_key'):
             v = identifier(row[k])
             require((k,v) not in keys, 'LEDGER_CONFLICT')
             keys.add((k,v))
+    require(len(selectors) <= profile['max_queries'], 'QUERY_LIMIT')
     return sorted(selectors)
 
 
