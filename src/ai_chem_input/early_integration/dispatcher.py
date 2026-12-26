@@ -6,7 +6,7 @@ import os
 from ..config import loads
 from ..errors import InputError
 from ..provenance import canonical
-from . import contracts, queries
+from . import contracts, drafts, queries
 from .audit import Audit
 from .session import Projection, SessionContext, Stop, alias, authorize
 from .snapshot import Snapshot, timestamp
@@ -17,7 +17,8 @@ _HANDLERS = dict(list_calculations=queries.calculations, get_job_status=queries.
 
 ERRORS = {
     'DENIED': ('TOOL_NOT_ALLOWED', 'REF_UNAVAILABLE', 'SESSION_UNAVAILABLE', 'SCOPE_DENIED', 'CALL_LIMIT'),
-    'INVALID': ('SCHEMA',),
+    'INVALID': ('SCHEMA', 'DUPLICATE_NODE', 'DUPLICATE_OPTION', 'INVALID_EDGE', 'DUPLICATE_EDGE',
+                'CYCLE', 'DUPLICATE_CALCULATION', 'REVIEW_INPUT', 'RESOURCE_RANGE'),
     'UNAVAILABLE': ('AUDIT_UNAVAILABLE', 'INTERNAL_ERROR', 'TIME_UNKNOWN'),
     'REVIEW_REQUIRED': ('OUTPUT_INVALID', 'SNAPSHOT_INVALID'),
 }
@@ -35,17 +36,32 @@ def _failure(reason, trace):
 _EMERGENCY = canonical(_failure('INTERNAL_ERROR', 'trace_unavailable'))
 
 
-def _checked_result(p, name, result):
+def _checked_result(p, name, result, args, draft=None):
     contracts.success(name, result)
-    if (result['source'] != 'SYNTHETIC' or result['status'] == 'DRAFT_ONLY'
+    if name in contracts.PLANS:
+        if name == 'propose_calculation' and draft != drafts.build(p, args):
+            raise Stop('OUTPUT_INVALID')
+        if name == 'preview_workflow' and args['draft_ref'] != draft.ref:
+            raise Stop('OUTPUT_INVALID')
+        proposal = loads(draft.proposal)
+        expected = draft.proposal if name == 'propose_calculation' else draft.preview
+        if (result['status'] != 'DRAFT_ONLY' or result['reasons'] != ['DRAFT_ONLY']
+                or result['unresolved'] != sorted({g['reason'] for g in proposal['gaps']})
+                or result['freshness'] != 'NOT_APPLICABLE' or result['observed_at'] is not None
+                or canonical(result['data']) != expected
+                or result['evidence'] != [dict(ref=p.ref('ev', 'PLAN', draft.ref, None),
+                                               kind='PLAN', observed_at=None)]):
+            raise Stop('OUTPUT_INVALID')
+    elif result['status'] == 'DRAFT_ONLY' or not set(result['reasons'] + result['unresolved']) <= queries.REASONS:
+        raise Stop('OUTPUT_INVALID')
+    if (result['source'] != 'SYNTHETIC'
             or result['as_of'] != p.ctx.as_of or result['guards'] != contracts.guards()
             or result['snapshot_ref'] != p.ref('snap', p.ctx.snapshot_ref)
             or result['policy_ref'] != p.ref('policy', p.ctx.policy_ref)
-            or not set(result['reasons'] + result['unresolved']) <= queries.REASONS
             or not p.evidence or result['evidence'] != list(p.evidence.values())
-            or canonical(result) != p.projection_bytes):
+            or (draft is None and canonical(result) != p.projection_bytes)):
         raise Stop('OUTPUT_INVALID')
-    return loads(p.projection_bytes)
+    return loads(canonical(result))
 
 
 class Session:
@@ -66,8 +82,58 @@ class Session:
         self._evidence = {}
         self._cursors = {}
         self._lock = Lock()
+        self._drafts = drafts.DraftStore()
+        self._closed = False
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            self._references.clear()
+            self._evidence.clear()
+            self._cursors.clear()
+            self._drafts = drafts.DraftStore()
+
+    def invalidate(self, ref):
+        with self._lock:
+            self._drafts.invalidate(ref)
+
+    def changes(self, before, after):
+        """Host-only comparison of two explicit drafts. No implicit history disclosure."""
+        with self._lock:
+            if not self._ctx.planning:
+                raise Stop('TOOL_NOT_ALLOWED')
+            name = 'preview_workflow'
+            grant, now = self._permit(name)
+            p = Projection(self._ctx, self._snapshot, grant, now, self._secret,
+                           self._references, self._cursors)
+            for ref in (before, after):
+                drafts.project(p, name, {'draft_ref': ref}, self._drafts)
+            changes = self._drafts.changes(before, after)
+            latest, end = self._permit(name)
+            if latest != grant or any(t <= end for t in p.deadlines):
+                raise Stop('REF_UNAVAILABLE')
+            return changes
+
+    def confirmed_subject(self, key):
+        """Trusted UI only. Issue a pre-scoped unregistered subject after confirmation."""
+        with self._lock:
+            if not self._ctx.planning:
+                raise Stop('TOOL_NOT_ALLOWED')
+            grant, now = self._permit('propose_calculation')
+            p = Projection(self._ctx, self._snapshot, grant, now, self._secret,
+                           self._references, self._cursors)
+            if key not in p.subjects or any(t.subject == key for t in self._snapshot.templates):
+                raise Stop('REF_UNAVAILABLE')
+            ref = p.ref('s', key)
+            latest, end = self._permit('propose_calculation')
+            if latest != grant or min(p.deadlines) <= end:
+                raise Stop('REF_UNAVAILABLE')
+            self._references.update(p.references)
+            return ref
 
     def _permit(self, name):
+        if self._closed:
+            raise Stop('SESSION_UNAVAILABLE')
         ctx = self._ctx
         grant, now = self._grants(), self._clock()
         if not timestamp(now) or now < self._last_clock:
@@ -89,10 +155,11 @@ class Session:
             seq = self._sequence
             start = monotonic_ns()
             trace = alias(self._secret, 'trace', seq)
-            args = result = projection = None
+            args = result = projection = draft = None
             reason = 'INTERNAL_ERROR'
             try:
-                if type(tool_name) is not str or tool_name not in contracts.READS:
+                if type(tool_name) is not str or (tool_name not in contracts.READS and
+                        not (self._ctx.planning and tool_name in contracts.PLANS)):
                     raise Stop('TOOL_NOT_ALLOWED')
                 try:
                     args = contracts.arguments(tool_name, arguments)
@@ -103,9 +170,13 @@ class Session:
                 grant, now = self._permit(tool_name)
                 projection = Projection(self._ctx, self._snapshot, grant, now, self._secret,
                                         self._references, self._cursors)
-                reply = _HANDLERS[tool_name](projection, args)
+                if tool_name in contracts.PLANS:
+                    draft = drafts.project(projection, tool_name, args, self._drafts)
+                    reply = drafts.response(projection, tool_name, draft)
+                else:
+                    reply = _HANDLERS[tool_name](projection, args)
                 try:
-                    checked = _checked_result(projection, tool_name, reply)
+                    checked = _checked_result(projection, tool_name, reply, args, draft)
                 except Exception:
                     raise Stop('OUTPUT_INVALID') from None
                 # No cached permission across calls or during a slow projection.
@@ -126,7 +197,7 @@ class Session:
                 self._audit.record(trace=trace, session=alias(self._secret, 'session'),
                                    policy=alias(self._secret, 'policy', self._ctx.policy_ref),
                                    snapshot=alias(self._secret, 'snap', self._ctx.snapshot_ref),
-                                   sequence=seq, name=tool_name, args=args, result=result,
+                                   sequence=seq, name=tool_name, args=args, result=loads(canonical(result)),
                                    as_of=self._ctx.as_of, latency_ns=monotonic_ns()-start)
             except Exception:
                 try:
@@ -134,6 +205,8 @@ class Session:
                 except Exception:
                     return loads(_EMERGENCY)
             if 'data' in result:
+                if draft is not None:
+                    self._drafts.publish(draft)
                 self._references.update(projection.references)
                 self._evidence.update(projection.index)
                 self._cursors.update(projection.cursors)

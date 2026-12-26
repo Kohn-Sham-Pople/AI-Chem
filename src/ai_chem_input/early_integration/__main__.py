@@ -10,7 +10,7 @@ def main(argv=None):
     if disk:
         args.pop()
     if len(args) != 3 or args[:2] != ['demo', '--scenario'] or args[2] not in (
-            'missing-ledger', 'accounting-only'):
+            'missing-ledger', 'accounting-only', 'draft-two-spins'):
         print('{"reason":"SCHEMA","status":"INVALID"}')
         return 2
     try:

@@ -51,7 +51,7 @@ class Audit:
         event = dict(trace_ref=trace, session_ref=session, mode='LOCAL_OFF',
                      model_id=None, model_version=None, effort=None, tokens=0, cost=0, cost_unknown=False,
                      contract_version=VERSION, contract_sha256=PIN, policy_ref=policy,
-                     code_version='ei-a-1', base_sha=BASE, snapshot_ref=snapshot, as_of=as_of,
+                     code_version='ei-b-1', base_sha=BASE, snapshot_ref=snapshot, as_of=as_of,
                      sequence=sequence, tool=name if type(name) is str and name in TOOLS else 'UNREGISTERED',
                      arguments_digest=sha256(canonical(args)) if args is not None else None,
                      result_digest=sha256(canonical(result)), latency_ns=latency_ns,

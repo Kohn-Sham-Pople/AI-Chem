@@ -61,6 +61,7 @@ class ObservationView:
     not_evaluated: Optional[int]
     quality: Tuple[str, ...] = ()
     holds: Tuple[str, ...] = ()
+    ledger_present: bool = False
 
 
 @dataclass(frozen=True)
@@ -96,6 +97,28 @@ class TemplateCatalog:
     stage: str
     spins: Tuple[str, ...]
     options: Tuple[Tuple[str, str], ...] = ()
+    slots: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class PlanFact:
+    # Trusted synthetic context only. No real paths, files, validation or approval issuance.
+    binding: str
+    input_verified: bool = False
+    validation: str = 'UNKNOWN'
+    artifacts: Tuple[str, ...] = ()
+    approval_verified: bool = False
+
+
+@dataclass(frozen=True)
+class Origin:
+    source: str
+    digest: str
+    policy: str
+    as_of: int
+    key: str
+    identity: Tuple[str, ...]
+    reasons: Tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -122,6 +145,9 @@ class Snapshot:
     subjects: Tuple[ScopeIndex, ...]
     history_complete: bool
     catalog_complete: bool
+    origins: Tuple[Origin, ...] = ()
+    facts: Tuple[PlanFact, ...] = ()
+    records_complete: bool = True
 
     def digest(self):
         data = asdict(self)
@@ -137,6 +163,12 @@ class Snapshot:
                 and type(m.profile_sha256) is str and len(m.profile_sha256) == 64
                 and not set(m.profile_sha256).difference('0123456789abcdef')
                 and (m.observed_at is None or timestamp(m.observed_at)), 'SNAPSHOT')
+        require(len({f.binding for f in self.facts}) == len(self.facts), 'SNAPSHOT')
+        for f in self.facts:
+            require(type(f.input_verified) is type(f.approval_verified) is bool
+                    and type(f.binding) is str and len(f.binding) == 64
+                    and f.validation in ('VALIDATED', 'REJECTED', 'UNKNOWN')
+                    and set(f.artifacts) <= {'CHGCAR', 'WAVECAR'}, 'SNAPSHOT')
         for group in (self.records, self.templates, self.subjects):
             keys = [r.key if type(r) is ScopeIndex else r.access.key for r in group]
             require(len(set(keys)) == len(keys) and all(type(k) is str and k for k in keys), 'SNAPSHOT')
@@ -149,7 +181,7 @@ class Snapshot:
                     and type(record.registered) is bool and type(record.identity_verified) is bool
                     and (not record.identity_verified or record.scope == 'LINKED')
                     and (not record.registered or record.identity_verified), 'SNAPSHOT')
-        for b in (m.completeness, self.history_complete, self.catalog_complete):
+        for b in (m.completeness, self.history_complete, self.catalog_complete, self.records_complete):
             require(type(b) is bool, 'SNAPSHOT')
 
 
@@ -158,7 +190,7 @@ def _immutable(value):
         for item in value:
             _immutable(item)
     elif type(value) in (Snapshot, SnapshotManifest, ObservationView, ScopeIndex, Record,
-                          ResultIndex, Measurement, TemplateCatalog):
+                          ResultIndex, Measurement, TemplateCatalog, Origin, PlanFact):
         for field in fields(value):
             _immutable(getattr(value, field.name))
     else:

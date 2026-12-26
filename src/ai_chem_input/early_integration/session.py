@@ -4,10 +4,11 @@ from hashlib import blake2s
 from typing import FrozenSet, Optional
 
 from ..provenance import canonical
-from .contracts import READS
+from .contracts import READS, PLANS
 from .snapshot import timestamp
 
 SCOPES = frozenset(READS + ('owner_aggregate',))
+PLAN_SCOPES = SCOPES.union(PLANS)
 
 
 class Stop(Exception):
@@ -29,6 +30,7 @@ class SessionContext:
     snapshot_max_age_seconds: Optional[int]
     timezone: Optional[str]
     call_budget: int = 6
+    planning: bool = False
 
     def check(self, snapshot):
         m = snapshot.manifest
@@ -36,7 +38,8 @@ class SessionContext:
                 and self.profile_sha256 == m.profile_sha256 and self.cluster_epoch == m.cluster_epoch
                 and all(type(x) is str and x for x in (self.principal_ref, self.project_ref,
                         self.snapshot_ref, self.policy_ref, self.cluster_epoch))
-                and type(self.scopes) is frozenset and self.scopes <= SCOPES
+                and type(self.scopes) is frozenset and type(self.planning) is bool
+                and self.scopes <= (PLAN_SCOPES if self.planning else SCOPES)
                 and timestamp(self.as_of) and timestamp(self.expires_at) and self.as_of < self.expires_at
                 and type(self.call_budget) is int and 1 <= self.call_budget <= 6
                 and (self.snapshot_max_age_seconds is None or timestamp(self.snapshot_max_age_seconds))):
@@ -64,6 +67,8 @@ def authorize(ctx, grant, now, tool):
     needed = {tool}
     if tool == 'get_available_resources':
         needed.add('owner_aggregate')
+    if tool in PLANS:
+        needed.add('list_templates')
     if not needed <= (ctx.scopes & grant.scopes):
         raise Stop('SCOPE_DENIED')
 
@@ -114,12 +119,17 @@ class Projection:
 
     def ref(self, kind, *parts):
         ref = alias(self._secret, kind, *parts)
-        if kind in ('r', 's'):
+        if kind in ('r', 's', 't', 'sp', 'm', 'f', 'o', 'draft'):
             self.references.add((kind, ref))
         return ref
 
+    def issued(self, kind, name, *parts):
+        if ((kind, name) not in self._issued or name in self._grant.revoked
+                or name != alias(self._secret, kind, *parts)):
+            raise Stop('REF_UNAVAILABLE')
+
     def resolve(self, kind, name, keys):
-        if (kind, name) not in self._issued:
+        if (kind, name) not in self._issued or name in self._grant.revoked:
             raise Stop('REF_UNAVAILABLE')
         for key in keys:
             if name == alias(self._secret, kind, key):

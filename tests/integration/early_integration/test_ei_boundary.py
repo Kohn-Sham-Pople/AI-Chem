@@ -226,7 +226,7 @@ def test_local_off_deterministic(scenario,monkeypatch,capsys):
         assert b['facts']['collector']=='HELD' and b['facts']['scientific_gate']=='PENDING'
 
 
-@pytest.mark.parametrize('args',[[],['demo','--scenario','draft-two-spins'],['submit'],
+@pytest.mark.parametrize('args',[[],['demo','--scenario','unregistered-scenario'],['submit'],
     ['demo','--scenario','missing-ledger','--config',CANARY]])
 def test_cli_rejects_other_modes(args,capsys):
     assert main(args)==2

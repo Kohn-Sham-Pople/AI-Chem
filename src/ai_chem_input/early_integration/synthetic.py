@@ -3,7 +3,7 @@ from dataclasses import replace
 
 from ..provenance import sha256
 from .contracts import BASE
-from .session import Grant, SCOPES, SessionContext
+from .session import Grant, PLAN_SCOPES, SCOPES, SessionContext
 from .snapshot import (ObservationView, Record, ScopeIndex, Snapshot, SnapshotManifest,
                        TemplateCatalog, seal)
 
@@ -48,8 +48,15 @@ def grant(ctx):
     return Grant(ctx.principal_ref, ctx.project_ref, ctx.snapshot_ref, ctx.scopes)
 
 
+def planning_context():
+    return replace(context(), scopes=PLAN_SCOPES, policy_ref='static_plan_v1', planning=True)
+
+
 def scenario(name):
     frozen = fixture()
+    if name == 'draft-two-spins':
+        row = replace(frozen.templates[0], spins=('FM', 'AFM1'), slots=32)
+        return seal(replace(frozen, templates=(row,)))
     if name == 'missing-ledger':
         return frozen
     if name == 'accounting-only':

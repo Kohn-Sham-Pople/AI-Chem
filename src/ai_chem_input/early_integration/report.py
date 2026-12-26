@@ -14,9 +14,13 @@ def _row(result, ordinal):
 
 
 def demo(name, audit):
-    ctx = synthetic.context()
-    session = Session(ctx, synthetic.scenario(name), clock=lambda: ctx.as_of,
+    planning = name == 'draft-two-spins'
+    ctx = synthetic.planning_context() if planning else synthetic.context()
+    snapshot = synthetic.scenario(name)
+    session = Session(ctx, snapshot, clock=lambda: ctx.as_of,
                       grants=lambda: synthetic.grant(ctx), audit=audit)
+    if planning:
+        return two_spins(session, ctx, snapshot.templates[0].spins)
     if name == 'missing-ledger':
         reply = session.dispatch('get_available_resources', {})
         if 'data' not in reply:
@@ -48,3 +52,39 @@ def demo(name, audit):
     return dict(scenario=name, source='SYNTHETIC', mode=ctx.mode, as_of=ctx.as_of,
                 clock='UNIX_SECONDS', records=rows, summary=summary, guards=reply['guards'],
                 selected_request_id=None, next_action='HOLD', draft=None)
+
+
+def two_spins(session, ctx, labels):
+    listing = session.dispatch('list_templates', dict(subject_ref=None, cursor=None, limit=10))
+    if 'data' not in listing:
+        return listing
+    row, = listing['data']['items']
+    if len(row['spin_refs']) != len(labels) or any(label not in ('FM', 'AFM1') for label in labels):
+        raise ValueError('DEMO_CATALOG')
+    nodes, edges = [], []
+    for index, spin in enumerate(row['spin_refs'], 1):
+        nodes.append(dict(node_id=f'n{index}', subject_ref=row['subject_ref'], stage='STATIC',
+                          template_ref=row['template_ref'], method_ref=row['method_refs'][0],
+                          spin_ref=spin, options=[], walltime_s=3600, storage_bytes=None))
+    review = 'n' + str(len(nodes) + 1)
+    for n in nodes:
+        edges.append(dict(parent=n['node_id'], child=review, requires='VALIDATED'))
+    nodes.append(dict(node_id=review, subject_ref=row['subject_ref'], stage='REVIEW', options=[],
+                      template_ref=None, method_ref=None, spin_ref=None, walltime_s=None, storage_bytes=None))
+    plan = session.dispatch('propose_calculation', dict(nodes=nodes, edges=edges))
+    if 'data' not in plan:
+        return plan
+    result = session.dispatch('preview_workflow', dict(draft_ref=plan['data']['draft_ref']))
+    if 'data' not in result:
+        return result
+    data = dict(result['data'])
+    del data['draft_ref']
+    seconds = data['estimate']['slot_seconds']
+    data['slot_hours'] = seconds // 3600 if seconds is not None and seconds % 3600 == 0 else None
+    data['gaps'] = plan['data']['gaps']
+    data['spins'] = dict(zip((n['node_id'] for n in nodes[:-1]), labels))
+    return dict(scenario='draft-two-spins', source=result['source'], mode=ctx.mode, as_of=ctx.as_of,
+                clock='UNIX_SECONDS', status=result['status'], draft=data, evidence_id='E1',
+                scope=result['evidence'][0]['kind'], unresolved=result['unresolved'],
+                next_action='HOLD', guards=result['guards'], selected_request_id=None,
+                summary='합성 요청 예산입니다. 계산별 3,600초는 산술 시험값이며 실제 소요 시간과 저장량은 미확정입니다.')

@@ -21,7 +21,7 @@ REASONS = frozenset({
     'RESULT_NOT_VALIDATED', 'METRIC_UNAVAILABLE', 'CATALOG_INCOMPLETE', 'INVENTORY_UNKNOWN',
     'LEDGER_NOT_PROVIDED', 'RESERVATION_UNKNOWN', 'QUOTA_EXCEEDED', 'PILOT_LIMIT',
     'CONTROLLER_HOLD', 'QUOTA_UNKNOWN', 'REQUEST_UNKNOWN', 'OBSERVATION_INCOMPLETE',
-    'DECISION_PENDING', 'EXECUTION_REJECTED', 'OBSERVATION_CONFLICT', 'STATUS_UNKNOWN',
+    'LEDGER_INCOMPLETE_OR_STALE', 'DECISION_PENDING', 'EXECUTION_REJECTED', 'OBSERVATION_CONFLICT', 'STATUS_UNKNOWN',
 })
 
 
@@ -71,7 +71,7 @@ def resources(p, args):
         reasons.append('OBSERVATION_INCOMPLETE')
     if not known:
         missing.append('INVENTORY_UNKNOWN')
-    if view.unseen is None:
+    if view.unseen is None and not view.ledger_present:
         reasons.append('LEDGER_NOT_PROVIDED')
     if unseen is None:
         missing.append('RESERVATION_UNKNOWN')
@@ -80,7 +80,8 @@ def resources(p, args):
     if view.cap is None:
         missing.append('QUOTA_UNKNOWN')
     for code in view.holds:
-        reasons.append(code if code in ('PILOT_LIMIT', 'OBSERVATION_CONFLICT') else 'CONTROLLER_HOLD')
+        reasons.append(code if code in ('PILOT_LIMIT', 'OBSERVATION_CONFLICT', 'LEDGER_INCOMPLETE_OR_STALE',
+                                        'QUOTA_EXCEEDED') else 'CONTROLLER_HOLD')
     gap = view.cap - seen if seen is not None and view.cap is not None else None
     total = None if None in (seen, unseen, view.requested) else seen + unseen + view.requested
     if total is not None and view.cap is not None and total > view.cap:
@@ -121,7 +122,7 @@ def calculations(p, args):
     registered = args['view'] == 'CALCULATIONS'
     yesterday = args['window'] == 'ENDED_YESTERDAY'
     m = p.snapshot.manifest
-    complete = m.completeness and not p.snapshot.observation.quality
+    complete = m.completeness and p.snapshot.records_complete and not p.snapshot.observation.quality
     missing = []
     if yesterday:
         if m.clock_basis != 'UNIX_SECONDS':
@@ -210,6 +211,7 @@ def results(p, args):
                         [] if r.identity_verified else ['IDENTITY_UNVERIFIED'], hold=True)
     group = args['metric_group']
     missing = False
+    seen = set()
     for item in decision.metrics:
         spec = METRICS.get(item.metric)
         if spec and group not in ('SUMMARY', spec[0]):
@@ -218,6 +220,11 @@ def results(p, args):
                 and item.protocol == decision.protocol and item.evidence_key == decision.evidence_key):
             missing = True
             continue
+        if (item.metric, item.basis) in seen or (item.metric == 'SCF_ITERATIONS' and
+                not (type(item.value_decimal) is str and item.value_decimal.isascii()
+                     and item.value_decimal.isdecimal() and not item.value_decimal.startswith('0'))):
+            raise Stop('OUTPUT_INVALID')
+        seen.add((item.metric, item.basis))
         ev = p.cite('VALIDATION', (decision.record, decision.evidence_key), decision.observed_at)
         data['metrics'].append(dict(metric=item.metric, value_decimal=item.value_decimal, unit=item.unit,
                                     basis=item.basis, protocol_ref=p.ref('protocol', item.protocol, decision.version),

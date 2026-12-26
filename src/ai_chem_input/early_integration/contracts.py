@@ -12,7 +12,8 @@ PIN = '3f4c05c55543484eb856512021b856570d87043d94d8ea2859c6f1ae345d8635'
 FILE = Path(__file__).with_name('AI_Chem_Phase_2_Early_Integration_Contracts_v1.0.json')
 READS = ('list_calculations', 'get_job_status', 'inspect_results',
          'get_available_resources', 'list_templates')
-TOOLS = READS + ('propose_calculation', 'preview_workflow')
+PLANS = ('propose_calculation', 'preview_workflow')
+TOOLS = READS + PLANS
 LIMIT = 65536
 
 
@@ -142,7 +143,7 @@ def _checked(value, schema):
 
 
 def arguments(tool, body):
-    """Syntax only, including the two disabled future tools. Never dispatch."""
+    """Syntax only, independent of session privileges. Never dispatch."""
     try:
         require(type(tool) is str and tool in TOOLS, 'SCHEMA')
         if type(body) in (str, bytes):
