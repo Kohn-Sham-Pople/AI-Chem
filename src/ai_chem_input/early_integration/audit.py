@@ -57,9 +57,19 @@ class Audit:
                      result_digest=sha256(canonical(result)), latency_ns=latency_ns,
                      evidence_refs=[v['ref'] for v in result.get('evidence', [])],
                      status=result['status'], block_codes=result.get('reasons', [result.get('reason')]))
+        self._append(event)
+
+    def _append(self, event):
         line = canonical(event) + b'\n'
         if self._disk:
             if self._fd is None or os.write(self._fd, line) != len(line):
                 raise OSError('AUDIT_WRITE')
             os.fsync(self._fd)
         self._events.append(line)
+
+    def agent(self, **event):
+        """Host-constructed metadata only, distinct from local tool audit rows."""
+        self._append(dict(event, mode='SCRIPTED', model_id='scripted', model_version='1',
+                          effort='medium', code_version='ei-c1-1', contract_version=VERSION,
+                          contract_sha256=PIN, base_sha=BASE, policy_version='ei-c1-1',
+                          tokens=0, cost=0, cost_unknown=False))

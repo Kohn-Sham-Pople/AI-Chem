@@ -9,13 +9,19 @@ def main(argv=None):
     disk = args[-1:] == ['--audit']
     if disk:
         args.pop()
-    if len(args) != 3 or args[:2] != ['demo', '--scenario'] or args[2] not in (
-            'missing-ledger', 'accounting-only', 'draft-two-spins'):
+    if len(args) != 3 or args[1] != '--scenario' or args[0] not in ('demo', 'scripted'):
         print('{"reason":"SCHEMA","status":"INVALID"}')
         return 2
     try:
         from .audit import Audit
-        from .report import demo
+        if args[0] == 'scripted':
+            from .scripted import demo, SCENARIOS as choices
+        else:
+            from .report import demo
+            choices = ('missing-ledger', 'accounting-only', 'draft-two-spins')
+        if args[2] not in choices:
+            print('{"reason":"SCHEMA","status":"INVALID"}')
+            return 2
         audit = Audit(Path.cwd() / 'ei-audit' if disk else None)
         try:
             report = demo(args[2], audit)

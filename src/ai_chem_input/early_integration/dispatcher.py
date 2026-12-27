@@ -1,5 +1,7 @@
 """The only tool entry. The trusted host keeps the session, clock and access provider."""
+from dataclasses import dataclass
 from threading import Lock
+from typing import Optional
 from time import monotonic_ns
 import os
 
@@ -8,7 +10,7 @@ from ..errors import InputError
 from ..provenance import canonical
 from . import contracts, drafts, queries
 from .audit import Audit
-from .session import Projection, SessionContext, Stop, alias, authorize
+from .session import Grant, Projection, SessionContext, Stop, alias, authorize
 from .snapshot import Snapshot, timestamp
 
 _HANDLERS = dict(list_calculations=queries.calculations, get_job_status=queries.status,
@@ -64,6 +66,16 @@ def _checked_result(p, name, result, args, draft=None):
     return loads(canonical(result))
 
 
+@dataclass(frozen=True)
+class _Receipt:
+    name: str
+    arguments: bytes
+    result: bytes
+    grant: Grant
+    deadline: int
+    draft: Optional[str]
+
+
 class Session:
     """Hand only the bound dispatch function to an untrusted JSON caller."""
     def __init__(self, context, snapshot, *, clock, grants, audit=None):
@@ -84,10 +96,13 @@ class Session:
         self._lock = Lock()
         self._drafts = drafts.DraftStore()
         self._closed = False
+        self._calls = {}
+        self._turn = None
 
     def close(self):
         with self._lock:
             self._closed = True
+            self._calls.clear()
             self._references.clear()
             self._evidence.clear()
             self._cursors.clear()
@@ -131,7 +146,7 @@ class Session:
             self._references.update(p.references)
             return ref
 
-    def _permit(self, name):
+    def _access(self):
         if self._closed:
             raise Stop('SESSION_UNAVAILABLE')
         ctx = self._ctx
@@ -139,7 +154,6 @@ class Session:
         if not timestamp(now) or now < self._last_clock:
             raise Stop('SESSION_UNAVAILABLE')
         self._last_clock = now
-        authorize(ctx, grant, now, name)
         try:
             if self._digest != self._snapshot.manifest.source_digest:
                 raise Stop('SNAPSHOT_INVALID')
@@ -149,15 +163,73 @@ class Session:
             raise Stop('SNAPSHOT_INVALID') from None
         return grant, now
 
-    def dispatch(self, tool_name, arguments):
+    def _permit(self, name):
+        grant, now = self._access()
+        authorize(self._ctx, grant, now, name)
+        return grant, now
+
+    def begin_question(self):
+        """Trusted host only. A question owns one fresh session and its entire budget."""
+        with self._lock:
+            if self._closed or self._turn or self._sequence or self._references:
+                raise Stop('SESSION_UNAVAILABLE')
+            self._turn = alias(self._secret, 'call')
+            meta = dict(session_ref=alias(self._secret, 'session'),
+                        policy_ref=alias(self._secret, 'policy', self._ctx.policy_ref),
+                        snapshot_ref=alias(self._secret, 'snap', self._ctx.snapshot_ref),
+                        as_of=self._ctx.as_of)
+            return self._turn, self._audit, meta
+
+    def _current(self, item, grant, now):
+        authorize(self._ctx, grant, now, item.name)
+        if grant != item.grant or now >= item.deadline:
+            raise Stop('REF_UNAVAILABLE')
+        if item.draft:
+            self._drafts.fetch(item.draft)
+        return loads(item.result)
+
+    def question_view(self, turn):
+        """Revalidate every receipt before retransmission or local display."""
+        with self._lock:
+            if not self._turn or turn != self._turn:
+                raise Stop('SESSION_UNAVAILABLE')
+            # One consistent grant and clock for the entire view.
+            grant, now = self._access()
+            offered = []
+            for name in contracts.TOOLS:
+                try:
+                    authorize(self._ctx, grant, now, name)
+                except Stop as exc:
+                    if exc.args != ('SCOPE_DENIED',):
+                        raise
+                else:
+                    offered.append(name)
+            if not offered:
+                raise Stop('SCOPE_DENIED')
+            rows = [(key, item.name, item.arguments.decode('ascii'), self._current(item, grant, now))
+                    for key, item in self._calls.items() if item is not None]
+            return (offered if self._sequence < self._ctx.call_budget else []), rows
+
+    def dispatch(self, tool_name, arguments, *, call_id=None):
         with self._lock:
             self._sequence += 1
             seq = self._sequence
             start = monotonic_ns()
             trace = alias(self._secret, 'trace', seq)
             args = result = projection = draft = None
+            fresh = False
             reason = 'INTERNAL_ERROR'
             try:
+                if call_id is not None or self._turn:
+                    if not self._turn or type(call_id) is not str or call_id not in (
+                            f'{self._turn}_{n}' for n in range(1, 7)):
+                        raise Stop('REF_UNAVAILABLE')
+                    fresh = call_id not in self._calls
+                    if fresh:
+                        if seq <= self._ctx.call_budget:
+                            self._calls[call_id] = None  # never retry a failed ID
+                        if call_id != f'{self._turn}_{seq}':
+                            raise Stop('REF_UNAVAILABLE')
                 if type(tool_name) is not str or (tool_name not in contracts.READS and
                         not (self._ctx.planning and tool_name in contracts.PLANS)):
                     raise Stop('TOOL_NOT_ALLOWED')
@@ -167,23 +239,13 @@ class Session:
                     raise Stop('SCHEMA') from None
                 if seq > self._ctx.call_budget:
                     raise Stop('CALL_LIMIT')
-                grant, now = self._permit(tool_name)
-                projection = Projection(self._ctx, self._snapshot, grant, now, self._secret,
-                                        self._references, self._cursors)
-                if tool_name in contracts.PLANS:
-                    draft = drafts.project(projection, tool_name, args, self._drafts)
-                    reply = drafts.response(projection, tool_name, draft)
+                if self._turn and not fresh:
+                    item = self._calls[call_id]
+                    if not item or (item.name, item.arguments) != (tool_name, canonical(args)):
+                        raise Stop('REF_UNAVAILABLE')
+                    result = self._current(item, *self._access())
                 else:
-                    reply = _HANDLERS[tool_name](projection, args)
-                try:
-                    checked = _checked_result(projection, tool_name, reply, args, draft)
-                except Exception:
-                    raise Stop('OUTPUT_INVALID') from None
-                # No cached permission across calls or during a slow projection.
-                latest, end = self._permit(tool_name)
-                if latest != grant or end < now or any(now < t <= end for t in projection.deadlines):
-                    raise Stop('REF_UNAVAILABLE')
-                result = checked
+                    result, projection, draft, grant = self._invoke(tool_name, args)
             except Stop as exc:
                 reason = exc.args[0] if exc.args else 'INTERNAL_ERROR'
             except Exception:
@@ -204,10 +266,34 @@ class Session:
                     return _failure('AUDIT_UNAVAILABLE', trace)
                 except Exception:
                     return loads(_EMERGENCY)
-            if 'data' in result:
+            if projection is not None:
                 if draft is not None:
                     self._drafts.publish(draft)
                 self._references.update(projection.references)
                 self._evidence.update(projection.index)
                 self._cursors.update(projection.cursors)
+                if fresh:
+                    deadline = min(projection.deadlines | {self._ctx.expires_at})
+                    self._calls[call_id] = _Receipt(tool_name, canonical(args), canonical(result),
+                                                    grant, deadline, draft.ref if draft else None)
             return result
+
+    def _invoke(self, tool_name, args):
+        draft = None
+        grant, now = self._permit(tool_name)
+        projection = Projection(self._ctx, self._snapshot, grant, now, self._secret,
+                                self._references, self._cursors)
+        if tool_name in contracts.PLANS:
+            draft = drafts.project(projection, tool_name, args, self._drafts)
+            reply = drafts.response(projection, tool_name, draft)
+        else:
+            reply = _HANDLERS[tool_name](projection, args)
+        try:
+            checked = _checked_result(projection, tool_name, reply, args, draft)
+        except Exception:
+            raise Stop('OUTPUT_INVALID') from None
+        # No cached permission across calls or during a slow projection.
+        latest, end = self._permit(tool_name)
+        if latest != grant or end < now or any(now < t <= end for t in projection.deadlines):
+            raise Stop('REF_UNAVAILABLE')
+        return checked, projection, draft, grant

@@ -1,5 +1,6 @@
 """The pinned design is a data contract. Only the dispatcher grants a read operation."""
 from pathlib import Path
+from copy import deepcopy
 import re
 
 from .. import config
@@ -81,6 +82,11 @@ def load_contract(raw):
 
 _doc = load_contract(FILE.read_bytes())
 _inputs = {t['name']: t['parameters'] for t in _doc['tools']}
+
+
+def wire_tools(allowed):
+    """Detached strict input schemas only. No examples or private output schemas."""
+    return [deepcopy(t) for t in _doc['tools'] if t['name'] in allowed]
 
 
 def _tree(value, depth=0, remaining=LIMIT):
