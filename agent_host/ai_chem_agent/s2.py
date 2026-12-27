@@ -1,0 +1,135 @@
+"""Fixed S2 batch. Neither prior counts nor an offline replay confer authority."""
+from dataclasses import asdict
+import time
+
+from . import Stop, check
+from .generation_review import report
+from .profiles import MODELS, maximum
+from .smoke import Stage
+from .smoke_policy import (ENDPOINTS, S2_MATRIX, S2Grant, digest, generation_ceiling,
+                           generation_reserve, s2_plan, s2_terms, tariff)
+from .smoke_report import reconcile
+from .smoke_secret import S2Channel
+from .smoke_store import verify_s2_count
+from .smoke_wire import Replica
+
+
+def fixture(db, installation, now):
+    check(db.root.name=='s2-offline' and db.simulated,'OFFLINE_ONLY')
+    h = db.read()
+    check(not h.steps,'CAMPAIGN_HELD')
+    ctx = db.context
+    costs = tuple(maximum(m,2048,1024) for m in MODELS)
+    proofs = [asdict(tariff(m,now,True)) for m in MODELS]
+    return S2Grant(approval_id='0'*32,campaign='fixture-b2',operation='GENERATION',
+                   mode='OFFLINE_TRANSPORT',scope_digest=digest(ctx),models=MODELS,
+                   stages=('S2',),not_before=now,expires=now+900,duration=900,
+                   total_limit=sum(costs),daily_limit=sum(costs),stage_limit=sum(costs),
+                   model_limits=costs,request_limit=max(costs),max_requests=8,
+                   max_counts=4,max_generations=4,input_limit=8192,output_limit=1024,
+                   commit=ctx['commit'],installation=installation,journal_id=h.installation,
+                   initial_tip=h.tip,contract=ctx['contract'],operator=digest('fixture'),
+                   receipts=digest('offline'),plan_digest=S2_MATRIX,endpoints=ENDPOINTS,
+                   tier='default',tariffs_digest=digest(proofs),account_review='FIXTURE')
+
+
+def inspect_bounds(now):
+    bounds,rows = {},[]
+    for m in MODELS:
+        try:
+            t = tariff(m,now,False)
+            cap = generation_ceiling(t,1,False,now)
+            bounds[m] = dict(status='VERIFIED_BOUND',maximum_nusd=generation_reserve(m,cap,1024,False))
+            rows.append(t)
+        except Stop as exc:
+            bounds[m] = dict(status='UNVERIFIED',reason=str(exc),maximum_nusd=None,
+                             missing=['VERIFIED_BILLABLE_INPUT_CEILING',
+                                      'FAILURE_AND_EXTRAS_COVERAGE','VALID_TARIFF_SCOPE'])
+    terms = None
+    if len(rows)==4:
+        try:
+            terms = s2_terms(rows,now)
+        except Stop:
+            pass
+    return bounds,terms
+
+
+def plan(context):
+    base = report(context)
+    costs = {}
+    for key in 'CFGIJ':
+        row = base['scenarios'][key]
+        models = {}
+        for m,r in row['models'].items():
+            parts = [r[k] for k in ('input_nusd','output_nusd','write_premium_nusd')]
+            check(r['generations']==13 and all(v%13==0 for v in parts)
+                  and sum(parts)==13*r['per_request_nusd'],'ARITHMETIC')
+            models[m] = dict(inputs=r['assumed_input'],outputs=r['assumed_output'],
+                             ordinary_nusd=parts[0]//13,output_nusd=parts[1]//13,
+                             write_extra_nusd=parts[2]//13,total_nusd=r['per_request_nusd'])
+        total = sum(v['total_nusd'] for v in models.values())
+        check(total==row['by_stage_nusd']['S2'] and total*13==row['total_nusd'],'ARITHMETIC')
+        costs[key] = dict(classification='ESTIMATED',models=models,s2_nusd=total,
+                          campaign_nusd=row['total_nusd'])
+    return dict(release=context['commit'],matrix=S2_MATRIX,requests=s2_plan(),s1=base['s1_matrix'],
+                counts=4,generations=4,tools=0,remaining_after_success=dict(counts=48,generations=48),
+                scenarios=costs,campaign_candidate=base['policy_candidate'],s2_budget_nusd=None)
+
+
+def review(db):
+    """Local S6. Independent of the continued availability/validity of a grant."""
+    h = db.read()
+    result = reconcile(db)
+    matrix = s2_plan()
+    check(result['audit_tip']==h.tip and len(h.calls)<=8 and not h.tools,'AUDIT_CHANGED')
+    if h.steps:
+        check(h.plan['plan_digest']==S2_MATRIX and h.plan['journal_id']==h.installation
+              and h.plan['stages']==['S2'] and h.plan['models']==list(MODELS)
+              and h.plan['operation']=='GENERATION' and len(h.steps)<=4
+              and h.plan['mode']==('OFFLINE_TRANSPORT' if db.simulated else 'API_SYNTHETIC'),
+              'PILOT_SCOPE')
+    rows = []
+    for req,r in zip(matrix,h.calls):
+        check(all(r[k]==req[k] for k in ('model','category','stage','turn','binding','seq'))
+              and r['key']=='G4','COUNT_BINDING')
+        if r['category']=='count' and r['cost_status']=='SETTLED':
+            verify_s2_count(r)
+        rows.append({k:r.get(k) for k in (
+            'seq','model','category','dispatch','cost_status','http','response_status','failure',
+            'reserved_maximum_cost','actual_usage_cost','verified_input_tokens','usage',
+            'incomplete_reason','settlement_difference','latency_ms')})
+        rows[-1]['accounting'] = ('UNKNOWN_EXPOSURE' if r['cost_status']=='USAGE_UNKNOWN'
+                                  else r['cost_status'])
+    if result['disposition']=='COMPLETE':
+        check(len(rows)==8 and len(h.steps)==4 and not result['totals']['unresolved'],'RECONCILE')
+    # A process loss even BETWEEN successful models precludes automatic resumption.
+    if h.steps and result['disposition']=='PARTIAL':
+        result['disposition']='HOLD'
+    result.update(next_in_scope=None,requests=rows,scope='G4_S2',matrix=S2_MATRIX,
+                  settlement='FIXTURE_SETTLEMENT' if db.simulated else 'PROVIDER_USAGE',
+                  usage_scope='OBSERVED_ONLY')
+    return result
+
+
+def execute(db, installation, grant, client, *, wall=time.time, checkpoint=lambda _:None,
+            cancelled=lambda:False):
+    check(type(grant) is S2Grant,'APPROVAL_REQUIRED')
+    check((db.simulated and db.root.name=='s2-offline' and isinstance(client,Replica))
+          or (not db.simulated and type(client) is S2Channel and
+              client.grant is grant and client.journal is db),'PILOT_SCOPE')
+    try:
+        h = db.read()
+        check(not h.steps,'CAMPAIGN_HELD')
+        check(grant.installation==installation and grant.journal_id==h.installation
+              and grant.initial_tip==h.tip,'INSTALLATION_CHANGED')
+        grant.verify(db.context,int(wall()),db.simulated)
+        for model in MODELS:
+            check(not cancelled(),'CANCELLED')
+            Stage(db,grant,client,wall=wall,checkpoint=checkpoint,cancelled=cancelled).run(model,'S2')
+            checkpoint('MODEL_COMPLETE')
+        result = review(db)
+        check(result['disposition']=='COMPLETE','RECONCILE')
+        return result
+    finally:
+        if not db.simulated:
+            client.close()

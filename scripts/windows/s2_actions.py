@@ -1,0 +1,186 @@
+"""One Windows S2 installation. No approval writer, secret argument or alternative endpoint."""
+import os
+import sys
+import time
+
+from ai_chem_agent import Stop, check, count_only, persistence, s2
+from ai_chem_agent.readiness import observe_offline, publish
+from ai_chem_agent.security import verify, write_new
+from ai_chem_agent.smoke_policy import S2Grant, digest, scope
+from ai_chem_agent.smoke_report import reconcile
+from ai_chem_agent.smoke_secret import S2Channel
+from ai_chem_agent.smoke_store import Journal
+from ai_chem_agent.smoke_wire import Replica
+from ai_chem_input.provenance import canonical
+from smoke_actions import load_grant
+
+WIN = os.name=='nt'
+ROOT = 'AI-Chem-B3-C-1'
+BASE = 'd58e5f0d08de72a23d8676c6f7898421ae78714d'
+
+
+def history(root):
+    """Read both installed releases in place. Never open or copy an old approval."""
+    check(root.name==ROOT,'VERSIONED_ROOT')
+    a,c = root.with_name('AI-Chem-B3-A'),root.with_name('AI-Chem-B3-C')
+    for old in (a,c):
+        persistence.native_locations(old)
+    s1 = count_only.prior_s1(a)
+    ctx = scope(BASE)
+    ctx.update(policy='ei-c2-b3-c-1',code='77bb6ca450f9682fc017d7d39ec5e9c44a3f324c0511b7dda0d080fa95df9554')
+    check(digest(ctx)=='81fb3e179c2d8cde998b11112ba5fd72d26259494f9e45e0cf94d66027feacd1','PRIOR_RELEASE')
+    marker = persistence.marker(c,ctx,('offline','live'),readonly=True)
+    receipts = persistence.continuity(c,marker,'PersistenceStatus')
+    check(receipts[0]=='PASS','PRIOR_RECEIPTS')
+    dry,live = [reconcile(Journal(c/k,ctx,readonly=True)) for k in ('offline','live')]
+    check(dry['full_replay'] and dry['disposition']=='COMPLETE' and not live['steps'],'PRIOR_INCOMPLETE')
+    return dict(s1=s1,release=BASE,evidence_digest=digest(
+        [s1,marker,receipts,dry['audit_tip'],live['audit_tip']]))
+
+
+def operator():
+    from ai_chem_agent.winacl import current
+    return digest(current())
+
+
+def verify_local(g, db, installation, owner, receipts, now):
+    check(type(g) is S2Grant and g.campaign=='paid-s2' and g.mode=='API_SYNTHETIC'
+          and not db.simulated,'APPROVAL_SCOPE')
+    h = db.read()
+    check(g.installation==installation and g.journal_id==h.installation and
+          g.operator==owner and g.receipts==receipts,'INSTALLATION_CHANGED')
+    if not h.steps:
+        check(g.initial_tip==h.tip,'AUDIT_CHANGED')
+    else:
+        check(all(c['approval']==g.fingerprint for c in h.claims),'APPROVAL_CHANGED')
+    g.verify(db.context,now,False)
+
+
+def prompt(g):
+    check(sys.stdin.isatty() and sys.stderr.isatty(),'CONSOLE')
+    text = 'RUN S2 '+g.fingerprint[:16]
+    print(canonical(dict(models=g.models,expires=g.expires,plan=g.plan_digest,
+                         request_nusd=g.request_limit,model_nusd=g.model_limits,
+                         stage_nusd=g.stage_limit,daily_nusd=g.daily_limit,
+                         campaign_nusd=g.total_limit,counts=4,generations=4)).decode(),
+          file=sys.stderr,flush=True)
+    print('Confirm exactly '+text,file=sys.stderr,flush=True)
+    check(input()==text,'CANCELLED')
+
+
+def commands(root,args,out,ctx,offline,unchanged):
+    action = args.action
+    active = action=='S2Run'
+    check(root.name==ROOT and args.expected==ctx['commit'] and not args.model and not args.stage
+          and args.lane==('live' if active else 'offline'),'EXPLICIT_SCOPE')
+    installation = out['installation']
+    dry = Journal(root/'s2-offline',ctx)
+    prior = history(root) if WIN else None
+    if prior:
+        seal = root/'state'/'s2-prior.json'
+        if action=='S2Rehearsal' and not os.path.lexists(seal):
+            check(not dry.read().steps,'PRIOR_MISSING')
+            write_new(seal,canonical(prior['evidence_digest']))
+        if os.path.lexists(seal) or active or dry.read().steps:
+            verify(seal)
+            check(seal.read_bytes()==canonical(prior['evidence_digest']),'PRIOR_CHANGED')
+        out['prior_digest'] = prior['evidence_digest']
+    if action=='S2Rehearsal' and not dry.read().steps:
+        with observe_offline(dry.root,smoke=True):
+            grant = s2.fixture(dry,installation,int(time.time()))
+            s2.execute(dry,installation,grant,Replica())
+    result = s2.review(dry)
+    now = int(time.time())
+    bounds,terms = s2.inspect_bounds(now)
+    console = bool(sys.stdin and sys.stderr and sys.stdin.isatty() and sys.stderr.isatty())
+    db = Journal(root/'live',ctx) if WIN else None
+    actual = s2.review(db) if db else None
+    reasons = []
+    if not WIN:
+        reasons.append('WINDOWS_REQUIRED')
+    if not console:
+        reasons.append('CONSOLE_REQUIRED')
+    if out.get('offline_validation')!='PASS' or not out.get('venv'):
+        reasons.append('VERIFIED_INSTALLATION_REQUIRED')
+    if out.get('windows_persistence')!='PASS':
+        reasons.append('INSTALLATION_RECEIPTS')
+    if out.get('offline_validation')!='PASS' or not offline['full_replay']:
+        reasons.append('OFFLINE_REQUIRED')
+    if result['disposition']!='COMPLETE':
+        reasons.append('REHEARSAL_REQUIRED')
+    if any(b['status']!='VERIFIED_BOUND' for b in bounds.values()):
+        reasons.append('BOUND_UNVERIFIED')
+    if not terms:
+        reasons.append('ACCOUNT_UNVERIFIED')
+    fence = root/'state'/'s2-consumed'
+    if os.path.lexists(fence) or (actual and actual['steps']):
+        reasons.append('RUN_CONSUMED')
+    if actual and actual['totals']['unresolved']:
+        reasons.append('REVIEW_REQUIRED')
+    receipts = digest([out.get('first_receipt'),out.get('second_receipt'),
+                       offline['audit_tip'],result['audit_tip'],out.get('prior_digest')])
+    path = root/'state'/'s2-approval.json'
+    grant = None
+    if db and os.path.lexists(path):
+        try:
+            candidate = load_grant(path,S2Grant)
+            verify_local(candidate,db,installation,operator(),receipts,now)
+            grant = candidate
+        except Stop as exc:
+            reasons.append(str(exc))
+        except (ValueError,TypeError,OSError):
+            reasons.append('INVALID_APPROVAL')
+    if not grant:
+        reasons.extend(['APPROVAL_REQUIRED','NO_VERIFIED_BUDGET'])
+    summary = dict(plan=s2.plan(ctx),bounds=bounds,synthetic=result,live=actual,
+                   implementation='IMPLEMENTED',account='REVIEWED' if terms else 'UNVERIFIED',
+                   console_available=console,credential='NOT_READ',blockers=sorted(set(reasons)),
+                   approval_verified=bool(grant),readiness='BLOCKED' if reasons else 'READY_FOR_CONFIRMATION',
+                   budget_nusd=grant.stage_limit if grant else 0,
+                   installation_receipts=out.get('windows_persistence'),live_dispatch='HOLD')
+    out['s2'] = summary
+    if action=='ExportS2Report':
+        name = 's2-'+digest(summary)[:24]+'.json'
+        publish(root/'reports'/'b2',{name:canonical(summary)},True)
+        out['export'] = name
+    if not active:
+        return
+    check(not reasons and grant and WIN and out['venv'] and args.host_pid,'PILOT_BLOCKED')
+    token = canonical(dict(run=grant.fingerprint,installation=installation,tip=grant.initial_tip))
+
+    def confirm():
+        check(unchanged() and scope(ctx['commit'])==ctx,'SOURCE_CHANGED')
+        verify(root/'audit',directory=True,root=True)
+        persistence.native_locations(root)
+        check(persistence.marker(root,ctx,('offline','live','s2-offline'))==installation,
+              'INSTALLATION_CHANGED')
+        check(persistence.continuity(root,installation,'PersistenceStatus')==
+              ('PASS',out['first_receipt'],out['second_receipt']),'RECEIPT')
+        check(Journal(root/'offline',ctx).read().tip==offline['audit_tip']
+              and dry.read().tip==result['audit_tip'] and history(root)==prior,'AUDIT_CHANGED')
+        verify(seal)
+        check(seal.read_bytes()==canonical(prior['evidence_digest']),'PRIOR_CHANGED')
+        current = load_grant(path,S2Grant)
+        check(current.fingerprint==grant.fingerprint,'APPROVAL_CHANGED')
+        verify_local(current,db,installation,operator(),receipts,int(time.time()))
+
+    def armed():
+        confirm()
+        verify(fence)
+        check(fence.read_bytes()==token,'REPLAY')
+
+    confirm()
+    prompt(grant)
+    confirm()
+    check(not db.read().steps,'RUN_CONSUMED')
+    write_new(fence,token)
+    armed()
+    channel = S2Channel(grant,db,armed)
+    out.update(api_synthetic='S2',actual_api_requests=None,actual_cost_usd=None,
+               operational_budget_nusd=grant.stage_limit,live_api_approval=True,
+               verified_live_bound='PER_REQUEST_ONLY')
+    summary.update(readiness='BLOCKED',blockers=['RUN_CONSUMED'],credential='SESSION_ONLY')
+    try:
+        s2.execute(db,installation,grant,channel)
+    finally:
+        summary['live'] = s2.review(db)

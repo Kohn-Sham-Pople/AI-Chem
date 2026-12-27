@@ -199,3 +199,20 @@ class Replica:
         body = loads(reply.raw)
         body['usage'].update(input_tokens=self.tokens,total_tokens=self.tokens+128)
         return Reply(200,wire(body),reply.request_id)
+
+
+def s2_matrix():
+    """Eight ordered payloads. S1 has the same G4 bytes but a different scope."""
+    rows = []
+    for model in MODELS:
+        q = Question('S2','G4',model,1024)
+        try:
+            pair = q.build()
+            check(not loads(pair.create)['tools'] and STAGES['S2']==('G4',),'SCOPE')
+            for category,raw,path in (('count',pair.count,COUNT),('generation',pair.create,PATH)):
+                rows.append(dict(seq=len(rows)+1,model=model,case='G4',stage='S2',turn=1,
+                                 category=category,path=path,bytes=len(raw),
+                                 canonical_sha256=digest(loads(raw)),binding=pair.binding))
+        finally:
+            q.conv.close()
+    return rows

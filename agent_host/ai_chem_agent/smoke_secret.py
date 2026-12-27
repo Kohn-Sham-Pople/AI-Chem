@@ -80,7 +80,7 @@ class WindowsChannel:
     """Created only inside an explicitly confirmed live stage. No public raw-send CLI."""
     def __init__(self, grant, journal, confirm):
         check(os.name=='nt' and not journal.simulated and type(grant) is CountGrant
-              and grant.mode=='API_SYNTHETIC', 'LIVE_DISABLED')
+              and grant.mode=='API_SYNTHETIC' and journal.root.parent.name=='AI-Chem-B3-A', 'LIVE_DISABLED')
         self.grant,self.journal,self.confirm = grant,journal,confirm
         self.http = IsolatedHTTP()
         self._issued = set()
@@ -118,3 +118,73 @@ class WindowsChannel:
 
     def close(self):
         self._key = self._permit = None
+
+
+class S2Channel(WindowsChannel):
+    """Independent permit for each side of one reserved G4 pair."""
+    def __init__(self, grant, journal, confirm):
+        from .smoke_policy import S2Grant
+        check(os.name=='nt' and type(grant) is S2Grant and not journal.simulated
+              and journal.root.name=='live' and journal.root.parent.name=='AI-Chem-B3-C-1'
+              and grant.mode=='API_SYNTHETIC','LIVE_DISABLED')
+        self.grant,self.journal,self.confirm = grant,journal,confirm
+        self.http = IsolatedHTTP()
+        self._issued = set()
+        self._key = self._permit = None
+
+    def _match(self,attempt,seq,path,body):
+        import time
+        from dataclasses import asdict
+        from .smoke_store import day, verify_s2_count
+        from .smoke_policy import digest, s2_plan, generation_ceiling, generation_reserve
+        h = self.journal.read()
+        check(1<=seq==len(h.calls)<=8,'ORDER')
+        req = s2_plan()[seq-1]
+        row = h.calls[-1]
+        now = int(time.time())
+        tariffs = self.grant.verify(self.journal.context,now,False)
+        self.grant.permits(req['category'],'S2')
+        check(h.installation==self.grant.journal_id and
+              h.manifest==digest([asdict(self.grant),[asdict(t) for t in tariffs]])
+              and h.last_time<=now and day(row['reserved_at'])==day(now)
+              and h.steps[-1]['status']=='INTERRUPTED_OR_RUNNING'
+              and row['attempt']==attempt and row['seq']==seq and row['key']=='G4'
+              and row['stage']=='S2' and row['turn']==1 and row['dispatch']=='POSSIBLE'
+              and row['cost_status']=='USAGE_UNKNOWN' and req['path']==path
+              and all(req[k]==row[k] for k in ('model','category','binding'))
+              and sha256(body)==req['binding']['count' if path==COUNT else 'create'],
+              'DISPATCH_BINDING')
+        tariff = tariffs[(seq-1)//2]
+        check(row['tariff']==digest(asdict(tariff)),'PRICE_EVIDENCE')
+        maximum = tariff.count_fee
+        if path==PATH:
+            prev = h.calls[-2]
+            verify_s2_count(prev)
+            check(prev['attempt']==attempt and prev['cost_status']=='SETTLED'
+                  and prev['binding']==row['binding'] and prev['tariff']==row['tariff']
+                  and prev['count_receipt']==row['bound']['receipt']
+                  and prev['verified_input_tokens']==row['counted_input_tokens'],'COUNT_BINDING')
+            cap = generation_ceiling(tariff,row['counted_input_tokens'],False,now)
+            maximum = generation_reserve(row['model'],cap,1024,False)
+        check(maximum==row['reserved_maximum_cost'],'COST')
+        # Check remaining headroom excluding this very reservation.
+        h.calls.pop()
+        h.budget(self.grant,row['model'],row['category'],maximum,now)
+
+    def permit(self,attempt,seq,path,body):
+        check(seq not in self._issued and self._permit is None,'REPLAY')
+        self._match(attempt,seq,path,body)
+        self._issued.add(seq)
+        self._permit = (attempt,seq,path,sha256(body))
+
+    def send(self,path,body,seconds,cancelled):
+        import time
+        check(self._key is not None and self._permit is not None,'CREDENTIAL')
+        attempt,seq,endpoint,wire = self._permit
+        self._permit = None
+        check(endpoint==path and sha256(body)==wire,'DISPATCH_BINDING')
+        started = time.monotonic()
+        self.confirm()
+        self._match(attempt,seq,path,body)
+        left = min(seconds-(time.monotonic()-started),self.grant.expires-time.time())
+        return self.http._exchange(body,left,cancelled,lambda:_pipe(path,left,self._key))

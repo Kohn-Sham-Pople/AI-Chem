@@ -10,11 +10,11 @@ from ai_chem_input.provenance import canonical, sha256
 from . import check
 from .profiles import PRICE_VERSION, Usage
 from .security import verify, write_new
-from .smoke_policy import (CountGrant, RehearsalGrant, STAGES, digest, generation_ceiling,
+from .smoke_policy import (CountGrant, RehearsalGrant, S2Grant, s2_plan, STAGES, digest, generation_ceiling,
                            generation_reserve, integer, schedule)
 
 DDL = 'CREATE TABLE events(seq INTEGER PRIMARY KEY, body BLOB NOT NULL, seal TEXT NOT NULL)'
-APPS = {'offline':0x42424658, 'live':0x42424C56}
+APPS = {'offline':0x42424658, 'live':0x42424C56, 's2-offline':0x53324658}
 
 
 def day(epoch):
@@ -25,6 +25,13 @@ def exposure(row):
     if row['cost_status']=='SETTLED':
         return row['actual_usage_cost']
     return max(row['reserved_maximum_cost'],row.get('actual_usage_cost') or 0)
+
+
+def verify_s2_count(row):
+    check(row['category']=='count' and row['http']==200 and
+          row['count_receipt']==digest(dict(**row['binding'],model=row['model'],
+              verified_input_tokens=row['verified_input_tokens'],request=row['request'],
+              response=row['response_digest'],evidence=row['tariff'])), 'COUNT_RECEIPT')
 
 
 class History:
@@ -118,6 +125,8 @@ class History:
         checks = ((grant.total_limit,self.calls),
                   (grant.daily_limit,[r for r in self.calls if day(r['reserved_at'])==day(now)]),
                   (grant.model_limits[grant.models.index(model)],[r for r in self.calls if r['model']==model]))
+        if type(grant) is S2Grant:
+            checks += ((grant.stage_limit,self.calls),)
         if type(grant) is RehearsalGrant:
             stage = self.steps[-1]['stage']
             position = grant.stages.index(stage)
@@ -139,7 +148,7 @@ class Journal:
         self.readonly = readonly
         self.root, self.context = root, context
         self.app = APPS[root.name]
-        self.simulated = root.name=='offline'
+        self.simulated = root.name in ('offline','s2-offline')
         self.path = root/'b2-smoke.sqlite3'
         verify(root,directory=True,root=True)
         if create:
@@ -152,17 +161,24 @@ class Journal:
                                     lane=root.name,sentinel=uuid4().hex))
         self.read()
 
-    def private(self):
+    def private(self, *, before_lock=False):
         verify(self.root,directory=True,root=True)
         verify(self.path)
         for suffix in ('-journal','-wal','-shm'):
             file = self.path.with_name(self.path.name+suffix)
             if os.path.lexists(file):
-                verify(file)
+                try:
+                    verify(file)
+                except FileNotFoundError:
+                    # A competing SQLite COMMIT unlinks its rollback journal.
+                    # Only tolerate confirmed disappearance before the write lock.
+                    if (not before_lock or self.readonly or suffix!='-journal'
+                            or os.path.lexists(file)):
+                        raise
 
     @contextmanager
     def tx(self,init=False):
-        self.private()
+        self.private(before_lock=True)
         if self.readonly:
             check(not init and not any(os.path.lexists(str(self.path)+s)
                                        for s in ('-journal','-wal','-shm')), 'BUSY')
@@ -177,6 +193,7 @@ class Journal:
                 db.execute('BEGIN')
             else:
                 db.execute('BEGIN IMMEDIATE')
+                self.private()
             if not init:
                 check(db.execute('PRAGMA application_id').fetchone()==(self.app,) and
                       db.execute('PRAGMA user_version').fetchone()==(1,) and
@@ -227,7 +244,18 @@ class Journal:
                 return prior
             if grant is not None:
                 tariffs = grant.verify(self.context,now,self.simulated)
-                if type(grant) in (CountGrant,RehearsalGrant):
+                if type(grant) is S2Grant:
+                    check(self.root.name==('s2-offline' if self.simulated else 'live'),'PILOT_SCOPE')
+                    if not h.steps:
+                        check(h.tip==grant.initial_tip,'AUDIT_CHANGED')
+                    if event=='CLAIM':
+                        check(not h.held,'CAMPAIGN_HELD')
+                        check(len(h.calls)==2*len(h.steps),'ORDER')
+                    elif event=='PASS':
+                        check(len(h.calls)==2*len(h.steps) and not h.tools,'ORDER')
+                else:
+                    check(self.root.name!='s2-offline','PILOT_SCOPE')
+                if type(grant) in (CountGrant,RehearsalGrant,S2Grant):
                     check(grant.journal_id==h.installation, 'INSTALLATION_CHANGED')
                 manifest = digest([asdict(grant),[asdict(t) for t in tariffs]])
                 check(now>=h.last_time and (not h.steps or
@@ -245,6 +273,14 @@ class Journal:
                     if event=='RESERVE':
                         current = h.steps[-1]
                         grant.permits(values['category'],current['stage'])
+                        if type(grant) is S2Grant:
+                            check(len(h.calls)<8,'REQUEST_LIMIT')
+                            expected_request = s2_plan()[len(h.calls)]
+                            check(current['stage']=='S2' and expected_request['model']==current['model']
+                                  and expected_request['case']==values['key']
+                                  and expected_request['category']==values['category']
+                                  and values['turn']==1 and expected_request['binding']==values['binding'],
+                                  'COUNT_BINDING')
                         if type(grant) is CountGrant:
                             from .smoke_wire import reviewed_binding
                             check(values['turn']==1 and values['key']=='G4'
@@ -271,6 +307,8 @@ class Journal:
                         if values['category']=='generation':
                             check(h.calls and h.calls[-1]['category']=='count','COUNT_BINDING')
                             prev = h.calls[-1]
+                            if type(grant) is S2Grant:
+                                verify_s2_count(prev)
                             check(prev['input_count_source']==('SYNTHETIC' if self.simulated else
                                                                'RESPONSE_INPUT_TOKENS')
                                   and prev['attempt']==attempt and prev['cost_status']=='SETTLED'
@@ -282,6 +320,8 @@ class Journal:
                     if event=='SENDING':
                         grant.permits(h.calls[-1]['category'],h.steps[-1]['stage'])
                         check(day(h.calls[-1]['at'])==day(now),'DAY_CHANGED')
+                        if type(grant) is S2Grant and h.calls[-1]['category']=='generation':
+                            verify_s2_count(h.calls[-2])
             else:
                 check(event in ('RESULT','TOOL','STOP'), 'APPROVAL_REQUIRED')
             entry = dict(event=event,attempt=attempt,at=now,**values)

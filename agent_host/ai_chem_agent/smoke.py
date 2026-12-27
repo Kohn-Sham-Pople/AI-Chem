@@ -8,8 +8,8 @@ from ai_chem_input.provenance import sha256
 from . import Stop, check
 from .adapter import billing_identity, decode, envelope, normalize
 from .profiles import PRICE_VERSION, Usage
-from .smoke_policy import STAGES, CountGrant, Grant, RehearsalGrant, digest, scope
-from .smoke_secret import WindowsChannel
+from .smoke_policy import STAGES, CountGrant, Grant, RehearsalGrant, S2Grant, s2_plan, digest, scope
+from .smoke_secret import WindowsChannel, S2Channel
 from .smoke_wire import Question, Replica, count_receipt, generation_bound, reviewed_binding
 from .transport import COUNT, PATH, ENVELOPE, Reply
 
@@ -29,11 +29,11 @@ def reason(exc):
 class Stage:
     def __init__(self, journal, grant, client, *, clock=time.monotonic, wall=time.time,
                  cancelled=lambda:False, checkpoint=lambda _:None):
-        check(type(grant) in (Grant,CountGrant,RehearsalGrant),'APPROVAL_REQUIRED')
+        check(type(grant) in (Grant,CountGrant,RehearsalGrant,S2Grant),'APPROVAL_REQUIRED')
         if journal.simulated:
             check(isinstance(client,Replica),'OFFLINE_ONLY')
         else:
-            check(type(client) is WindowsChannel and client.journal is journal
+            check(type(client) is (S2Channel if type(grant) is S2Grant else WindowsChannel) and client.journal is journal
                   and client.grant is grant,'LIVE_DISABLED')
         self.db,self.grant,self.client = journal,grant,client
         self.simulated = journal.simulated
@@ -70,8 +70,8 @@ class Stage:
             self.record('STOP',reason=code)
             raise Stop(code) from None
         finally:
-            # The four-call S1 batch owns its single console session.
-            if not self.simulated and type(g) is not CountGrant:
+            # S1 and S2 each own a single console session across their batch.
+            if not self.simulated and type(g) not in (CountGrant,S2Grant):
                 self.client.close()
 
     def question(self,key):
@@ -91,6 +91,8 @@ class Stage:
                 self.check_time()
                 if self.grant.operation=='IDENTIFY':
                     return  # Even an exact match cannot drive a tool in this mode.
+                if type(self.grant) is S2Grant:
+                    check(item['type']=='message','TOOL_CHOICE')
                 done = q.accept(data,item)
                 if done:
                     self.check_time()
@@ -109,6 +111,11 @@ class Stage:
         kind = 'generation' if gen else 'count'
         self.grant.permits(kind,self.stage)
         release = type(self.grant) is CountGrant
+        pilot = type(self.grant) is S2Grant
+        if pilot:
+            fixed = s2_plan()[2*self.grant.models.index(self.model)+int(gen)]
+            check(self.stage=='S2' and q.key=='G4' and turn==1 and
+                  fixed['binding']==pair.binding and path==fixed['path'],'COUNT_BINDING')
         if release:
             check(q.key=='G4' and turn==1 and pair.binding==reviewed_binding(self.model),
                   'COUNT_BINDING')
@@ -132,6 +139,9 @@ class Stage:
         self.checkpoint('SENDING')
         if not self.simulated:
             self.client.permit(self.attempt,seq,path,raw)
+        if pilot:
+            self.grant.verify(self.db.context,int(self.wall()),self.simulated)
+            check(q.current()==pair,'COUNT_BINDING')
         start = self.clock()
         seconds = self.check_time()
         info = {}
@@ -145,10 +155,12 @@ class Stage:
                   and 100<=reply.status<600 and type(reply.raw) is bytes
                   and type(reply.request_id) is str, 'TRANSPORT')
             info.update(dispatch='REPLIED',http=reply.status,request=sha256(reply.request_id.encode()))
-            if (release or gen) and len(reply.raw)<=ENVELOPE:
+            if (release or pilot or gen) and len(reply.raw)<=ENVELOPE:
                 info['response_digest'] = sha256(reply.raw)
+            if pilot:
+                check(not 300<=reply.status<400,'REDIRECT')
             if not gen:
-                value = count_receipt(pair,reply,self.model,self.tariff,release=release)
+                value = count_receipt(pair,reply,self.model,self.tariff,release=release or pilot)
                 info.update(verified_input_tokens=value['verified_input_tokens'],
                             count_receipt=digest(value),input_count_source=(
                                 'SYNTHETIC' if self.simulated else 'RESPONSE_INPUT_TOKENS'))

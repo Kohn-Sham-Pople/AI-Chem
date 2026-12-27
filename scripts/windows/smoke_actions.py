@@ -24,11 +24,16 @@ WIN = os.name=='nt'
 
 def setup(root,head,create,out):
     context = scope(head)
-    for folder in (root/'state',root/'audit',root/'live',root/'reports'/'b2'):
+    folders = [root/'state',root/'audit',root/'live',root/'reports'/'b2']
+    if root.name=='AI-Chem-B3-C-1':
+        folders.append(root/'s2-offline')
+    for folder in folders:
         if create and not os.path.lexists(folder):
             create_private(folder)
         verify(folder,directory=True,root=True)
     lanes = ('offline','live') if WIN else ('offline',)
+    if root.name=='AI-Chem-B3-C-1':
+        lanes += ('s2-offline',)
     installation = persistence.marker(root,context,lanes,create)
     out.update(installation=installation,scope_digest=digest(context),
                windows_persistence='NOT_RUN',persistence_status='PERSISTENCE_NOT_RUN',
@@ -72,7 +77,10 @@ def load_grant(path,cls):
 def decode_grant(data,cls):
     raw = loads(data)
     check(type(raw) is dict and set(raw)==set(cls.__dataclass_fields__),'APPROVAL_SCOPE')
-    for key in ('models','stages','model_limits'):
+    tuples = ('models','stages','model_limits')
+    if 'endpoints' in cls.__dataclass_fields__:
+        tuples += ('endpoints',)
+    for key in tuples:
         check(type(raw[key]) is list,'APPROVAL_SCOPE')
         raw[key] = tuple(raw[key])
     return cls(**raw)
@@ -217,6 +225,11 @@ def commands(root,args,out,unchanged):
     if offline['full_replay']:
         out['offline_functional']='OFFLINE_FUNCTIONAL_PASS'
     host_check(root,args,out,offline)
+    if action.startswith('S2') or action=='ExportS2Report':
+        from s2_actions import commands as pilot_commands
+        pilot_commands(root,args,out,ctx,offline,unchanged)
+        check(unchanged(),'SOURCE_CHANGED')
+        return
     grant,preview = preflight(root,ctx,out,offline)
     if action.startswith('CountOnly') or action in ('ExportCountReport','Readiness'):
         count_actions(root,args,out,ctx,offline,unchanged)
