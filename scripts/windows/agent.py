@@ -12,14 +12,14 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-BASE = 'cdb42fdc183aaed543a427e8eff10cc23f712ae9'
+BASE = 'db1e84f05777b8a2d99c61bf442b682301903290'
 WIN = os.name == 'nt'
 MARKER = b'AI-Chem EI-C2-B1 private offline runtime\n'
 
 
 ACTIONS = ('EnvironmentCheck','InitializePersistent','OfflineValidate','TokenCountPreview',
            'LivePreflight','SmokePlan','SmokeDryRun','SmokeRun','SmokeStatus','CostReconcile',
-           'ExportSmokeReport')
+           'ExportSmokeReport','PersistenceStart','PersistenceVerify','PersistenceStatus')
 CONTRACT = REPO/'src/ai_chem_input/early_integration/AI_Chem_Phase_2_Early_Integration_Contracts_v1.0.json'
 
 
@@ -127,7 +127,10 @@ def windows_setup(args, root):
                 if getattr(args,option,None):
                     command.extend(['--'+option,getattr(args,option)])
             env_vars = {k:os.environ[k] for k in ('SystemRoot','LOCALAPPDATA','PATH')}
-            env_vars.update(TEMP=str(root/'temp'),TMP=str(root/'temp'))
+            if getattr(args,'host_pid',None):
+                command.extend(['--host-pid',str(args.host_pid)])
+            # Never hide a temporary ancestor when re-entering the venv.
+            env_vars.update({k:os.environ[k] for k in ('TEMP','TMP') if k in os.environ})
             raise SystemExit(subprocess.call(command,cwd=REPO,env=env_vars,close_fds=True))
     return env.exists()
 
@@ -238,6 +241,7 @@ if __name__=='__main__':
     parser.add_argument('--model',choices=('gpt-6-luna','gpt-6.1-terra','gpt-6.2-sol','gpt-6.3-astra'))
     parser.add_argument('--stage',choices=('S1','S2','S3','S4','S5'))
     parser.add_argument('--lane',choices=('offline','live'),default='offline')
+    parser.add_argument('--host-pid',type=int)
     parser.add_argument('--child',action='store_true')
     options=parser.add_mutually_exclusive_group()
     options.add_argument('--download',action='store_true')
@@ -263,6 +267,8 @@ if __name__=='__main__':
     except Exception as exc:
         from ai_chem_agent import Stop
         error = str(exc) if isinstance(exc,Stop) and re.fullmatch('[A-Z_]{1,48}',str(exc)) else 'CHECK_FAILED'
+        if args.action.startswith('Persistence') or error.startswith(('PERSISTENCE','INSTALLATION')):
+            out.update(windows_persistence='BLOCKED',persistence_status='PERSISTENCE_BLOCKED')
         out.update(error=error,summary='검사 실패. 재전송하지 말고 차단 항목을 확인하세요.')
         code = 4
     print(json.dumps(out,ensure_ascii=WIN,sort_keys=True))

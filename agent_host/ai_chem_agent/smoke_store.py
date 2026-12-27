@@ -8,9 +8,9 @@ from uuid import uuid4
 from ai_chem_input.config import loads
 from ai_chem_input.provenance import canonical, sha256
 from . import check
-from .profiles import Usage
+from .profiles import PRICE_VERSION, Usage, maximum as cost_limit
 from .security import verify, write_new
-from .smoke_policy import digest, schedule
+from .smoke_policy import STAGES, digest, generation_ceiling, integer, schedule
 
 DDL = 'CREATE TABLE events(seq INTEGER PRIMARY KEY, body BLOB NOT NULL, seal TEXT NOT NULL)'
 APPS = {'offline':0x42424658, 'live':0x42424C56}
@@ -31,6 +31,7 @@ class History:
     def __init__(self, events):
         self.steps, self.calls, self.tools = [], [], []
         self.ids = set()
+        self.results = {}
         self.manifest = None
         self.plan = None
         self.last_time = 0
@@ -57,6 +58,8 @@ class History:
             check(step['attempt']==e['attempt'] and step['status']=='INTERRUPTED_OR_RUNNING','ORDER')
             if kind=='RESERVE':
                 check(not self.calls or self.calls[-1]['cost_status']=='SETTLED','UNSETTLED')
+                check(not any(all(row[k]==e[k] for k in ('attempt','key','turn','category'))
+                              for row in self.calls), 'DUPLICATE')
                 self.calls.append(dict(e,model=step['model'],stage=step['stage'],
                                        reserved_at=e['at'],cost_status='RESERVED',dispatch='NOT_STARTED'))
             elif kind in ('SENDING','RESULT'):
@@ -66,7 +69,20 @@ class History:
                     check(r['cost_status']=='RESERVED','ORDER')
                     r.update(cost_status='USAGE_UNKNOWN',dispatch='POSSIBLE')
                 else:
-                    check(r['cost_status']=='USAGE_UNKNOWN','ORDER')
+                    check(r['cost_status']=='USAGE_UNKNOWN' and r['dispatch']=='POSSIBLE'
+                          and e['seq'] not in self.results, 'ORDER')
+                    if e['cost_status']=='SETTLED':
+                        amount = e['actual_usage_cost']
+                        check(integer(amount,0,r['reserved_maximum_cost']) and
+                              amount-r['reserved_maximum_cost']==e['settlement_difference'],'COST')
+                        if r['category']=='generation':
+                            check(e['usage']['inputs']==r['counted_input_tokens']
+                                  and e['usage']['outputs']<=r['bound']['output_ceiling'],'COST')
+                        else:
+                            check(amount==r['reserved_maximum_cost'] and e['count_receipt'],'COST')
+                    else:
+                        check(e['cost_status']=='USAGE_UNKNOWN','COST')
+                    self.results[e['seq']] = e
                     for key in ('request','response_id','call_id'):
                         value = e.get(key)
                         if value:
@@ -111,7 +127,7 @@ class Journal:
                 db.execute(f'PRAGMA application_id={self.app}')
                 db.execute('PRAGMA user_version=1')
                 self.append(db,dict(event='INIT',context=context,installation=uuid4().hex,
-                                    lane=root.name))
+                                    lane=root.name,sentinel=uuid4().hex))
         self.read()
 
     def private(self):
@@ -156,7 +172,11 @@ class Journal:
             prev=seal
         check(events and events[0]['event']=='INIT' and events[0]['context']==self.context
               and events[0]['lane']==self.root.name,'JOURNAL_SCOPE')
+        sentinel = events[0].get('sentinel')
+        check(type(sentinel) is str and len(sentinel)==32 and
+              all(c in '0123456789abcdef' for c in sentinel),'SENTINEL')
         h = History(events[1:])
+        h.sentinel = digest(events[0])
         h.installation = events[0]['installation']
         h.tip = prev
         return h
@@ -168,6 +188,12 @@ class Journal:
     def record(self, event, attempt, now, *, grant=None, **values):
         with self.tx() as db:
             h = self.replay(db)
+            if event=='RESULT' and values['seq'] in h.results:
+                # Only an identical redelivery is a no-op. Never replace a hold.
+                prior = h.results[values['seq']]
+                check(canonical(prior)==canonical(dict(event=event,attempt=attempt,
+                                                       at=prior['at'],**values)), 'REPLAY')
+                return prior
             if grant is not None:
                 tariffs = grant.verify(self.context,now,self.simulated)
                 manifest = digest([asdict(grant),[asdict(t) for t in tariffs]])
@@ -184,6 +210,23 @@ class Journal:
                 else:
                     check(h.manifest==manifest,'APPROVAL_CHANGED')
                     if event=='RESERVE':
+                        current = h.steps[-1]
+                        grant.permits(values['category'],current['stage'])
+                        row = tariffs[grant.models.index(current['model'])]
+                        check(values['tariff']==digest(asdict(row)) and values['price_version']==PRICE_VERSION
+                              and values['key'] in STAGES[current['stage']] and
+                              integer(values['turn'],1,7) and values['binding'].get('common'),'COUNT_BINDING')
+                        bound = values['bound']
+                        expected = row.count_fee
+                        if values['category']=='generation':
+                            n = values['counted_input_tokens']
+                            check(integer(n,1,grant.input_limit),'INPUT_LIMIT')
+                            cap = generation_ceiling(row,n,self.simulated)
+                            check(cap==bound['input_ceiling'] and grant.output_limit==bound['output_ceiling'],
+                                  'BOUND_UNVERIFIED')
+                            expected = cost_limit(current['model'],cap,grant.output_limit)
+                        check(integer(values['reserved_maximum_cost'],expected,expected)
+                              and bound['maximum']==expected,'COST')
                         h.budget(grant,h.steps[-1]['model'],values['category'],
                                  values['reserved_maximum_cost'],now)
                         if values['category']=='generation':
@@ -196,6 +239,7 @@ class Journal:
                                   'COUNT_BINDING')
                         values['seq'] = len(h.calls)+1
                     if event=='SENDING':
+                        grant.permits(h.calls[-1]['category'],h.steps[-1]['stage'])
                         check(day(h.calls[-1]['at'])==day(now),'DAY_CHANGED')
             else:
                 check(event in ('RESULT','TOOL','STOP'), 'APPROVAL_REQUIRED')

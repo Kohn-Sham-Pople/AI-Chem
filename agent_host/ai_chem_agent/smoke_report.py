@@ -5,7 +5,7 @@ import json
 
 from ai_chem_input.early_integration import contracts
 from ai_chem_input.provenance import canonical
-from . import check
+from . import check, tariff_evidence
 from .profiles import MODELS
 from .smoke_policy import STAGES, estimate, volumes, schedule
 from .smoke_store import exposure
@@ -76,7 +76,12 @@ def reconcile(journal):
 
 
 def plan(context):
-    return dict(context=context,stages=STAGES,example=estimate(),budget_nusd=0,
+    for model in MODELS:
+        tariff_evidence.price_pin(model)
+    fee = tariff_evidence.count_fee_usd()
+    return dict(context=context,stages=STAGES,example=estimate(count_fee=int(fee)),budget_nusd=0,
+                standard=tariff_evidence.CARDS, counting=tariff_evidence.COUNT,
+                generation_cost_bound='UNVERIFIED',budget_reservation_permitted=False,
                 live_api_approval=False,authorization='APPROVAL_REQUIRED',
                 synthetic_only=True,stored='usage, digests, status, timing and cost only')
 

@@ -7,12 +7,12 @@ import time
 
 from ai_chem_input.config import loads
 from ai_chem_input.provenance import canonical
-from ai_chem_agent import Stop, check
+from ai_chem_agent import Stop, check, persistence, tariff_evidence as evidence
 from ai_chem_agent.profiles import MODELS
 from ai_chem_agent.readiness import observe_offline, publish
 from ai_chem_agent.security import create_private, verify, write_new
 from ai_chem_agent.smoke import Stage
-from ai_chem_agent.smoke_policy import (Grant, STAGES, digest, fixture_grant, schedule, scope, tariff)
+from ai_chem_agent.smoke_policy import (Grant, STAGES, digest, fixture_grant, schedule, scope, LIVE_OPERATIONS)
 from ai_chem_agent.smoke_report import documents, plan, reconcile
 from ai_chem_agent.smoke_secret import WindowsChannel
 from ai_chem_agent.smoke_store import Journal
@@ -23,29 +23,35 @@ WIN = os.name=='nt'
 
 def setup(root,head,create,out):
     context = scope(head)
-    marker = root/'state'/'b2.id'
     for folder in (root/'state',root/'audit',root/'live',root/'reports'/'b2'):
         if create and not os.path.lexists(folder):
             create_private(folder)
         verify(folder,directory=True,root=True)
-    initial = create and not os.path.lexists(marker)
-    ids = {}
-    for lane in (('offline','live') if WIN else ('offline',)):
-        db = Journal(root/lane,context,create=initial)
-        ids[lane] = db.read().installation
-    if initial:
-        write_new(marker,canonical(dict(ids=ids,pid=os.getpid(),scope=digest(context))))
-    verify(marker)
-    old = loads(marker.read_bytes())
-    check(old['scope']==digest(context) and old['ids']==ids,'INSTALLATION_CHANGED')
-    fixed = WIN and root==Path(os.environ['LOCALAPPDATA'])/'AI-Chem'
-    if fixed:
-        fixed = (not {'tmp','temp','sandbox'} & {p.casefold() for p in root.parts}
-                 and all(Path(os.environ[k]) not in (root,*root.parents)
-                         for k in ('TEMP','TMP') if k in os.environ))
-    out.update(installation=digest(ids),scope_digest=digest(context),
-               same_installation_other_process=old['pid']!=os.getpid(),
-               windows_persistence='PASS' if fixed and old['pid']!=os.getpid() else 'NOT_RUN')
+    lanes = ('offline','live') if WIN else ('offline',)
+    installation = persistence.marker(root,context,lanes,create)
+    out.update(installation=installation,scope_digest=digest(context),
+               windows_persistence='NOT_RUN',persistence_status='PERSISTENCE_NOT_RUN',
+               same_installation_other_process=False)
+
+
+def host_check(root,args,out,offline):
+    if not WIN:
+        return
+    try:
+        persistence.native_locations(root)
+    except (Stop,OSError,KeyError):
+        out.update(windows_persistence='BLOCKED',persistence_status='PERSISTENCE_BLOCKED')
+        if args.action in persistence.ACTIONS:
+            raise Stop('PERSISTENCE_ROOT') from None
+        return
+    run = None
+    if args.action in ('PersistenceStart','PersistenceVerify'):
+        check(offline['full_replay'] and args.lane=='offline','OFFLINE_REQUIRED')
+        run = persistence.launch(args.host_pid)
+    status,first,second = persistence.continuity(root,out['installation'],args.action,run)
+    out.update(windows_persistence=status,persistence_status='PERSISTENCE_'+status,
+               first_receipt=first,second_receipt=second,
+               same_installation_other_process=status=='PASS')
 
 
 def read_grant(root,context):
@@ -96,13 +102,27 @@ def preflight(root,ctx,out,offline):
         grant = read_grant(root,ctx)
     except Stop as exc:
         blockers.append(str(exc))
-    try:
-        for model in (grant.models if grant else MODELS):
-            tariff(model,int(time.time()),False)
-        statuses.update(PRICING_PROFILE_VALIDATION='PASS',VERIFIED_BOUND_POLICY='PASS')
-    except Stop as exc:
-        if str(exc) not in blockers:
-            blockers.append(str(exc))
+    # Report independent evidence even with no local grant or Windows installation.
+    statuses.update(REQUEST_EQUIVALENCE='PASS',BILLABLE_INPUT_BOUND='UNVERIFIED',
+                    GENERATION_COST_BOUND='UNVERIFIED', BUDGET_RESERVATION='BLOCKED',
+                    COUNT_ONLY_READINESS='BLOCKED', GENERATION_READINESS='BLOCKED')
+    for name,validate in (('TARIFF_EVIDENCE',lambda:[evidence.price_pin(m) for m in MODELS]),
+                          ('COUNT_FEE_EVIDENCE',evidence.count_fee_usd),
+                          ('OUTPUT_BOUND',evidence.output_pin)):
+        try:
+            validate()
+            statuses[name]='PASS'
+        except Stop as exc:
+            statuses[name]='UNVERIFIED'
+            if grant and grant.operation=='COUNT_ONLY' and name!='COUNT_FEE_EVIDENCE':
+                continue
+            if str(exc) not in blockers:
+                blockers.append(str(exc))
+    statuses['PRICING_PROFILE_VALIDATION']=statuses['TARIFF_EVIDENCE']
+    if not LIVE_OPERATIONS:
+        blockers.append('OFFLINE_RELEASE')
+    if not grant or grant.operation!='COUNT_ONLY':
+        blockers.append('GENERATION_COST_BOUND_UNVERIFIED')
     if WIN:
         ledger = Journal(root/'live',ctx)
         live = ledger.read()
@@ -157,7 +177,7 @@ def live(root,args,out,ctx,grant,unchanged):
     confirm()
     out.update(api_synthetic='ONE_STAGE',actual_api_requests=None,actual_cost_usd=None,
                operational_budget_nusd=grant.total_limit,live_api_approval=True,
-               verified_live_bound='PER_REQUEST_ONLY')
+               verified_live_bound='NOT_APPLICABLE' if grant.operation=='COUNT_ONLY' else 'PER_REQUEST_ONLY')
     try:
         Stage(db,grant,WindowsChannel(grant,db,confirm)).run(args.model,args.stage)
     finally:
@@ -177,6 +197,9 @@ def commands(root,args,out,unchanged):
                     Stage(sim,grant,Replica()).run(model,stage)
         check(reconcile(sim)['disposition']=='COMPLETE','REVIEW_REQUIRED')
     offline = reconcile(sim)
+    if offline['full_replay']:
+        out['offline_functional']='OFFLINE_FUNCTIONAL_PASS'
+    host_check(root,args,out,offline)
     grant,preview = preflight(root,ctx,out,offline)
     if action=='TokenCountPreview':
         out['fields']=COUNT_FIELDS

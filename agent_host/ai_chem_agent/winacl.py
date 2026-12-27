@@ -102,3 +102,25 @@ def read(path):
         return current(), sid(owner.value), entries, bool(flags.value & 0x1000)
     finally:
         free(sd)
+
+
+def process_start(pid):
+    # Win32 FILETIME. A recycled process ID does not preserve its creation time.
+    open_process = function(kernel,'OpenProcess',HANDLE,DWORD,BOOL,DWORD)
+    times = function(kernel,'GetProcessTimes',BOOL,HANDLE,PTR,PTR,PTR,PTR)
+    handle = open_process(0x1000,False,pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    check(handle,'HOST_REQUIRED')
+    try:
+        fields = [ct.c_ulonglong() for _ in range(4)]
+        check(times(handle,*(REF(v) for v in fields)), 'HOST_REQUIRED')
+        return fields[0].value
+    finally:
+        close(handle)
+
+
+def local_app_data():
+    folder = function(ct.WinDLL('shell32'),'SHGetFolderPathW',ct.c_long,HANDLE,ct.c_int,
+                      HANDLE,DWORD,LPWSTR)
+    path = ct.create_unicode_buffer(260)
+    check(folder(None,0x1c,None,0,path)==0 and path.value,'PERSISTENCE_ROOT')
+    return path.value

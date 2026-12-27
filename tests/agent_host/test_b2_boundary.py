@@ -237,6 +237,15 @@ def test_persistent_actions_no_credential_or_network(tmp_path,monkeypatch,driver
     assert run('SmokePlan')['plan']['budget_nusd']==0
     preview=run('TokenCountPreview')['preview']
     assert set(preview)==set(MODELS) and not any(p['verified_input_tokens'] for p in preview.values())
+    default=run('LivePreflight')
+    policy=default['smoke_readiness']
+    assert default['approval_state']=='BLOCKED' and 'COUNT_TARIFF_UNVERIFIED' not in default['blockers']
+    assert policy['TARIFF_EVIDENCE']==policy['COUNT_FEE_EVIDENCE']=='PASS'
+    assert policy['BILLABLE_INPUT_BOUND']==policy['GENERATION_COST_BOUND']=='UNVERIFIED'
+    assert policy['BUDGET_RESERVATION']==policy['COUNT_ONLY_READINESS']==policy['GENERATION_READINESS']=='BLOCKED'
+    # Exercise the original missing-count-evidence condition explicitly after B2.1.
+    from ai_chem_agent import tariff_evidence
+    monkeypatch.setattr(tariff_evidence,'COUNT',None)
     report=run('LivePreflight')
     assert 'COUNT_TARIFF_UNVERIFIED' in report['blockers'] and report['approval_state']=='BLOCKED'
     with pytest.raises(Stop,match='LIVE_DISABLED'):

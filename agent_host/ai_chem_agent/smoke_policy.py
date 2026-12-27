@@ -4,12 +4,12 @@ import re
 
 from ai_chem_input.early_integration import contracts
 from ai_chem_input.provenance import canonical, sha256
-from . import check
+from . import check, tariff_evidence as evidence
 from .campaign import SET, code_identity, corpus
 from .profiles import MODELS, PRICE_VERSION, PIN, INPUT, OUTPUT, maximum, prices, profile, validate
 from .transport import COUNT, HOST, PATH
 
-VERSION = 'ei-c2-b2-1'
+VERSION = 'ei-c2-b2.1-1'
 # Each tuple is one isolated question. S4 compares two different evidence scopes locally.
 STAGES = {'S1': ('G4',), 'S2': ('G4',), 'S3': ('U2',), 'S4': ('S2','R1'), 'S5': ('P1',)}
 ENDPOINTS = ('https://api.openai.com/v1/responses/input_tokens','https://api.openai.com/v1/responses')
@@ -31,43 +31,51 @@ def scope(commit):
     check(tuple('https://'+HOST+p for p in (COUNT,PATH)) == ENDPOINTS, 'ENDPOINT')
     return dict(policy=VERSION, commit=commit, code=code_identity(), contract=contracts.PIN,
                 contract_version=contracts.VERSION, dataset=SET, fixtures=digest(STAGES),
-                pricing=PIN, price_version=PRICE_VERSION, effort='medium', service_tier='default',
+                pricing=PIN, price_version=PRICE_VERSION, tariff=evidence.RATE_PIN,
+                count_fee=evidence.COUNT_PIN, output_bound=evidence.OUTPUT_PIN, effort='medium', service_tier='default',
                 data='SYNTHETIC', endpoints=list(ENDPOINTS))
 
 
 @dataclass(frozen=True)
 class Tariff:
-    """Release-reviewed evidence. count_fee is an all-in ceiling *before* counting.
-    overhead bounds all billable input beyond the count, across cache/tier transitions.
-    """
+    """Historical pricing evidence cannot establish a billable generation ceiling."""
     model: str
     profile_digest: str
     count_fee: int
-    overhead: int
-    valid_from: int
-    expires: int
     count_evidence: str
-    bound_evidence: str
     pricing_evidence: str
+    output_evidence: str
+    billable_input_ceiling: object = None
+    bound_evidence: object = None
 
 
-# Not operator-editable. No documented all-in count tariff or billing guarantee verified.
+# No A/B/C evidence for maximum *billed* input. No live operation in this release.
 REVIEWED_TARIFFS = ()
+LIVE_OPERATIONS = ()
 
 
-def tariff(model, now, simulated):
+def tariff(model, now, simulated, *, count_only=False):
     validate(profile(model), prices(model))
     if simulated:
-        return Tariff(model,PIN,0,0,0,2**40,'FIXTURE','FIXTURE','FIXTURE')
-    rows = [x for x in REVIEWED_TARIFFS if x.model == model]
-    check(len(rows)==1, 'COUNT_TARIFF_UNVERIFIED')
-    row, = rows
-    check(type(row) is Tariff and row.profile_digest == PIN
-          and row.valid_from <= now < row.expires and integer(row.count_fee,0,10**12)
-          and integer(row.overhead,0,INPUT-1)
-          and all(re.fullmatch('[0-9a-f]{64}',v) for v in
-                  (row.count_evidence,row.bound_evidence,row.pricing_evidence)), 'BOUND_UNVERIFIED')
-    return row
+        return Tariff(model,PIN,0,'FIXTURE','FIXTURE','FIXTURE')
+    # Reject dates before the published review (2026-12-27 UTC).
+    check(integer(now,1798329600,2**40), 'COUNT_TARIFF_UNVERIFIED')
+    check(evidence.count_fee_usd()==0,'COUNT_TARIFF_UNVERIFIED')
+    if count_only:
+        return Tariff(model,PIN,0,evidence.COUNT_PIN,'NOT_APPLICABLE','NOT_APPLICABLE')
+    return Tariff(model,PIN,0,evidence.COUNT_PIN,evidence.price_pin(model),evidence.output_pin())
+
+
+def generation_ceiling(row, measured, simulated):
+    check(integer(measured,1,10**10),'INPUT_LIMIT')
+    if simulated:
+        check(row==tariff(row.model,0,True),'BOUND_UNVERIFIED')
+        return measured
+    # Only a separately reviewed absolute cap covering the entire paid exposure
+    # could enter this branch. Neither context length nor a Grant is such a cap.
+    check(row in REVIEWED_TARIFFS and row.bound_evidence and
+          integer(row.billable_input_ceiling,measured,10**10),'BOUND_UNVERIFIED')
+    return row.billable_input_ceiling
 
 
 def schedule(models, stages):
@@ -106,26 +114,44 @@ class Grant:
     def fingerprint(self):
         return digest(asdict(self))
 
+    def permits(self, category, stage):
+        check(stage in self.stages and category in ('count','generation'),'APPROVAL_SCOPE')
+        if self.operation=='COUNT_ONLY':
+            check(category=='count' and stage=='S1' and self.max_generations==0,'COUNT_ONLY')
+        if category=='generation':
+            check(stage!='S1' and self.operation in ('GENERATION','IDENTIFY','SMOKE'),
+                  'APPROVAL_SCOPE')
+
     def verify(self, context, now, simulated):
         check(self.mode == ('OFFLINE_TRANSPORT' if simulated else 'API_SYNTHETIC')
               and self.campaign == ('fixture-b2' if simulated else 'smoke-b2')
               and type(self.approval_id) is str and re.fullmatch('[0-9a-f]{32}',self.approval_id)
-              and self.operation in ('SMOKE','IDENTIFY')
+              and (self.operation in ('COUNT_ONLY','GENERATION','IDENTIFY')
+                   or simulated and self.operation=='SMOKE')
               and self.scope_digest == digest(context), 'APPROVAL_REQUIRED')
         check(type(self.models) is tuple and self.models and
               self.models == tuple(m for m in MODELS if m in self.models)
               and type(self.stages) is tuple and self.stages and
               self.stages == tuple(s for s in STAGES if s in self.stages)
-              and (self.operation != 'IDENTIFY' or self.stages==('S2',)), 'APPROVAL_SCOPE')
+              and (self.operation != 'IDENTIFY' or self.stages==('S2',))
+              and (self.operation != 'GENERATION' or 'S1' not in self.stages)
+              and (self.operation != 'COUNT_ONLY' or self.stages==('S1',) and self.max_generations==0),
+              'APPROVAL_SCOPE')
         check(integer(self.not_before,0,2**40) and integer(self.expires,1,2**40)
               and self.not_before <= now < self.expires and integer(self.duration,1,86400), 'EXPIRED')
         check(type(self.model_limits) is tuple and len(self.model_limits)==len(self.models)
-              and all(integer(x,1,10**14) for x in
+              and all(integer(x,0,0) if self.operation=='COUNT_ONLY' else integer(x,1,10**14) for x in
                       (self.total_limit,self.daily_limit,self.request_limit,*self.model_limits))
               and integer(self.input_limit,1,INPUT) and integer(self.output_limit,1,OUTPUT)
               and integer(self.max_counts,1,56) and integer(self.max_generations,0,52)
               and integer(self.max_requests,1,108), 'LIMITS')
-        return [tariff(m,now,simulated) for m in self.models]
+        rows = [tariff(m,now,simulated,count_only=self.operation=='COUNT_ONLY') for m in self.models]
+        if not simulated:
+            if self.operation!='COUNT_ONLY':
+                for row in rows:
+                    generation_ceiling(row,1,False)
+            check(self.operation in LIVE_OPERATIONS,'LIVE_DISABLED')
+        return rows
 
 
 def fixture_grant(context, now):

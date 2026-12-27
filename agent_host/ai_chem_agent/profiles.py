@@ -1,6 +1,6 @@
 """Documented capabilities and integer nano-USD arithmetic for offline evaluation."""
 from dataclasses import asdict, dataclass
-from decimal import Decimal, ROUND_CEILING
+from decimal import Decimal, ROUND_CEILING, localcontext
 
 from ai_chem_input.provenance import canonical, sha256
 from . import check
@@ -62,7 +62,9 @@ def nano(usd):
     check(type(usd) is str, 'COST')
     value = Decimal(usd)
     check(value.is_finite() and 0 <= value <= 10**8 and len(value.as_tuple().digits) <= 27, 'COST')
-    return int((value*NANO).to_integral_value(rounding=ROUND_CEILING))
+    with localcontext() as ctx:
+        ctx.prec = 40
+        return int((value*NANO).to_integral_value(rounding=ROUND_CEILING))
 
 
 @dataclass(frozen=True)

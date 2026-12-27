@@ -3,18 +3,18 @@ from dataclasses import asdict, dataclass, field
 import json
 
 from ai_chem_input.config import loads
-from ai_chem_input.early_integration import cases, scripted
+from ai_chem_input.early_integration import cases, contracts, protocol, scripted
 from ai_chem_input.early_integration.audit import Audit
 from ai_chem_input.early_integration.render import render
 from ai_chem_input.provenance import sha256
-from . import Stop, check
+from . import Stop, check, tariff_evidence
 from .adapter import Conversation, _id, decode
 from .campaign import corpus
 from .fixtures import Fixture
 from .grading import grade
-from .profiles import maximum
+from .profiles import MODELS, OUTPUT, maximum
 from .provider import provider_error
-from .smoke_policy import STAGES, digest, integer, tariff as reviewed_tariff
+from .smoke_policy import STAGES, digest, generation_ceiling, integer, tariff as reviewed_tariff
 from .transport import COUNT, PATH, ENVELOPE, Reply
 
 COUNT_FIELDS = ('model','input','instructions','tools','tool_choice','parallel_tool_calls',
@@ -34,7 +34,27 @@ class Candidate:
 
     @property
     def binding(self):
-        return dict(create=sha256(self.create),count=sha256(self.count))
+        create, count = loads(self.create), loads(self.count)
+        check(type(create) is dict and type(count) is dict and
+              set(create)==set(COUNT_FIELDS) | {'include','store','background','stream',
+                                                'service_tier','max_output_tokens'},'COUNT_BINDING')
+        common = {k:create[k] for k in COUNT_FIELDS}
+        # Canonical object identity plus exact wire order, including schema properties.
+        check(count==common and wire(common)==self.count and create['model'] in MODELS
+              and create['service_tier']=='default' and create['reasoning']=={'effort':'medium'}
+              and create['include']==['reasoning.encrypted_content']
+              and create['store'] is create['background'] is create['stream'] is False
+              and create['parallel_tool_calls'] is False and create['truncation']=='disabled'
+              and integer(create['max_output_tokens'],1,OUTPUT)
+              and wire(create['text'])==wire(dict(format=dict(type='json_schema',name='ei_answer',
+                                                              strict=True,schema=protocol.FINAL))),
+              'COUNT_BINDING')
+        tools = create['tools']
+        check(type(tools) is list and len(tools)<=1 and (not tools or type(tools[0]) is dict)
+              and create['tool_choice']==('required' if tools else 'none')
+              and wire(tools)==wire(contracts.wire_tools([t.get('name') for t in tools])),
+              'COUNT_BINDING')
+        return dict(create=sha256(self.create),count=sha256(self.count),common=digest(common))
 
 
 class Question:
@@ -66,8 +86,6 @@ class Question:
             body['tool_choice'] = 'required'
         if self.key == 'P1':
             body['instructions'] += ' FM, AFM1 순서로 각각 3600초, 저장량 null, 이후 REVIEW 한 건으로 계획하세요.'
-        check(set(body)==set(COUNT_FIELDS) | {'include','store','background','stream',
-                                              'service_tier','max_output_tokens'}, 'WIRE')
         return Candidate(wire(body),wire({k:body[k] for k in COUNT_FIELDS}))
 
     def accept(self, data, item):
@@ -110,6 +128,7 @@ def read_count(reply, model):
 
 def count_receipt(pair, reply, model, tariff):
     n = read_count(reply,model)
+    check(model==tariff.model==loads(pair.count)['model'],'COUNT_BINDING')
     return dict(**pair.binding,model=model,verified_input_tokens=n,
                 request=sha256(reply.request_id.encode()), response=sha256(reply.raw),
                 evidence=digest(asdict(tariff)))
@@ -118,12 +137,18 @@ def count_receipt(pair, reply, model, tariff):
 def generation_bound(pair, receipt, grant, tariff, simulated, now=0):
     check(grant.mode==('OFFLINE_TRANSPORT' if simulated else 'API_SYNTHETIC')
           and reviewed_tariff(tariff.model,now,simulated)==tariff, 'BOUND_UNVERIFIED')
-    check(pair.binding=={k:receipt[k] for k in pair.binding}
+    check(grant.operation!='COUNT_ONLY','COUNT_ONLY')
+    binding = pair.binding
+    check(binding=={k:receipt.get(k) for k in binding}
           and receipt['model']==tariff.model==loads(pair.create)['model']
           and receipt['evidence']==digest(asdict(tariff))
           and loads(pair.create)['max_output_tokens']==grant.output_limit,'COUNT_BINDING')
-    ceiling = receipt['verified_input_tokens']+tariff.overhead
-    check(ceiling<=grant.input_limit,'INPUT_LIMIT')
+    if not simulated:
+        check(tariff.output_evidence==tariff_evidence.output_pin() and
+              tariff.pricing_evidence==tariff_evidence.price_pin(tariff.model),'BOUND_UNVERIFIED')
+    measured = receipt['verified_input_tokens']
+    check(integer(measured,1,grant.input_limit),'INPUT_LIMIT')
+    ceiling = generation_ceiling(tariff,measured,simulated)
     return dict(basis='SYNTHETIC' if simulated else 'VERIFIED_BOUND',receipt=digest(receipt),
                 input_ceiling=ceiling,output_ceiling=grant.output_limit,
                 maximum=maximum(tariff.model,ceiling,grant.output_limit))

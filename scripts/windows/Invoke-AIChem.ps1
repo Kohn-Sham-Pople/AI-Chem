@@ -3,7 +3,8 @@
 param(
     [ValidateSet('Test','Initialize','Validate','Readiness','EnvironmentCheck','InitializePersistent',
                  'OfflineValidate','TokenCountPreview','LivePreflight','SmokePlan','SmokeDryRun',
-                 'SmokeRun','SmokeStatus','CostReconcile','ExportSmokeReport')]
+                 'SmokeRun','SmokeStatus','CostReconcile','ExportSmokeReport',
+                 'PersistenceStart','PersistenceVerify','PersistenceStatus')]
     [string]$Action = 'Test',
     [string]$PythonExecutable,
     [string]$Runtime = (Join-Path $env:LOCALAPPDATA 'AI-Chem'),
@@ -90,7 +91,7 @@ try {
     if ($ExpectedCommit) { $arguments += @('--expected',$ExpectedCommit) }
     if ($Model) { $arguments += @('--model',$Model) }
     if ($Stage) { $arguments += @('--stage',$Stage) }
-    $arguments += @('--lane',$Lane)
+    $arguments += @('--lane',$Lane,'--host-pid',[string]$PID)
     $result = & $exe @arguments
     $code = $LASTEXITCODE
     if (!$result) { throw 'EMPTY' }

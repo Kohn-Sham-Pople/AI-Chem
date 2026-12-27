@@ -90,12 +90,14 @@ class WindowsChannel:
         self.authorize()
         row = self.journal.read().calls[-1]
         category,key = ('count','count') if path==COUNT else ('generation','create')
+        self.grant.permits(category,row['stage'])
         check(row['attempt']==attempt and row['seq']==seq and row['category']==category
               and row['dispatch']=='POSSIBLE' and row['cost_status']=='USAGE_UNKNOWN'
               and row['binding'][key]==sha256(body),'DISPATCH_BINDING')
         self._permit = (path,sha256(body))
 
     def send(self,path,body,seconds,cancelled):
+        self.grant.permits('count' if path==COUNT else 'generation',self.journal.read().steps[-1]['stage'])
         check(self._key is not None and self._permit==(path,sha256(body)),'CREDENTIAL')
         self._permit = None
         return self.http._exchange(body,seconds,cancelled,lambda:_pipe(path,seconds,self._key))

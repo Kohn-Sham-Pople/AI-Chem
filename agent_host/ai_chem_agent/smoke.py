@@ -46,7 +46,7 @@ class Stage:
     def check_time(self):
         check(not self.cancelled(),'CANCELLED')
         left = min(self.deadline-self.clock(), self.grant.expires-self.wall(),
-                   self.end-self.wall(),self.tariff.expires-self.wall())
+                   self.end-self.wall())
         check(left>0,'TIMEOUT')
         return min(30,left)
 
@@ -84,7 +84,7 @@ class Stage:
                 pair = q.build()
                 receipt = self.exchange(q,pair,turn)
                 if self.stage=='S1':
-                    check(receipt['verified_input_tokens']+self.tariff.overhead<=self.grant.input_limit,
+                    check(receipt['verified_input_tokens']<=self.grant.input_limit,
                           'INPUT_LIMIT')
                     return
                 data, item = self.exchange(q,pair,turn,receipt)
@@ -107,6 +107,7 @@ class Stage:
         gen = receipt is not None
         path,raw = (PATH,pair.create) if gen else (COUNT,pair.count)
         kind = 'generation' if gen else 'count'
+        self.grant.permits(kind,self.stage)
         self.check_time()
         check(q.current()==pair,'COUNT_BINDING')
         bound = (generation_bound(pair,receipt,self.grant,self.tariff,self.simulated,int(self.wall())) if gen else
