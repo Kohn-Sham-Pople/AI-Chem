@@ -4,10 +4,12 @@ param(
     [ValidateSet('Test','Initialize','Validate','Readiness','EnvironmentCheck','InitializePersistent',
                  'OfflineValidate','TokenCountPreview','LivePreflight','SmokePlan','SmokeDryRun',
                  'SmokeRun','SmokeStatus','CostReconcile','ExportSmokeReport',
-                 'PersistenceStart','PersistenceVerify','PersistenceStatus')]
+                 'PersistenceStart','PersistenceVerify','PersistenceStatus',
+                 'CountOnlyPlan','CountOnlyStatus','CountOnlyApprove','CountOnlyRun',
+                 'CountOnlyReconcile','ExportCountReport')]
     [string]$Action = 'Test',
     [string]$PythonExecutable,
-    [string]$Runtime = (Join-Path $env:LOCALAPPDATA 'AI-Chem'),
+    [string]$Runtime = (Join-Path $env:LOCALAPPDATA 'AI-Chem-B3-A'),
     [string]$ExpectedCommit,
     [ValidateSet('gpt-6-luna','gpt-6.1-terra','gpt-6.2-sol','gpt-6.3-astra')]
     [string]$Model,
@@ -82,6 +84,13 @@ try {
         $Runtime -notmatch '^[a-zA-Z]:\\' -or
         !([IO.Path]::GetFullPath($Runtime).StartsWith($local+'\',[StringComparison]::OrdinalIgnoreCase))) {
         throw 'LOCAL_ONLY'
+    }
+    if ([IO.Path]::GetFullPath($Runtime) -ne (Join-Path $local 'AI-Chem-B3-A')) {
+        throw 'LOCAL_ONLY'
+    }
+    if ($Action -in @('CountOnlyApprove','CountOnlyRun') -and
+        ($PythonExecutable -or !$ExpectedCommit -or $Lane -ne 'live' -or $Stage -or $Model)) {
+        throw 'OPTIONS'
     }
     $exe = Find-AgentPython
     $entry = Join-Path $PSScriptRoot 'agent.py'

@@ -1,4 +1,4 @@
-"""Immutable B2 scopes. A Windows operator grant cannot certify a provider cost bound."""
+"""Immutable smoke and S1 release scopes. A Windows operator grant cannot certify a provider cost bound."""
 from dataclasses import asdict, dataclass
 import re
 
@@ -9,7 +9,11 @@ from .campaign import SET, code_identity, corpus
 from .profiles import MODELS, PRICE_VERSION, PIN, INPUT, OUTPUT, maximum, prices, profile, validate
 from .transport import COUNT, HOST, PATH
 
-VERSION = 'ei-c2-b2.1-1'
+VERSION = 'ei-c2-b3-a-1'
+# SHA-256 of the four reviewed B2.1 rows, including canonical and wire digests.
+COUNT_MATRIX = '1cecb60b5750206436d936ea8f7aaeb2be35fb51226ccc118b4aa1f1cc8cdbb4'
+COUNT_URL = 'https://api.openai.com/v1/responses/input_tokens'
+COUNT_TTL = 900
 # Each tuple is one isolated question. S4 compares two different evidence scopes locally.
 STAGES = {'S1': ('G4',), 'S2': ('G4',), 'S3': ('U2',), 'S4': ('S2','R1'), 'S5': ('P1',)}
 ENDPOINTS = ('https://api.openai.com/v1/responses/input_tokens','https://api.openai.com/v1/responses')
@@ -32,6 +36,7 @@ def scope(commit):
     return dict(policy=VERSION, commit=commit, code=code_identity(), contract=contracts.PIN,
                 contract_version=contracts.VERSION, dataset=SET, fixtures=digest(STAGES),
                 pricing=PIN, price_version=PRICE_VERSION, tariff=evidence.RATE_PIN,
+                count_matrix=COUNT_MATRIX,
                 count_fee=evidence.COUNT_PIN, output_bound=evidence.OUTPUT_PIN, effort='medium', service_tier='default',
                 data='SYNTHETIC', endpoints=list(ENDPOINTS))
 
@@ -49,7 +54,8 @@ class Tariff:
     bound_evidence: object = None
 
 
-# No A/B/C evidence for maximum *billed* input. No live operation in this release.
+# No paid ceiling. The general SmokeRun entry stays disabled. Only a bound
+# CountGrant can authorize the dedicated S1 path.
 REVIEWED_TARIFFS = ()
 LIVE_OPERATIONS = ()
 
@@ -124,7 +130,8 @@ class Grant:
 
     def verify(self, context, now, simulated):
         check(self.mode == ('OFFLINE_TRANSPORT' if simulated else 'API_SYNTHETIC')
-              and self.campaign == ('fixture-b2' if simulated else 'smoke-b2')
+              and self.campaign == ('fixture-b2' if simulated else
+                                    'count-b3' if type(self) is CountGrant else 'smoke-b2')
               and type(self.approval_id) is str and re.fullmatch('[0-9a-f]{32}',self.approval_id)
               and (self.operation in ('COUNT_ONLY','GENERATION','IDENTIFY')
                    or simulated and self.operation=='SMOKE')
@@ -145,13 +152,36 @@ class Grant:
               and integer(self.input_limit,1,INPUT) and integer(self.output_limit,1,OUTPUT)
               and integer(self.max_counts,1,56) and integer(self.max_generations,0,52)
               and integer(self.max_requests,1,108), 'LIMITS')
+        if type(self) is CountGrant:
+            self.check_release(context, simulated)
         rows = [tariff(m,now,simulated,count_only=self.operation=='COUNT_ONLY') for m in self.models]
         if not simulated:
             if self.operation!='COUNT_ONLY':
                 for row in rows:
                     generation_ceiling(row,1,False)
-            check(self.operation in LIVE_OPERATIONS,'LIVE_DISABLED')
+            check(type(self) is CountGrant or self.operation in LIVE_OPERATIONS,'LIVE_DISABLED')
         return rows
+
+
+@dataclass(frozen=True)
+class CountGrant(Grant):
+    commit: str
+    installation: str
+    journal_id: str
+    plan_digest: str
+    endpoint: str
+
+    def check_release(self, context, simulated):
+        check(self.operation=='COUNT_ONLY' and self.stages==('S1',) and self.models==MODELS
+              and self.max_requests==self.max_counts==4 and self.max_generations==0
+              and self.input_limit==8192 and self.output_limit==1024
+              and self.duration==self.expires-self.not_before==COUNT_TTL, 'COUNT_SCOPE')
+        check(self.endpoint==COUNT_URL==ENDPOINTS[0] and self.plan_digest==COUNT_MATRIX
+              and self.commit==context['commit'] and context==scope(self.commit), 'COUNT_BINDING')
+        check(type(self.installation) is str and re.fullmatch('[a-f0-9]{64}',self.installation)
+              and type(self.journal_id) is str and re.fullmatch('[a-f0-9]{32}',self.journal_id)
+              and (self.approval_id=='0'*32)==simulated, 'APPROVAL_SCOPE')
+        check(evidence.count_fee_usd()==0, 'COUNT_TARIFF_UNVERIFIED')
 
 
 def fixture_grant(context, now):

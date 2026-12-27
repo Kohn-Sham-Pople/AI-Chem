@@ -15,7 +15,7 @@ from .smoke_store import Journal
 ACTIONS = ('PersistenceStart','PersistenceVerify','PersistenceStatus')
 TEMP_NAME = re.compile(r'(?:tmp|temp|sandbox|(?:#!)?sandbox\.(?:\{[a-f0-9-]{32,36}\}|[a-f0-9-]{32,36}))',
                        re.IGNORECASE)
-ROOT_NAMES = ('AI-Chem','AI-Chem-B2-1')
+ROOT_NAMES = ('AI-Chem','AI-Chem-B2-1','AI-Chem-B3-A')
 
 
 def check_locations(root, local, temporary, execution):
@@ -33,14 +33,18 @@ def check_locations(root, local, temporary, execution):
               and not any(t==p or t in p.parents for t in temps), 'PERSISTENCE_TEMPORARY')
 
 
-def native_locations(root):
+def native_locations(root, creating=False):
     from .winacl import local_app_data
     local = Path(local_app_data())
     check(local==Path(os.environ['LOCALAPPDATA']),'PERSISTENCE_ROOT')
     temp = [Path(os.environ[k]) for k in ('TMP','TEMP') if os.environ.get(k)]
     execution = [Path(sys.executable),Path(__file__),Path.cwd()]
     check_locations(root,local,temp,execution)
-    for p in [root,local,*execution]:
+    # A new versioned installation has no root yet. Check all existing ancestors.
+    existing = [local,*execution]
+    if not creating or os.path.lexists(root):
+        existing.append(root)
+    for p in existing:
         windows_location(p)
         check(p.resolve(strict=True)==p,'PERSISTENCE_ROOT')
     check_locations(root,local,[t.resolve(strict=False) for t in temp],execution)

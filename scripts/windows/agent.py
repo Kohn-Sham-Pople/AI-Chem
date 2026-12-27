@@ -12,14 +12,16 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-BASE = 'db1e84f05777b8a2d99c61bf442b682301903290'
+BASE = 'fc5b38b829bc4b97712479e8e3416ae9387adc29'
 WIN = os.name == 'nt'
 MARKER = b'AI-Chem EI-C2-B1 private offline runtime\n'
 
 
 ACTIONS = ('EnvironmentCheck','InitializePersistent','OfflineValidate','TokenCountPreview',
            'LivePreflight','SmokePlan','SmokeDryRun','SmokeRun','SmokeStatus','CostReconcile',
-           'ExportSmokeReport','PersistenceStart','PersistenceVerify','PersistenceStatus')
+           'ExportSmokeReport','PersistenceStart','PersistenceVerify','PersistenceStatus',
+           'CountOnlyPlan','CountOnlyStatus','CountOnlyApprove','CountOnlyRun',
+           'CountOnlyReconcile','ExportCountReport')
 CONTRACT = REPO/'src/ai_chem_input/early_integration/AI_Chem_Phase_2_Early_Integration_Contracts_v1.0.json'
 
 
@@ -148,6 +150,9 @@ def main(args, out):
     action = args.action
     if action=='SmokeRun':
         check(args.expected and args.stage and args.model and args.lane=='live','EXPLICIT_SCOPE')
+    if action in ('CountOnlyApprove','CountOnlyRun'):
+        check(WIN and args.expected and args.lane=='live' and not args.stage
+              and not args.model and args.host_pid, 'EXPLICIT_SCOPE')
     head, git_version = source(args.expected)
     args.expected = head
     states['SOURCE_INTEGRITY']='PASS'
@@ -156,6 +161,10 @@ def main(args, out):
     test = action in ('Test','EnvironmentCheck')
     check(create or not (args.wheel or args.download), 'MODE')
     if WIN:
+        from ai_chem_agent import persistence
+        # Keep the old source, state, databases and both B2.1 receipts untouched.
+        check(root.name.casefold()=='ai-chem-b3-a', 'VERSIONED_ROOT')
+        persistence.native_locations(root, creating=create or test)
         states['WINDOWS_BOOTSTRAP']='FAIL'
     confined(root)
     exists = os.path.lexists(root)
@@ -259,6 +268,8 @@ if __name__=='__main__':
         out['summary'] = ('오프라인 검증 통과.' if out.get('offline_validation')=='PASS'
                           else '사전 점검 또는 초기화 완료. 검증 결과를 확인하세요.')
         out['summary'] += ' 계산 제출은 차단 상태입니다.'
+        if args.action=='CountOnlyRun':
+            out['summary'] = 'S1 입력 토큰 계산 결과를 확인하세요. 생성과 계산 제출은 차단 상태입니다.'
         if args.action=='SmokeRun':
             out['summary'] = '지정된 한 단계 종료. 비용과 보류 상태를 확인하세요.'
     except KeyboardInterrupt:

@@ -9,10 +9,10 @@ from . import Stop, check
 from .adapter import decode, envelope, normalize
 from .profiles import PRICE_VERSION, Usage
 from .provider import identify
-from .smoke_policy import STAGES, Grant, digest, scope
+from .smoke_policy import STAGES, CountGrant, Grant, digest, scope
 from .smoke_secret import WindowsChannel
-from .smoke_wire import Question, Replica, count_receipt, generation_bound
-from .transport import COUNT, PATH
+from .smoke_wire import Question, Replica, count_receipt, generation_bound, reviewed_binding
+from .transport import COUNT, PATH, ENVELOPE, Reply
 
 
 def reason(exc):
@@ -22,13 +22,15 @@ def reason(exc):
         return 'CANCELLED'
     if isinstance(exc,TimeoutError):
         return 'TIMEOUT'
+    if isinstance(exc,ConnectionError):
+        return 'CONNECTION'
     return 'CONNECTOR'
 
 
 class Stage:
     def __init__(self, journal, grant, client, *, clock=time.monotonic, wall=time.time,
                  cancelled=lambda:False, checkpoint=lambda _:None):
-        check(type(grant) is Grant,'APPROVAL_REQUIRED')
+        check(type(grant) in (Grant,CountGrant),'APPROVAL_REQUIRED')
         if journal.simulated:
             check(isinstance(client,Replica),'OFFLINE_ONLY')
         else:
@@ -60,8 +62,6 @@ class Stage:
         self.record('CLAIM',model=model,stage=stage)
         try:
             self.end = self.db.read().steps[0]['started']+g.duration
-            if not self.simulated:
-                self.client.authorize()
             self.checkpoint('CLAIMED')
             for key in STAGES[stage]:
                 self.question(key)
@@ -71,7 +71,8 @@ class Stage:
             self.record('STOP',reason=code)
             raise Stop(code) from None
         finally:
-            if not self.simulated:
+            # The four-call S1 batch owns its single console session.
+            if not self.simulated and type(g) is not CountGrant:
                 self.client.close()
 
     def question(self,key):
@@ -108,6 +109,10 @@ class Stage:
         path,raw = (PATH,pair.create) if gen else (COUNT,pair.count)
         kind = 'generation' if gen else 'count'
         self.grant.permits(kind,self.stage)
+        release = type(self.grant) is CountGrant
+        if release:
+            check(q.key=='G4' and turn==1 and pair.binding==reviewed_binding(self.model),
+                  'COUNT_BINDING')
         self.check_time()
         check(q.current()==pair,'COUNT_BINDING')
         bound = (generation_bound(pair,receipt,self.grant,self.tariff,self.simulated,int(self.wall())) if gen else
@@ -137,9 +142,14 @@ class Stage:
             elapsed = self.clock()-start
             check(0<=elapsed<seconds,'TIMEOUT')
             self.check_time()
+            check(type(reply) is Reply and type(reply.status) is int
+                  and 100<=reply.status<600 and type(reply.raw) is bytes
+                  and type(reply.request_id) is str, 'TRANSPORT')
             info.update(dispatch='REPLIED',http=reply.status,request=sha256(reply.request_id.encode()))
+            if release and len(reply.raw)<=ENVELOPE:
+                info['response_digest'] = sha256(reply.raw)
             if not gen:
-                value = count_receipt(pair,reply,self.model,self.tariff)
+                value = count_receipt(pair,reply,self.model,self.tariff,release=release)
                 info.update(verified_input_tokens=value['verified_input_tokens'],
                             count_receipt=digest(value),input_count_source=(
                                 'SYNTHETIC' if self.simulated else 'RESPONSE_INPUT_TOKENS'))

@@ -10,7 +10,7 @@ from ai_chem_input.provenance import canonical, sha256
 from . import check
 from .profiles import PRICE_VERSION, Usage, maximum as cost_limit
 from .security import verify, write_new
-from .smoke_policy import STAGES, digest, generation_ceiling, integer, schedule
+from .smoke_policy import CountGrant, STAGES, digest, generation_ceiling, integer, schedule
 
 DDL = 'CREATE TABLE events(seq INTEGER PRIMARY KEY, body BLOB NOT NULL, seal TEXT NOT NULL)'
 APPS = {'offline':0x42424658, 'live':0x42424C56}
@@ -32,6 +32,7 @@ class History:
         self.steps, self.calls, self.tools = [], [], []
         self.ids = set()
         self.results = {}
+        self.claims = []
         self.manifest = None
         self.plan = None
         self.last_time = 0
@@ -46,6 +47,8 @@ class History:
         kind = e['event']
         if kind=='CLAIM':
             check(not self.held and (not self.manifest or self.manifest==e['manifest']), 'CAMPAIGN_HELD')
+            check(self.manifest is None or digest(self.plan)==digest(e['plan']), 'APPROVAL_CHANGED')
+            self.claims.append(e)
             self.manifest = e['manifest']
             self.plan = e['plan']
             ordered = schedule(self.plan['models'],self.plan['stages'])
@@ -196,6 +199,8 @@ class Journal:
                 return prior
             if grant is not None:
                 tariffs = grant.verify(self.context,now,self.simulated)
+                if type(grant) is CountGrant:
+                    check(grant.journal_id==h.installation, 'INSTALLATION_CHANGED')
                 manifest = digest([asdict(grant),[asdict(t) for t in tariffs]])
                 check(now>=h.last_time and (not h.steps or
                       now<h.steps[0]['started']+grant.duration),'EXPIRED')
@@ -212,6 +217,11 @@ class Journal:
                     if event=='RESERVE':
                         current = h.steps[-1]
                         grant.permits(values['category'],current['stage'])
+                        if type(grant) is CountGrant:
+                            from .smoke_wire import reviewed_binding
+                            check(values['turn']==1 and values['key']=='G4'
+                                  and values['binding']==reviewed_binding(current['model']),
+                                  'COUNT_BINDING')
                         row = tariffs[grant.models.index(current['model'])]
                         check(values['tariff']==digest(asdict(row)) and values['price_version']==PRICE_VERSION
                               and values['key'] in STAGES[current['stage']] and

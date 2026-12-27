@@ -7,6 +7,8 @@ from pathlib import Path
 
 from . import Stop, check
 from .transport import COUNT, PATH, IsolatedHTTP
+from .smoke_policy import CountGrant
+from .smoke_wire import reviewed_binding
 from ai_chem_input.provenance import sha256
 
 
@@ -47,7 +49,9 @@ def _console():
 # SSLKEYLOGFILE inherited from the workstation, no stdout/stderr diagnostics.
 _CHILD = """
 import sys,json,ssl,http.client,functools
-root,path,seconds,key=json.loads(sys.stdin.buffer.readline())
+root,path,seconds,key,count_only=json.loads(sys.stdin.buffer.readline())
+if count_only and path!='/v1/responses/input_tokens':
+    raise ValueError
 sys.path.insert(0,root)
 from ai_chem_agent.transport import _worker
 def factory():
@@ -59,11 +63,12 @@ sys.stdout.buffer.write(_worker(sys.stdin.buffer.read(),seconds,factory,path))
 """
 
 
-def _pipe(path,seconds,secret):
+def _pipe(path,seconds,secret,*,count_only=False):
     import json
-    check(path in (COUNT,PATH),'ENDPOINT')
+    check(path in (COUNT,PATH) and (not count_only or
+          path==COUNT=='/v1/responses/input_tokens'), 'ENDPOINT')
     root=Path(__file__).resolve().parents[1]
-    info=json.dumps([str(root),path,seconds,validate(secret)]).encode()+b'\n'
+    info=json.dumps([str(root),path,seconds,validate(secret),count_only]).encode()+b'\n'
     child=subprocess.Popen([sys.executable,'-I','-S','-B','-c',_CHILD],cwd=root,
                            env={'SystemRoot':os.environ['SystemRoot']} if os.name=='nt' else {},
                            stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
@@ -74,33 +79,42 @@ def _pipe(path,seconds,secret):
 class WindowsChannel:
     """Created only inside an explicitly confirmed live stage. No public raw-send CLI."""
     def __init__(self, grant, journal, confirm):
-        check(os.name=='nt' and not journal.simulated and grant.mode=='API_SYNTHETIC','LIVE_DISABLED')
+        check(os.name=='nt' and not journal.simulated and type(grant) is CountGrant
+              and grant.mode=='API_SYNTHETIC', 'LIVE_DISABLED')
         self.grant,self.journal,self.confirm = grant,journal,confirm
         self.http = IsolatedHTTP()
+        self._issued = set()
         self._key = self._permit = None
 
     def authorize(self):
         import time
         self.grant.verify(self.journal.context,int(time.time()),False)
+        check(self.journal.read().installation==self.grant.journal_id, 'INSTALLATION_CHANGED')
         self.confirm()
         if self._key is None:
             self._key = inject(_console)
 
     def permit(self,attempt,seq,path,body):
-        self.authorize()
+        check(path==COUNT=='/v1/responses/input_tokens','ENDPOINT')
+        check(seq not in self._issued and self._permit is None,'REPLAY')
         row = self.journal.read().calls[-1]
-        category,key = ('count','count') if path==COUNT else ('generation','create')
-        self.grant.permits(category,row['stage'])
-        check(row['attempt']==attempt and row['seq']==seq and row['category']==category
+        self.grant.permits('count',row['stage'])
+        check(row['attempt']==attempt and row['seq']==seq and row['category']=='count'
               and row['dispatch']=='POSSIBLE' and row['cost_status']=='USAGE_UNKNOWN'
-              and row['binding'][key]==sha256(body),'DISPATCH_BINDING')
+              and row['binding']==reviewed_binding(row['model'])
+              and row['binding']['count']==sha256(body),'DISPATCH_BINDING')
+        self.authorize()
+        self._issued.add(seq)
         self._permit = (path,sha256(body))
 
     def send(self,path,body,seconds,cancelled):
-        self.grant.permits('count' if path==COUNT else 'generation',self.journal.read().steps[-1]['stage'])
+        check(path==COUNT=='/v1/responses/input_tokens','ENDPOINT')
+        self.grant.permits('count',self.journal.read().steps[-1]['stage'])
         check(self._key is not None and self._permit==(path,sha256(body)),'CREDENTIAL')
         self._permit = None
-        return self.http._exchange(body,seconds,cancelled,lambda:_pipe(path,seconds,self._key))
+        # permit() has just revalidated the grant, installation and exact body.
+        return self.http._exchange(body,seconds,cancelled,
+                                   lambda:_pipe(COUNT,seconds,self._key,count_only=True))
 
     def close(self):
         self._key = self._permit = None

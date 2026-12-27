@@ -14,7 +14,8 @@ from .fixtures import Fixture
 from .grading import grade
 from .profiles import MODELS, OUTPUT, maximum
 from .provider import provider_error
-from .smoke_policy import STAGES, digest, generation_ceiling, integer, tariff as reviewed_tariff
+from .smoke_policy import (COUNT_MATRIX, STAGES, digest, generation_ceiling, integer,
+                           tariff as reviewed_tariff)
 from .transport import COUNT, PATH, ENVELOPE, Reply
 
 COUNT_FIELDS = ('model','input','instructions','tools','tool_choice','parallel_tool_calls',
@@ -114,20 +115,44 @@ class Question:
         return True
 
 
-def read_count(reply, model):
+def count_matrix():
+    # Rebuild the entire approved material. No file, user text, prior response or
+    # caller-provided schema can become part of an S1 transmission.
+    rows = []
+    for model in MODELS:
+        q = Question('S1','G4',model,1024)
+        try:
+            pair = q.build()
+            rows.append(dict(model=model,case='G4',stage='S1',bytes=len(pair.count),
+                             binding=pair.binding))
+        finally:
+            q.conv.close()
+    check(digest(rows)==COUNT_MATRIX,'COUNT_MATRIX')
+    return rows
+
+
+def reviewed_binding(model):
+    return count_matrix()[MODELS.index(model)]['binding']
+
+
+def read_count(reply, model, limit=10**10, strict=False):
+    check(type(reply) is Reply and type(reply.status) is int,'TRANSPORT')
+    if strict and 300<=reply.status<400:
+        raise Stop('REDIRECT')
     data = decode(reply)
     if reply.status!=200 or data.get('error') is not None:
         raise Stop(provider_error(reply.status,data.get('error')))
     _id(reply.request_id)
     check(data.get('model',model)==model,'MODEL_MISMATCH')
-    check(data.keys()-{'model'}=={'object','input_tokens'} and
-          data['object']=='response.input_tokens' and integer(data['input_tokens'],1,10**10),
+    check((not strict or 'model' not in data) and data.keys()-{'model'}=={'object','input_tokens'}
+          and data['object']=='response.input_tokens' and integer(data['input_tokens'],1,limit),
           'COUNT_RESPONSE')
     return data['input_tokens']
 
 
-def count_receipt(pair, reply, model, tariff):
-    n = read_count(reply,model)
+def count_receipt(pair, reply, model, tariff, *, release=False):
+    # This specific nonempty G4 payload cannot legitimately encode to zero.
+    n = read_count(reply,model,8192 if release else 10**10,strict=release)
     check(model==tariff.model==loads(pair.count)['model'],'COUNT_BINDING')
     return dict(**pair.binding,model=model,verified_input_tokens=n,
                 request=sha256(reply.request_id.encode()), response=sha256(reply.raw),

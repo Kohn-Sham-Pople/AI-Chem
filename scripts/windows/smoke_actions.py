@@ -1,18 +1,19 @@
 """Windows B2 actions reached after the isolated driver's source, ACL and campaign checks."""
 from dataclasses import asdict
 import os
-from pathlib import Path
+from uuid import uuid4
 import sys
 import time
 
 from ai_chem_input.config import loads
 from ai_chem_input.provenance import canonical
-from ai_chem_agent import Stop, check, persistence, tariff_evidence as evidence
+from ai_chem_agent import Stop, check, count_only, persistence, tariff_evidence as evidence
 from ai_chem_agent.profiles import MODELS
 from ai_chem_agent.readiness import observe_offline, publish
 from ai_chem_agent.security import create_private, verify, write_new
 from ai_chem_agent.smoke import Stage
-from ai_chem_agent.smoke_policy import (Grant, STAGES, digest, fixture_grant, schedule, scope, LIVE_OPERATIONS)
+from ai_chem_agent.smoke_policy import (Grant, CountGrant, COUNT_MATRIX, COUNT_TTL, COUNT_URL,
+                                        digest, fixture_grant, schedule, scope, LIVE_OPERATIONS)
 from ai_chem_agent.smoke_report import documents, plan, reconcile
 from ai_chem_agent.smoke_secret import WindowsChannel
 from ai_chem_agent.smoke_store import Journal
@@ -56,17 +57,25 @@ def host_check(root,args,out,offline):
 
 def read_grant(root,context):
     path = root/'state'/'smoke-approval.json'
+    g = load_grant(path,Grant)
+    g.verify(context,int(time.time()),False)
+    return g
+
+
+def load_grant(path,cls):
     check(os.path.lexists(path),'APPROVAL_REQUIRED')
     verify(path)
     check(path.stat().st_size<=8192,'APPROVAL_SCOPE')
-    raw = loads(path.read_bytes())
-    check(type(raw) is dict and set(raw)==set(Grant.__dataclass_fields__),'APPROVAL_SCOPE')
+    return decode_grant(path.read_bytes(),cls)
+
+
+def decode_grant(data,cls):
+    raw = loads(data)
+    check(type(raw) is dict and set(raw)==set(cls.__dataclass_fields__),'APPROVAL_SCOPE')
     for key in ('models','stages','model_limits'):
         check(type(raw[key]) is list,'APPROVAL_SCOPE')
         raw[key] = tuple(raw[key])
-    g = Grant(**raw)
-    g.verify(context,int(time.time()),False)
-    return g
+    return cls(**raw)
 
 
 def preflight(root,ctx,out,offline):
@@ -120,7 +129,7 @@ def preflight(root,ctx,out,offline):
                 blockers.append(str(exc))
     statuses['PRICING_PROFILE_VALIDATION']=statuses['TARIFF_EVIDENCE']
     if not LIVE_OPERATIONS:
-        blockers.append('OFFLINE_RELEASE')
+        blockers.append('GENERAL_SMOKE_DISABLED')
     if not grant or grant.operation!='COUNT_ONLY':
         blockers.append('GENERATION_COST_BOUND_UNVERIFIED')
     if WIN:
@@ -201,6 +210,8 @@ def commands(root,args,out,unchanged):
         out['offline_functional']='OFFLINE_FUNCTIONAL_PASS'
     host_check(root,args,out,offline)
     grant,preview = preflight(root,ctx,out,offline)
+    if action.startswith('CountOnly') or action in ('ExportCountReport','Readiness'):
+        count_actions(root,args,out,ctx,offline,unchanged)
     if action=='TokenCountPreview':
         out['fields']=COUNT_FIELDS
         out['preview']=preview
@@ -221,3 +232,131 @@ def commands(root,args,out,unchanged):
             publish(folder,files,True)
             out.update(export=name,files=sorted(files))
     check(unchanged(),'SOURCE_CHANGED')
+
+
+def prompt_count(action, plan, installation, progress):
+    check(sys.stdin.isatty() and sys.stderr.isatty(), 'CONSOLE')
+    print(canonical(dict(plan=plan,installation=installation,completed=progress,
+                         lifetime_s=COUNT_TTL, generation=False, live_dispatch='HOLD',
+                         outbound='fixed G4 synthetic input, instructions and response schema only',
+                         store='digests, counts, status and times only')).decode(),
+          file=sys.stderr,flush=True)
+    phrase = action+' S1 '+digest([plan,installation,progress])[:12]
+    print('Confirm exactly '+phrase,file=sys.stderr,flush=True)
+    check(input()==phrase,'CANCELLED')
+
+
+def count_actions(root,args,out,ctx,offline,unchanged):
+    action = args.action
+    active = action in ('CountOnlyApprove','CountOnlyRun')
+    if action!='Readiness':
+        check(args.lane==('live' if active else 'offline') and not args.model and not args.stage,
+              'EXPLICIT_SCOPE')
+    installation = out['installation']
+    status = out['smoke_readiness']
+    state = dict(capability='COUNT_ONLY',approval='MISSING',readiness='BLOCKED',
+                 credential='WINDOWS_CONSOLE_REQUIRED',observed='NOT_RUN',blockers=[])
+    state['interactive_console'] = bool(sys.stdin and sys.stderr and
+                                        sys.stdin.isatty() and sys.stderr.isatty())
+    out['count_only'] = state
+    blockers = state['blockers']
+    required = ('WINDOWS_BOOTSTRAP','WINDOWS_NATIVE_ACL','WINDOWS_PERSISTENCE',
+                'OFFLINE_SMOKE_REPLAY','COST_RECOVERY','COUNT_FEE_EVIDENCE')
+    blockers.extend(k for k in required if status[k]!='PASS')
+    if not WIN:
+        blockers.append('WINDOWS_REQUIRED')
+    if not offline['full_replay'] or offline['disposition']!='COMPLETE':
+        blockers.append('OFFLINE_REQUIRED')
+    if status['COUNT_FEE_EVIDENCE']!='PASS':
+        check(not active,'COUNT_TARIFF_UNVERIFIED')
+        return
+    plan = count_only.plan(ctx)
+    if action=='CountOnlyPlan':
+        out['count_plan'] = plan
+    if not WIN:
+        check(not active and action not in ('CountOnlyReconcile','ExportCountReport'),
+              'WINDOWS_REQUIRED')
+        return
+
+    db = Journal(root/'live',ctx)
+    path = root/'state'/'count-only.json'
+    grant = load_grant(path,CountGrant) if os.path.lexists(path) else None
+    report = count_only.report(db,installation,grant)
+    state.update(observed=report['disposition'],measured=report['measured'])
+    if grant:
+        state.update(expires=grant.expires,run_id=grant.fingerprint)
+        try:
+            count_only.verify_grant(db,installation,grant,int(time.time()))
+            state['approval']='VALID'
+        except Stop as exc:
+            state['approval']=str(exc)
+            blockers.append(str(exc))
+    if report['disposition'] in ('COMPLETE','HOLD'):
+        blockers.append('SCOPE_'+report['disposition'])
+    if not grant and action!='CountOnlyApprove':
+        blockers.append('APPROVAL_REQUIRED')
+    if not blockers and grant:
+        status['COUNT_ONLY_READINESS']=state['readiness']='READY_FOR_CONFIRMATION'
+    if action in ('CountOnlyReconcile','ExportCountReport'):
+        out['count_report']=report
+        if action=='ExportCountReport':
+            filename='count-s1-'+digest(report)[:24]+'.json'
+            publish(root/'reports'/'b2',{filename:canonical(report)},True)
+            out['export']=filename
+        return
+    if not active:
+        return
+
+    if blockers:
+        raise Stop(blockers[0])
+    check(args.expected==ctx['commit'] and root.name.casefold()=='ai-chem-b3-a'
+          and out['offline_validation']=='PASS' and out['venv'],'EXPLICIT_SCOPE')
+
+    def confirm():
+        check(unchanged() and scope(ctx['commit'])==ctx, 'SOURCE_CHANGED')
+        persistence.native_locations(root)
+        check(persistence.marker(root,ctx,('offline','live'))==installation,'INSTALLATION_CHANGED')
+        check(persistence.continuity(root,installation,'PersistenceStatus')==
+              ('PASS',out['first_receipt'],out['second_receipt']), 'RECEIPT')
+        check(reconcile(Journal(root/'offline',ctx))['audit_tip']==offline['audit_tip'],
+              'AUDIT_CHANGED')
+        verify(root/'audit',directory=True,root=True)
+        if grant:
+            check(load_grant(path,CountGrant)==grant,'APPROVAL_CHANGED')
+            count_only.verify_grant(db,installation,grant,int(time.time()))
+
+    confirm()
+    if action=='CountOnlyApprove':
+        check(grant is None and not db.read().steps,'APPROVAL_EXISTS')
+        prompt_count('APPROVE COUNT_ONLY',plan,installation,0)
+        confirm()
+        now = int(time.time())
+        approved = CountGrant(
+            approval_id=uuid4().hex,campaign='count-b3',operation='COUNT_ONLY',mode='API_SYNTHETIC',
+            scope_digest=digest(ctx),models=MODELS,stages=('S1',),not_before=now,
+            expires=now+COUNT_TTL,duration=COUNT_TTL,total_limit=0,daily_limit=0,
+            model_limits=(0,)*4,request_limit=0,max_requests=4,max_counts=4,max_generations=0,
+            input_limit=8192,output_limit=1024,commit=ctx['commit'],installation=installation,
+            journal_id=db.read().installation,plan_digest=COUNT_MATRIX,endpoint=COUNT_URL)
+        count_only.verify_grant(db,installation,approved,now)
+        write_new(path,canonical(asdict(approved)))
+        check(load_grant(path,CountGrant)==approved,'APPROVAL_CHANGED')
+        state.update(approval='VALID',expires=approved.expires,run_id=approved.fingerprint,
+                     readiness='READY_FOR_CONFIRMATION')
+        status['COUNT_ONLY_READINESS']=state['readiness']
+        return
+
+    check(grant is not None and state['approval']=='VALID','APPROVAL_REQUIRED')
+    prompt_count('RUN COUNT_ONLY',plan,installation,report['measured'])
+    confirm()
+    check(db.read().tip==report['audit_tip'],'AUDIT_CHANGED')
+    channel = WindowsChannel(grant,db,confirm)
+    out.update(api_synthetic='COUNT_ONLY',actual_api_requests=None,actual_cost_usd=None)
+    status['COUNT_ONLY_READINESS']=state['readiness']='BLOCKED'
+    state['observed']='UNKNOWN'
+    result = count_only.execute(db,installation,grant,channel)
+    out.update(count_report=result,actual_api_requests=result['measured']-report['measured'],
+               actual_cost_usd=0)
+    status['SECRET_ACTUAL_ACCESS']='USED_IN_SESSION'
+    state.update(observed=result['disposition'],measured=result['measured'])
+    blockers.append('SCOPE_COMPLETE')
