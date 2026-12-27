@@ -6,10 +6,11 @@ param(
                  'SmokeRun','SmokeStatus','CostReconcile','ExportSmokeReport',
                  'PersistenceStart','PersistenceVerify','PersistenceStatus',
                  'CountOnlyPlan','CountOnlyStatus','CountOnlyApprove','CountOnlyRun',
-                 'CountOnlyReconcile','ExportCountReport')]
+                 'CountOnlyReconcile','ExportCountReport',
+                 'PriorS1Review','GenerationReview','GenerationRehearsal','ExportGenerationReview')]
     [string]$Action = 'Test',
     [string]$PythonExecutable,
-    [string]$Runtime = (Join-Path $env:LOCALAPPDATA 'AI-Chem-B3-A'),
+    [string]$Runtime = (Join-Path $env:LOCALAPPDATA 'AI-Chem-B3-C'),
     [string]$ExpectedCommit,
     [ValidateSet('gpt-6-luna','gpt-6.1-terra','gpt-6.2-sol','gpt-6.3-astra')]
     [string]$Model,
@@ -79,18 +80,17 @@ try {
     if (($Wheel -and $DownloadTzdata) -or (($Wheel -or $DownloadTzdata) -and $Action -notin @('Initialize','InitializePersistent'))) {
         throw 'OPTIONS'
     }
+    if ($Lane -ne 'offline' -or $Action -in @('CountOnlyApprove','CountOnlyRun','SmokeRun')) {
+        throw 'OPTIONS'
+    }
     $local = [Environment]::GetFolderPath('LocalApplicationData')
     if ($local -notmatch '^[a-zA-Z]:\\' -or $local -ne $env:LOCALAPPDATA -or
         $Runtime -notmatch '^[a-zA-Z]:\\' -or
         !([IO.Path]::GetFullPath($Runtime).StartsWith($local+'\',[StringComparison]::OrdinalIgnoreCase))) {
         throw 'LOCAL_ONLY'
     }
-    if ([IO.Path]::GetFullPath($Runtime) -ne (Join-Path $local 'AI-Chem-B3-A')) {
+    if ([IO.Path]::GetFullPath($Runtime) -ne (Join-Path $local 'AI-Chem-B3-C')) {
         throw 'LOCAL_ONLY'
-    }
-    if ($Action -in @('CountOnlyApprove','CountOnlyRun') -and
-        ($PythonExecutable -or !$ExpectedCommit -or $Lane -ne 'live' -or $Stage -or $Model)) {
-        throw 'OPTIONS'
     }
     $exe = Find-AgentPython
     $entry = Join-Path $PSScriptRoot 'agent.py'

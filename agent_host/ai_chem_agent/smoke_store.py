@@ -8,9 +8,10 @@ from uuid import uuid4
 from ai_chem_input.config import loads
 from ai_chem_input.provenance import canonical, sha256
 from . import check
-from .profiles import PRICE_VERSION, Usage, maximum as cost_limit
+from .profiles import PRICE_VERSION, Usage
 from .security import verify, write_new
-from .smoke_policy import CountGrant, STAGES, digest, generation_ceiling, integer, schedule
+from .smoke_policy import (CountGrant, RehearsalGrant, STAGES, digest, generation_ceiling,
+                           generation_reserve, integer, schedule)
 
 DDL = 'CREATE TABLE events(seq INTEGER PRIMARY KEY, body BLOB NOT NULL, seal TEXT NOT NULL)'
 APPS = {'offline':0x42424658, 'live':0x42424C56}
@@ -46,6 +47,7 @@ class History:
     def apply(self,e):
         kind = e['event']
         if kind=='CLAIM':
+            check(not any(s['attempt']==e['attempt'] for s in self.steps),'DUPLICATE')
             check(not self.held and (not self.manifest or self.manifest==e['manifest']), 'CAMPAIGN_HELD')
             check(self.manifest is None or digest(self.plan)==digest(e['plan']), 'APPROVAL_CHANGED')
             self.claims.append(e)
@@ -60,7 +62,8 @@ class History:
             step = self.steps[-1]
             check(step['attempt']==e['attempt'] and step['status']=='INTERRUPTED_OR_RUNNING','ORDER')
             if kind=='RESERVE':
-                check(not self.calls or self.calls[-1]['cost_status']=='SETTLED','UNSETTLED')
+                check(not self.calls or (self.calls[-1]['cost_status']=='SETTLED'
+                                         and not self.calls[-1].get('failure')),'UNSETTLED')
                 check(not any(all(row[k]==e[k] for k in ('attempt','key','turn','category'))
                               for row in self.calls), 'DUPLICATE')
                 self.calls.append(dict(e,model=step['model'],stage=step['stage'],
@@ -84,7 +87,12 @@ class History:
                         else:
                             check(amount==r['reserved_maximum_cost'] and e['count_receipt'],'COST')
                     else:
-                        check(e['cost_status']=='USAGE_UNKNOWN','COST')
+                        check(e['cost_status'] in ('USAGE_UNKNOWN','OVER_LIMIT'),'COST')
+                        if e['cost_status']=='OVER_LIMIT':
+                            check(r['category']=='generation' and e.get('failure') and
+                                  (e['actual_usage_cost']>r['reserved_maximum_cost'] or
+                                   e['usage']['inputs']>r['bound']['input_ceiling'] or
+                                   e['usage']['outputs']>r['bound']['output_ceiling']), 'COST')
                     self.results[e['seq']] = e
                     for key in ('request','response_id','call_id'):
                         value = e.get(key)
@@ -101,7 +109,8 @@ class History:
                 check(kind in ('STOP','PASS'), 'ORDER')
                 if kind=='PASS':
                     check(self.calls and self.calls[-1]['attempt']==e['attempt']
-                          and self.calls[-1]['cost_status']=='SETTLED','UNSETTLED')
+                          and self.calls[-1]['cost_status']=='SETTLED'
+                          and not self.calls[-1].get('failure'),'UNSETTLED')
                 step.update(status=kind,reason=e.get('reason'))
         self.last_time = max(self.last_time,e['at'])
 
@@ -109,7 +118,15 @@ class History:
         checks = ((grant.total_limit,self.calls),
                   (grant.daily_limit,[r for r in self.calls if day(r['reserved_at'])==day(now)]),
                   (grant.model_limits[grant.models.index(model)],[r for r in self.calls if r['model']==model]))
-        check(0<=maximum<=grant.request_limit and
+        if type(grant) is RehearsalGrant:
+            stage = self.steps[-1]['stage']
+            position = grant.stages.index(stage)
+            stage_calls = [r for r in self.calls if r['stage']==stage]
+            checks += ((grant.stage_limits[position],stage_calls),)
+            check(len(stage_calls)<grant.stage_requests[position]
+                  and len(checks[1][1])<grant.daily_requests
+                  and len(checks[2][1])<grant.requests_per_model, 'REQUEST_LIMIT')
+        check(integer(maximum,0,grant.request_limit) and
               all(sum(map(exposure,rows))+maximum<=cap for cap,rows in checks),'BUDGET')
         cap = grant.max_counts if category=='count' else grant.max_generations
         check(len(self.calls)<grant.max_requests and
@@ -117,7 +134,9 @@ class History:
 
 
 class Journal:
-    def __init__(self, root, context, create=False):
+    def __init__(self, root, context, create=False, *, readonly=False):
+        check(not (readonly and create),'READ_ONLY')
+        self.readonly = readonly
         self.root, self.context = root, context
         self.app = APPS[root.name]
         self.simulated = root.name=='offline'
@@ -144,12 +163,20 @@ class Journal:
     @contextmanager
     def tx(self,init=False):
         self.private()
-        db = sqlite3.connect(self.path.as_uri()+'?mode=rw',uri=True,timeout=1,isolation_level=None)
+        if self.readonly:
+            check(not init and not any(os.path.lexists(str(self.path)+s)
+                                       for s in ('-journal','-wal','-shm')), 'BUSY')
+        mode = 'ro' if self.readonly else 'rw'
+        db = sqlite3.connect(self.path.as_uri()+'?mode='+mode,uri=True,timeout=1,isolation_level=None)
         try:
             db.execute('PRAGMA trusted_schema=OFF')
             db.execute('PRAGMA temp_store=MEMORY')
             db.execute('PRAGMA synchronous=FULL')
-            db.execute('BEGIN IMMEDIATE')
+            if self.readonly:
+                db.execute('PRAGMA query_only=ON')
+                db.execute('BEGIN')
+            else:
+                db.execute('BEGIN IMMEDIATE')
             if not init:
                 check(db.execute('PRAGMA application_id').fetchone()==(self.app,) and
                       db.execute('PRAGMA user_version').fetchone()==(1,) and
@@ -189,6 +216,7 @@ class Journal:
             return self.replay(db)
 
     def record(self, event, attempt, now, *, grant=None, **values):
+        check(not self.readonly, 'READ_ONLY')
         with self.tx() as db:
             h = self.replay(db)
             if event=='RESULT' and values['seq'] in h.results:
@@ -199,7 +227,7 @@ class Journal:
                 return prior
             if grant is not None:
                 tariffs = grant.verify(self.context,now,self.simulated)
-                if type(grant) is CountGrant:
+                if type(grant) in (CountGrant,RehearsalGrant):
                     check(grant.journal_id==h.installation, 'INSTALLATION_CHANGED')
                 manifest = digest([asdict(grant),[asdict(t) for t in tariffs]])
                 check(now>=h.last_time and (not h.steps or
@@ -231,10 +259,11 @@ class Journal:
                         if values['category']=='generation':
                             n = values['counted_input_tokens']
                             check(integer(n,1,grant.input_limit),'INPUT_LIMIT')
-                            cap = generation_ceiling(row,n,self.simulated)
-                            check(cap==bound['input_ceiling'] and grant.output_limit==bound['output_ceiling'],
+                            cap = generation_ceiling(row,n,self.simulated,now)
+                            check(bound['basis']==('SYNTHETIC' if self.simulated else 'VERIFIED_BOUND')
+                                  and cap==bound['input_ceiling'] and grant.output_limit==bound['output_ceiling'],
                                   'BOUND_UNVERIFIED')
-                            expected = cost_limit(current['model'],cap,grant.output_limit)
+                            expected = generation_reserve(current['model'],cap,grant.output_limit,self.simulated)
                         check(integer(values['reserved_maximum_cost'],expected,expected)
                               and bound['maximum']==expected,'COST')
                         h.budget(grant,h.steps[-1]['model'],values['category'],
@@ -242,7 +271,9 @@ class Journal:
                         if values['category']=='generation':
                             check(h.calls and h.calls[-1]['category']=='count','COUNT_BINDING')
                             prev = h.calls[-1]
-                            check(prev['attempt']==attempt and prev['cost_status']=='SETTLED'
+                            check(prev['input_count_source']==('SYNTHETIC' if self.simulated else
+                                                               'RESPONSE_INPUT_TOKENS')
+                                  and prev['attempt']==attempt and prev['cost_status']=='SETTLED'
                                   and prev['count_receipt']==values['bound']['receipt']
                                   and prev['verified_input_tokens']==values['counted_input_tokens']
                                   and all(prev[k]==values[k] for k in ('key','turn','binding','tariff')),

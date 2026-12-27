@@ -12,7 +12,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-BASE = 'fc5b38b829bc4b97712479e8e3416ae9387adc29'
+BASE = 'f539f92bb097011fe50cf38e8e9d2ca596222e91'
 WIN = os.name == 'nt'
 MARKER = b'AI-Chem EI-C2-B1 private offline runtime\n'
 
@@ -21,7 +21,8 @@ ACTIONS = ('EnvironmentCheck','InitializePersistent','OfflineValidate','TokenCou
            'LivePreflight','SmokePlan','SmokeDryRun','SmokeRun','SmokeStatus','CostReconcile',
            'ExportSmokeReport','PersistenceStart','PersistenceVerify','PersistenceStatus',
            'CountOnlyPlan','CountOnlyStatus','CountOnlyApprove','CountOnlyRun',
-           'CountOnlyReconcile','ExportCountReport')
+           'CountOnlyReconcile','ExportCountReport',
+           'PriorS1Review','GenerationReview','GenerationRehearsal','ExportGenerationReview')
 CONTRACT = REPO/'src/ai_chem_input/early_integration/AI_Chem_Phase_2_Early_Integration_Contracts_v1.0.json'
 
 
@@ -153,17 +154,18 @@ def main(args, out):
     if action in ('CountOnlyApprove','CountOnlyRun'):
         check(WIN and args.expected and args.lane=='live' and not args.stage
               and not args.model and args.host_pid, 'EXPLICIT_SCOPE')
+    check(action not in ('CountOnlyApprove','CountOnlyRun','SmokeRun'),'LIVE_DISABLED')
     head, git_version = source(args.expected)
     args.expected = head
     states['SOURCE_INTEGRITY']='PASS'
     root = Path(args.runtime)
     create = action in ('Initialize','InitializePersistent')
-    test = action in ('Test','EnvironmentCheck')
+    test = action in ('Test','EnvironmentCheck','PriorS1Review')
     check(create or not (args.wheel or args.download), 'MODE')
     if WIN:
         from ai_chem_agent import persistence
-        # Keep the old source, state, databases and both B2.1 receipts untouched.
-        check(root.name.casefold()=='ai-chem-b3-a', 'VERSIONED_ROOT')
+        # Keep the old source, state, databases and all B3-A receipts untouched.
+        check(root.name.casefold()=='ai-chem-b3-c', 'VERSIONED_ROOT')
         persistence.native_locations(root, creating=create or test)
         states['WINDOWS_BOOTSTRAP']='FAIL'
     confined(root)
@@ -177,6 +179,14 @@ def main(args, out):
     else:
         out['acl_api']='NOT_APPLICABLE'
         check(not args.download and not args.wheel,'WINDOWS_SETUP_ONLY')
+    if action=='PriorS1Review':
+        check(WIN and args.lane=='offline' and not args.model and not args.stage,'PRIOR_SCOPE')
+        from ai_chem_agent.count_only import prior_s1
+        old = root.with_name('AI-Chem-B3-A')
+        persistence.native_locations(old)
+        out['prior_s1'] = prior_s1(old)
+        check(source(head)==(head,git_version),'SOURCE_CHANGED')
+        return
     if exists or not test:
         if WIN:
             states['WINDOWS_NATIVE_ACL']='FAIL'

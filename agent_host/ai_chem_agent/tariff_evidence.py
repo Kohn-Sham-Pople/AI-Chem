@@ -63,3 +63,61 @@ def count_fee_usd():
 
 def output_pin():
     return verified(OUTPUT,OUTPUT_PIN,'OUTPUT_BOUND_UNVERIFIED')
+
+
+# Public HTTP bodies retrieved 2026-12-27. Historical review only, no validity extension.
+REVIEW = {
+    'cache': dict(
+        url='https://developers.openai.com/api/docs/guides/prompt-caching',
+        sha256='b325ed2af36de530aee9879cbef033fe191d9f7357d2e1ac9579aab7d7307a3d',
+        section='GPT-5.6 and later, cache lifetimes and Calculate input cost'),
+    'count': dict(
+        url='https://developers.openai.com/api/reference/resources/responses/subresources/input_tokens/methods/count',
+        sha256='150c0c97c2ff0ec957d3459eb53c1f0f24f9f76f7c82f9319792373993c881ca',
+        section='Count input tokens, request and response'),
+    'create': dict(
+        url='https://developers.openai.com/api/reference/resources/responses/methods/create',
+        sha256='40af8a87b349d11eb4f5298b9d2f2779b52174c26105210a28d3c0ccc353bb70',
+        section='Create a response, service_tier, truncation, max_output_tokens, ResponseUsage and tool_usage'),
+    'gpt-6-luna': dict(
+        url='https://developers.openai.com/api/docs/models/gpt-6-luna',
+        sha256='c55160bf228f54ffc1cc2562e7f998428ad1007d5f0b3ff6f6b01c4c47b1b549',
+        section='Context window, pricing and features'),
+    'gpt-6.1-terra': dict(
+        url='https://developers.openai.com/api/docs/models/gpt-6.1-terra',
+        sha256='b54aaf68e1fe2d6dbc8f6f14f50719869794c2565a89466b2fb5ab06f9bc6861',
+        section='Context window, pricing and features'),
+    'gpt-6.2-sol': dict(
+        url='https://developers.openai.com/api/docs/models/gpt-6.2-sol',
+        sha256='8fe554e2f9a59d151ad4b305f7c469c134312df80e4bca55efc58aecf44a1073',
+        section='Context window, pricing and features'),
+    'gpt-6.3-astra': dict(
+        url='https://developers.openai.com/api/docs/models/gpt-6.3-astra',
+        sha256='384138ba1a48dbbe5f81b4570a27161a6c4c438c7b0739cad7c4824bee8ceca4',
+        section='Context window, pricing and features'),
+    'help': dict(
+        url='https://help.openai.com/en/articles/4936856-understanding-and-counting-tokens',
+        sha256='2a3773974ad19e5dfbce9bd464a82a96cae3928e5b30688c26c8d187fa89e012',
+        section='Count a complete Responses input and Understand token pricing'),
+    'models': dict(
+        url='https://developers.openai.com/api/docs/models',
+        sha256='4bc06104ff7a5cab86b8874a02521a17f1d6a0652e8cab7b3ea04243feb41d17',
+        section='Model directory'),
+    'pricing': dict(
+        url='https://developers.openai.com/api/docs/pricing',
+        sha256='8971453f77d6b98be125f3a2c3d55813c42c1708be682152f29284e4d2037ec2',
+        section='Flagship models, Standard and regional pricing'),
+    'reason': dict(
+        url='https://developers.openai.com/api/docs/guides/reasoning',
+        sha256='0fe5cf60aa8a3fc1654b059f548383abf52e36e24ff94e56bb13a776b236eec4',
+        section='Managing costs and reasoning tokens'),
+    'ref': dict(
+        url='https://developers.openai.com/api/reference/',
+        sha256='9545c5d1ed501c2761d2ba6a8c80d6fd3f1df3dc1bac2f106b455cd080b44227',
+        section='API overview'),
+    'tokens': dict(
+        url='https://developers.openai.com/api/docs/guides/token-counting',
+        sha256='0fec11d8990132e27b9a4a35bd90d3190d01941319a66fa4591b7a3e292f246c',
+        section='Why use the token counting API, Tools and Understand output token counts'),
+}
+REVIEW_PIN = 'a1b721c68480e38ade137713489001db1858201f889667ec351062ce9d7cb093'

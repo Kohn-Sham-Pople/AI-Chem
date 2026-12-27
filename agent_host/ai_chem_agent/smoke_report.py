@@ -15,7 +15,16 @@ def totals(rows):
     sent = [r for r in rows if r['dispatch']!='NOT_STARTED']
     counts = [r for r in sent if r['category']=='count']
     uncertain = [r for r in rows if r['cost_status']!='SETTLED']
-    return dict(token_count_requests=len(counts),generation_requests=len(sent)-len(counts),
+    outstanding = sum(exposure(r) for r in uncertain if r['cost_status']=='RESERVED')
+    unknown = sum(exposure(r) for r in uncertain if r['cost_status']=='USAGE_UNKNOWN')
+    incidents = [r for r in uncertain if r['cost_status']=='OVER_LIMIT']
+    held = sum(map(exposure,incidents))
+    check(outstanding+unknown+held==sum(map(exposure,uncertain)),'EXPOSURE')
+    return dict(outstanding_reserved_nusd=outstanding,unknown_exposure_nusd=unknown,
+                incident_exposure_nusd=held,over_limit=len(incidents),
+                over_limit_observed_nusd=sum(r['actual_usage_cost'] for r in incidents),
+                exposure_nusd=sum(map(exposure,rows)),
+                token_count_requests=len(counts),generation_requests=len(sent)-len(counts),
                 total_provider_requests=len(sent),possibly_sent=sum(r['dispatch']=='POSSIBLE' for r in sent),
                 token_count_failures=sum(r['cost_status']!='SETTLED' for r in counts),
                 count_response_latency_ms=[r.get('latency_ms') for r in counts],
@@ -55,6 +64,14 @@ def reconcile(journal):
                       r['bound']['receipt']==prev['count_receipt'] and
                       prev['verified_input_tokens']==r['counted_input_tokens']==r['billed_input_tokens'],
                       'RECONCILE')
+    for i,r in enumerate(h.calls):
+        if r['category']=='generation':
+            prev = h.calls[i-1]
+            check(i and prev['category']=='count' and prev['cost_status']=='SETTLED'
+                  and all(prev[key]==r[key] for key in
+                          ('attempt','stage','model','key','turn','binding','tariff'))
+                  and r['bound']['receipt']==prev['count_receipt']
+                  and prev['verified_input_tokens']==r['counted_input_tokens'], 'COUNT_BINDING')
     models = {}
     for model,stages in result.items():
         attempts = {s['attempt'] for s in h.steps if s['model']==model}
@@ -64,11 +81,15 @@ def reconcile(journal):
     complete = bool(ordered and not h.held and len(h.steps)==len(ordered))
     next_stage = ordered[len(h.steps)] if ordered and not complete and not h.held else None
     remaining = h.plan['total_limit']-sum(map(exposure,h.calls)) if h.plan else None
-    return dict(lane=journal.root.name,audit_tip=h.tip,disposition='HOLD' if h.held else
+    t = totals(h.calls)
+    if h.plan and not t['over_limit']:
+        check(remaining>=0, 'BUDGET')
+    return dict(incident='OVER_LIMIT' if t['over_limit'] else None,
+                lane=journal.root.name,audit_tip=h.tip,disposition='HOLD' if h.held else
                 ('COMPLETE' if complete else 'PARTIAL'),models=models,steps=h.steps,
                 full_replay=all(result.get(m)==dict.fromkeys(STAGES,'PASS') for m in MODELS),
                 next_in_scope=next_stage,remaining_nusd=remaining,
-                totals=totals(h.calls),automatic_retry=False,live_dispatch='HOLD',
+                totals=t,automatic_retry=False,live_dispatch='HOLD',
                 guards=contracts.guards(),evaluation='NOT_RUN',duplicate_attempts=0,
                 provider_replays=sum(s.get('reason')=='REPLAY' for s in h.steps),
                 actual_api_requests=0 if journal.simulated else None,
@@ -96,7 +117,15 @@ def documents(db, readiness):
                     returned_digest=r.get('returned_digest'),stage=r['stage'],case=r['key'],
                     turn=r['turn'],category=r['category'],seq=r['seq'],basis=r['bound']['basis'],
                     dispatch=r['dispatch'],cost_status=r['cost_status'],failure=r.get('failure'),
-                    http=r.get('http'),response_digest=r.get('response_id'),latency_ms=r.get('latency_ms'),
+                    cost_class=('UNKNOWN_EXPOSURE' if r['cost_status']=='USAGE_UNKNOWN' else
+                                r['cost_status'] if r['cost_status']!='SETTLED' else
+                                'FIXTURE_SETTLEMENT' if db.simulated else 'ACTUAL_SETTLEMENT'),
+                    http=r.get('http'),response_digest=r.get('response_digest'),
+                    response_id_hash=r.get('response_id'),request_id_hash=r.get('request'),
+                    tariff_digest=r['tariff'],service_tier=r.get('service_tier'),
+                    response_status=r.get('response_status'),incomplete_reason=r.get('incomplete_reason'),
+                    request_binding=r['binding'],reservation_id=[r['attempt'],r['seq']],
+                    latency_ms=r.get('latency_ms'),
                     counted_input_tokens=r.get('verified_input_tokens',r['counted_input_tokens']),
                     generation_reported_input_tokens=r.get('billed_input_tokens'),
                     input_difference=r.get('input_difference'),input_count_source=r.get('input_count_source'),

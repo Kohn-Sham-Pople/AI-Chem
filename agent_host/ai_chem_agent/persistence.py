@@ -15,7 +15,7 @@ from .smoke_store import Journal
 ACTIONS = ('PersistenceStart','PersistenceVerify','PersistenceStatus')
 TEMP_NAME = re.compile(r'(?:tmp|temp|sandbox|(?:#!)?sandbox\.(?:\{[a-f0-9-]{32,36}\}|[a-f0-9-]{32,36}))',
                        re.IGNORECASE)
-ROOT_NAMES = ('AI-Chem','AI-Chem-B2-1','AI-Chem-B3-A')
+ROOT_NAMES = ('AI-Chem','AI-Chem-B2-1','AI-Chem-B3-A','AI-Chem-B3-C')
 
 
 def check_locations(root, local, temporary, execution):
@@ -57,7 +57,7 @@ def identity(path, directory=False):
     return digest([os.path.normcase(str(path.resolve(strict=True))),st.st_dev,st.st_ino])
 
 
-def marker(root,context,lanes,create=False):
+def marker(root,context,lanes,create=False,*,readonly=False):
     """Compare file IDs and independently pinned INIT content on every reopen."""
     state = root/'state'
     path = state/'b2.id'
@@ -71,7 +71,7 @@ def marker(root,context,lanes,create=False):
     binding = dict(version=1,scope=digest(context),root=identity(root,True),
                    runtime=identity(root/'runtime.id'),state=identity(state,True),databases={})
     for lane in lanes:
-        journal = Journal(root/lane,context,create=initial)
+        journal = Journal(root/lane,context,create=initial,readonly=readonly)
         h = journal.read()
         binding['databases'][lane] = dict(file=identity(journal.path),id=h.installation,
                                          sentinel=h.sentinel)

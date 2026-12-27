@@ -13,7 +13,7 @@ from ai_chem_agent.readiness import observe_offline, publish
 from ai_chem_agent.security import create_private, verify, write_new
 from ai_chem_agent.smoke import Stage
 from ai_chem_agent.smoke_policy import (Grant, CountGrant, COUNT_MATRIX, COUNT_TTL, COUNT_URL,
-                                        digest, fixture_grant, schedule, scope, LIVE_OPERATIONS)
+                                        digest, rehearsal_grant, schedule, scope, LIVE_OPERATIONS)
 from ai_chem_agent.smoke_report import documents, plan, reconcile
 from ai_chem_agent.smoke_secret import WindowsChannel
 from ai_chem_agent.smoke_store import Journal
@@ -197,12 +197,20 @@ def commands(root,args,out,unchanged):
     action = args.action
     ctx = scope(out['commit'])
     sim = Journal(root/'offline',ctx)
-    if action=='SmokeDryRun':
+    review = action in ('GenerationReview','GenerationRehearsal','ExportGenerationReview')
+    if review:
+        check(args.lane=='offline' and not args.model and not args.stage,'OFFLINE_ONLY')
+    if action in ('SmokeDryRun','GenerationRehearsal'):
         check(args.lane=='offline','OFFLINE_ONLY')
-        grant=fixture_grant(ctx,int(time.time()))
-        if not sim.read().steps:
+        before = sim.read()
+        check(not before.held, 'REVIEW_REQUIRED')
+        # Only an explicit rehearsal resumes between passed stages. Reuse this
+        # installation's synthetic ledger, including any completed dry run.
+        if not before.steps or action=='GenerationRehearsal':
+            start = before.plan['not_before'] if before.plan else int(time.time())
+            grant = rehearsal_grant(sim,start)
             with observe_offline(sim.root,smoke=True):
-                for model,stage in schedule(grant.models,grant.stages):
+                for model,stage in schedule(grant.models,grant.stages)[len(before.steps):]:
                     Stage(sim,grant,Replica()).run(model,stage)
         check(reconcile(sim)['disposition']=='COMPLETE','REVIEW_REQUIRED')
     offline = reconcile(sim)
@@ -212,6 +220,17 @@ def commands(root,args,out,unchanged):
     grant,preview = preflight(root,ctx,out,offline)
     if action.startswith('CountOnly') or action in ('ExportCountReport','Readiness'):
         count_actions(root,args,out,ctx,offline,unchanged)
+    if review:
+        from ai_chem_agent import generation_review
+        report = generation_review.report(ctx)
+        history = sim.read()
+        check(history.tip==offline['audit_tip'],'AUDIT_CHANGED')
+        report.update(synthetic_journal=offline,synthetic_metrics=generation_review.summary(history))
+        out.update(generation_review=report,smoke=offline)
+        if action=='ExportGenerationReview':
+            filename = 'generation-'+digest(report)[:24]+'.json'
+            publish(root/'reports'/'b2',{filename:canonical(report)},True)
+            out['export'] = filename
     if action=='TokenCountPreview':
         out['fields']=COUNT_FIELDS
         out['preview']=preview

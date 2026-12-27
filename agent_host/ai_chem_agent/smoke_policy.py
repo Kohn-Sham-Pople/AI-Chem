@@ -6,10 +6,11 @@ from ai_chem_input.early_integration import contracts
 from ai_chem_input.provenance import canonical, sha256
 from . import check, tariff_evidence as evidence
 from .campaign import SET, code_identity, corpus
-from .profiles import MODELS, PRICE_VERSION, PIN, INPUT, OUTPUT, maximum, prices, profile, validate
+from .bounds import Ceiling
+from .profiles import MODELS, PRICE_VERSION, PIN, Usage, INPUT, OUTPUT, maximum, prices, profile, validate
 from .transport import COUNT, HOST, PATH
 
-VERSION = 'ei-c2-b3-a-1'
+VERSION = 'ei-c2-b3-c-1'
 # SHA-256 of the four reviewed B2.1 rows, including canonical and wire digests.
 COUNT_MATRIX = '1cecb60b5750206436d936ea8f7aaeb2be35fb51226ccc118b4aa1f1cc8cdbb4'
 COUNT_URL = 'https://api.openai.com/v1/responses/input_tokens'
@@ -54,6 +55,21 @@ class Tariff:
     bound_evidence: object = None
 
 
+@dataclass(frozen=True)
+class BillingProof:
+    """Release review only. No CLI, receipt or operator-supplied proof."""
+    ceiling: Ceiling
+    source_sha256: str
+    valid_from: int
+    valid_until: int
+    tier: str
+    endpoints: tuple
+    fixed_price_version: str
+    all_extras_excluded: bool
+    includes_failed_requests: bool
+    cache_policy: str
+
+
 # No paid ceiling. The general SmokeRun entry stays disabled. Only a bound
 # CountGrant can authorize the dedicated S1 path.
 REVIEWED_TARIFFS = ()
@@ -69,19 +85,50 @@ def tariff(model, now, simulated, *, count_only=False):
     check(evidence.count_fee_usd()==0,'COUNT_TARIFF_UNVERIFIED')
     if count_only:
         return Tariff(model,PIN,0,evidence.COUNT_PIN,'NOT_APPLICABLE','NOT_APPLICABLE')
-    return Tariff(model,PIN,0,evidence.COUNT_PIN,evidence.price_pin(model),evidence.output_pin())
+    base = Tariff(model,PIN,0,evidence.COUNT_PIN,evidence.price_pin(model),evidence.output_pin())
+    rows = [r for r in REVIEWED_TARIFFS if r.model==model]
+    if not rows:
+        return base
+    check(len(rows)==1, 'BOUND_UNVERIFIED')
+    row, = rows
+    generation_ceiling(row,1,False,now)
+    return row
 
 
-def generation_ceiling(row, measured, simulated):
+def generation_ceiling(row, measured, simulated, now=None):
     check(integer(measured,1,10**10),'INPUT_LIMIT')
     if simulated:
         check(row==tariff(row.model,0,True),'BOUND_UNVERIFIED')
         return measured
     # Only a separately reviewed absolute cap covering the entire paid exposure
     # could enter this branch. Neither context length nor a Grant is such a cap.
-    check(row in REVIEWED_TARIFFS and row.bound_evidence and
-          integer(row.billable_input_ceiling,measured,10**10),'BOUND_UNVERIFIED')
-    return row.billable_input_ceiling
+    proof = row.bound_evidence
+    check(row in REVIEWED_TARIFFS and type(proof) is BillingProof
+          and row.model in MODELS and row.profile_digest==PIN
+          and row.count_fee==0 and row.count_evidence==evidence.COUNT_PIN
+          and row.pricing_evidence==evidence.price_pin(row.model)
+          and row.output_evidence==evidence.output_pin(), 'BOUND_UNVERIFIED')
+    cap = proof.ceiling
+    check(type(cap) is Ceiling and cap.model==row.model and cap.version
+          and cap.includes_all_billable_input is True
+          and integer(cap.input_limit,measured,10**10)
+          and cap.input_limit==row.billable_input_ceiling and integer(cap.output_limit,1024,10**10)
+          and proof.all_extras_excluded is True and proof.includes_failed_requests is True
+          and proof.fixed_price_version==PRICE_VERSION and proof.tier=='default'
+          and proof.endpoints==ENDPOINTS and proof.cache_policy=='DEFAULT_30M'
+          and type(proof.source_sha256) is str and re.fullmatch('[0-9a-f]{64}',proof.source_sha256)
+          and integer(proof.valid_from,1798329600,2**40) and integer(proof.valid_until,1,2**40)
+          and integer(now,proof.valid_from,proof.valid_until-1),'BOUND_UNVERIFIED')
+    return cap.input_limit
+
+
+def generation_reserve(model, cap, output, simulated):
+    # Keep historical synthetic accounting comparable. An approved Standard
+    # default-TTL ceiling would use the full 30m write rate with no read discount.
+    if simulated:
+        return maximum(model,cap,output)
+    check(integer(cap,1,10**10) and output==1024,'BOUND_UNVERIFIED')
+    return Usage(cap,output,write30=cap).cost(model)
 
 
 def schedule(models, stages):
@@ -154,11 +201,24 @@ class Grant:
               and integer(self.max_requests,1,108), 'LIMITS')
         if type(self) is CountGrant:
             self.check_release(context, simulated)
+        if type(self) is RehearsalGrant:
+            check(simulated and self.operation=='SMOKE' and self.models==MODELS
+                  and self.stages==tuple(STAGES) and self.commit==context['commit']
+                  and self.endpoints==ENDPOINTS and self.tier=='default'
+                  and self.input_limit==8192 and self.output_limit==1024
+                  and integer(self.daily_requests,1,108)
+                  and integer(self.requests_per_model,1,27)
+                  and type(self.stage_requests) is tuple and len(self.stage_requests)==len(self.stages)
+                  and all(integer(v,1,len(MODELS)*sum(volumes(k)))
+                          for k,v in zip(self.stages,self.stage_requests))
+                  and type(self.stage_limits) is tuple and len(self.stage_limits)==len(self.stages)
+                  and all(integer(v,0,self.total_limit) for v in self.stage_limits),
+                  'REHEARSAL_SCOPE')
         rows = [tariff(m,now,simulated,count_only=self.operation=='COUNT_ONLY') for m in self.models]
         if not simulated:
             if self.operation!='COUNT_ONLY':
                 for row in rows:
-                    generation_ceiling(row,1,False)
+                    generation_ceiling(row,1,False,now)
             check(type(self) is CountGrant or self.operation in LIVE_OPERATIONS,'LIVE_DISABLED')
         return rows
 
@@ -182,6 +242,27 @@ class CountGrant(Grant):
               and type(self.journal_id) is str and re.fullmatch('[a-f0-9]{32}',self.journal_id)
               and (self.approval_id=='0'*32)==simulated, 'APPROVAL_SCOPE')
         check(evidence.count_fee_usd()==0, 'COUNT_TARIFF_UNVERIFIED')
+
+
+@dataclass(frozen=True)
+class RehearsalGrant(Grant):
+    """One offline journal and the existing dry run, never an operational grant."""
+    journal_id: str
+    commit: str
+    stage_limits: tuple
+    stage_requests: tuple
+    requests_per_model: int = 27
+    daily_requests: int = 108
+    endpoints: tuple = ENDPOINTS
+    tier: str = 'default'
+
+
+def rehearsal_grant(db, now):
+    check(db.simulated,'OFFLINE_ONLY')
+    g = fixture_grant(db.context,now)
+    return RehearsalGrant(**asdict(g),journal_id=db.read().installation,
+                          commit=db.context['commit'],stage_limits=(0,)+(g.total_limit,)*4,
+                          stage_requests=tuple(len(MODELS)*sum(volumes(k)) for k in STAGES))
 
 
 def fixture_grant(context, now):

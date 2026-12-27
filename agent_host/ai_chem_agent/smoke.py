@@ -6,10 +6,9 @@ from uuid import uuid4
 
 from ai_chem_input.provenance import sha256
 from . import Stop, check
-from .adapter import decode, envelope, normalize
+from .adapter import billing_identity, decode, envelope, normalize
 from .profiles import PRICE_VERSION, Usage
-from .provider import identify
-from .smoke_policy import STAGES, CountGrant, Grant, digest, scope
+from .smoke_policy import STAGES, CountGrant, Grant, RehearsalGrant, digest, scope
 from .smoke_secret import WindowsChannel
 from .smoke_wire import Question, Replica, count_receipt, generation_bound, reviewed_binding
 from .transport import COUNT, PATH, ENVELOPE, Reply
@@ -30,7 +29,7 @@ def reason(exc):
 class Stage:
     def __init__(self, journal, grant, client, *, clock=time.monotonic, wall=time.time,
                  cancelled=lambda:False, checkpoint=lambda _:None):
-        check(type(grant) in (Grant,CountGrant),'APPROVAL_REQUIRED')
+        check(type(grant) in (Grant,CountGrant,RehearsalGrant),'APPROVAL_REQUIRED')
         if journal.simulated:
             check(isinstance(client,Replica),'OFFLINE_ONLY')
         else:
@@ -146,7 +145,7 @@ class Stage:
                   and 100<=reply.status<600 and type(reply.raw) is bytes
                   and type(reply.request_id) is str, 'TRANSPORT')
             info.update(dispatch='REPLIED',http=reply.status,request=sha256(reply.request_id.encode()))
-            if release and len(reply.raw)<=ENVELOPE:
+            if (release or gen) and len(reply.raw)<=ENVELOPE:
                 info['response_digest'] = sha256(reply.raw)
             if not gen:
                 value = count_receipt(pair,reply,self.model,self.tariff,release=release)
@@ -158,8 +157,20 @@ class Stage:
                 value,charge = self.generation(reply,info,receipt,bound)
             self.checkpoint('BEFORE_SETTLE')
         except (Exception,KeyboardInterrupt) as exc:
+            # Evaluation may fail after a final, attributable usage record.
+            # An interrupted settlement or an unpriced response stays encumbered.
+            status = 'USAGE_UNKNOWN'
+            if gen and 'usage' in info:
+                usage = info['usage']
+                if (info['actual_usage_cost']>bound['maximum'] or
+                        usage['inputs']>bound['input_ceiling'] or
+                        usage['outputs']>bound['output_ceiling']):
+                    status = 'OVER_LIMIT'
+                elif (isinstance(exc,Stop) and not info['input_difference'] and
+                      info['response_status'] in ('completed','incomplete','failed')):
+                    status = 'SETTLED'
             self.record('RESULT',seq=seq,latency_ms=int((self.clock()-start)*1000),
-                        cost_status='USAGE_UNKNOWN',failure=reason(exc),**info)
+                        cost_status=status,failure=reason(exc),**info)
             raise
         info.update(settlement_difference=charge-bound['maximum'],actual_usage_cost=charge)
         self.record('RESULT',seq=seq,latency_ms=int(elapsed*1000),cost_status='SETTLED',**info)
@@ -169,7 +180,20 @@ class Stage:
     def generation(self,reply,info,receipt,bound):
         data = decode(reply)
         try:
-            data = envelope(reply,self.model,data)
+            if reply.status!=200 or data.get('error') is not None:
+                # Preserve attributable final usage on failed responses, too.
+                if data.get('status')!='failed' or data.get('usage') is None:
+                    envelope(reply,self.model,data)
+            identity = billing_identity(reply,data,self.model)
+            info_cfg = data.get('reasoning')
+            options = data.get('prompt_cache_options')
+            check(options is None or (type(options) is dict and
+                  not options.keys()-{'mode','ttl','comparison_response_id'} and
+                  options.get('mode','implicit')=='implicit' and options.get('ttl','30m')=='30m'
+                  and options.get('comparison_response_id') is None),'INCOMPATIBLE')
+            check(type(info_cfg) is dict and info_cfg.get('mode','standard')=='standard'
+                  and not info_cfg.get('experimental')
+                  and data.get('prompt_cache_retention') in (None,'30m'),'INCOMPATIBLE')
         except Stop as exc:
             if str(exc)=='MODEL_REVISION_UNVERIFIED':
                 # Never persist an arbitrary provider string. Only a date snapshot is displayable.
@@ -178,18 +202,29 @@ class Stage:
                 if re.fullmatch(re.escape(self.model)+r'-[0-9]{4}-[0-9]{2}-[0-9]{2}',returned):
                     info['returned_model'] = returned
             raise
-        identity = identify(self.model,data['model'])
         snapshot = identity['verified_snapshot_id']
         info.update(returned_model=data['model'],approved_snapshot=snapshot,
                     revision='APPROVED_SNAPSHOT' if snapshot else 'EXACT_ALIAS',
                     response_id=digest(data['id']))
+        state = data.get('status')
+        details = data.get('incomplete_details')
+        why = details.get('reason') if type(details) is dict else None
+        info.update(service_tier='default',
+                    response_status=state if state in ('completed','incomplete','failed') else 'UNKNOWN',
+                    incomplete_reason=why if why in ('max_output_tokens','content_filter') else None)
+        # Hosted tool items may incur additional fees outside text-token usage.
+        items = data.get('output')
+        check(type(items) is list and all(type(item) is dict and item.get('type') in
+              ('message','reasoning','function_call') for item in items),'UNSUPPORTED_ITEM')
         u = Usage.parse(data.get('usage'))
         charge = u.cost(self.model)
         difference = u.inputs-receipt['verified_input_tokens']
         info.update(usage=asdict(u),billed_input_tokens=u.inputs,input_difference=difference,
                     actual_usage_cost=charge,settlement_difference=charge-bound['maximum'])
         check(not difference,'COUNT_DIFFERENCE')
+        check(not u.write12, 'CACHE_POLICY')
         check(u.outputs<=self.grant.output_limit and charge<=bound['maximum'],'OVER_LIMIT')
+        envelope(reply,self.model,data)
         if self.grant.operation=='IDENTIFY':
             check(data.get('status')=='completed' and not data.get('incomplete_details'),'INCOMPLETE')
             return (None,None),charge
