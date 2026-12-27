@@ -1,0 +1,2 @@
+# Used directly as a private, hash-checked Python zip import. No pip bootstrap.
+tzdata==2025.2 --hash=sha256:1a403fada01ff9221ca8044d701868fa132215d84beb92242d9acd2147f667a8

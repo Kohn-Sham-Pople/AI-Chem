@@ -8,6 +8,7 @@ from ai_chem_input.early_integration.budget import Block
 from ai_chem_input.early_integration.session import Stop as AccessDenied
 from ai_chem_input.provenance import canonical
 from . import Stop, check
+from .provider import identify, provider_error
 from .profiles import OUTPUT, profile, prices, validate
 from .transport import ENVELOPE, Reply
 
@@ -27,7 +28,7 @@ def _id(value):
     return value
 
 
-def envelope(reply, model):
+def decode(reply):
     check(type(reply) is Reply and type(reply.status) is int and type(reply.raw) is bytes, 'TRANSPORT')
     check(len(reply.raw) <= ENVELOPE, 'SIZE')
     check(reply.raw or reply.status != 200, 'EMPTY')
@@ -35,18 +36,31 @@ def envelope(reply, model):
         data = loads(reply.raw.decode('utf8')) if reply.raw else {}
     except Exception:
         if reply.status == 200:
-            raise Stop('PROTOCOL') from None
+            raise Stop('BAD_JSON') from None
         data = {}
     check(type(data) is dict, 'PROTOCOL')
-    if reply.status != 200 or data.get('error') is not None:
-        error = data.get('error')
-        if type(error) is dict and error.get('code') in ('insufficient_quota','billing_hard_limit_reached'):
-            raise Stop('QUOTA')
-        raise Stop({401:'AUTH', 403:'AUTH', 429:'RATE_LIMIT'}.get(
-            reply.status, 'PROVIDER' if reply.status >= 500 else 'HTTP'))
+    return data
+
+
+def billing_identity(reply, data, model):
+    # Failed responses may still provide billable usage. Bind that evidence
+    # before independently deciding if the response can drive a tool.
     _id(reply.request_id)
     _id(data.get('id'))
-    check(data.get('object') == 'response' and data.get('model') == model, 'MODEL_MISMATCH')
+    check(data.get('object') == 'response', 'PROTOCOL')
+    identity = identify(model, data.get('model'))
+    check(data.get('service_tier') == 'default' and not data.get('tool_usage')
+          and data.get('modalities', ['text']) == ['text']
+          and data.get('prompt_cache_retention') in (None,'30m','12h'), 'INCOMPATIBLE')
+    return identity
+
+
+def envelope(reply, model, data=None):
+    if data is None:
+        data = decode(reply)
+    if reply.status != 200 or data.get('error') is not None:
+        raise Stop(provider_error(reply.status, data.get('error')))
+    billing_identity(reply,data,model)
     check(data.get('service_tier') == 'default' and not data.get('tool_usage')
           and data.get('store', False) is False and data.get('background', False) is False
           and data.get('parallel_tool_calls', False) is False and not data.get('previous_response_id')

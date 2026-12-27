@@ -5,6 +5,8 @@ from math import ceil
 from statistics import mean, median
 import csv
 import json
+import io
+from .security import write_new
 
 from ai_chem_input.early_integration import cases
 from . import check
@@ -108,11 +110,17 @@ def export(rows, root):
     # Exclusive output. A failed export cannot replace an earlier report.
     data = aggregate(rows)
     check(rows, 'EMPTY')
-    with (root/'fixture-report.json').open('x',encoding='utf8') as out:
-        json.dump(dict(data, fixtures=rows), out, ensure_ascii=False, allow_nan=False)
-    with (root/'fixture-report.csv').open('x',encoding='utf-8-sig',newline='') as out:
-        writer = csv.DictWriter(out, fieldnames=sorted(rows[0]))
-        writer.writeheader()
-        for row in rows:
-            writer.writerow({k:json.dumps(v,ensure_ascii=False) if isinstance(v,(list,dict))
-                             else v for k,v in row.items()})
+    for name, raw in artifacts(rows, data).items():
+        write_new(root/name, raw)
+
+
+def artifacts(rows, data=None):
+    report = aggregate(rows) if data is None else data
+    raw = json.dumps(dict(report, fixtures=rows), ensure_ascii=False, allow_nan=False)
+    out = io.StringIO(newline='')
+    writer = csv.DictWriter(out, fieldnames=sorted(rows[0]))
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({k:json.dumps(v,ensure_ascii=False) if isinstance(v,(list,dict))
+                         else v for k,v in row.items()})
+    return {'fixture-report.json':raw.encode('utf8'), 'fixture-report.csv':out.getvalue().encode('utf-8-sig')}

@@ -25,7 +25,11 @@ def _live_credential():
 def _https():
     secret = _live_credential()
     import http.client
-    return http.client.HTTPSConnection, lambda: secret
+    import ssl
+    from functools import partial
+    context = ssl.create_default_context()
+    check(context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED, 'TLS')
+    return partial(http.client.HTTPSConnection, context=context), lambda: secret
 
 
 def log_headers():
@@ -33,7 +37,8 @@ def log_headers():
 
 
 def _post(body, credential, connect, remaining):
-    """One fresh http.client connection. Only fake factories can run in C2-A."""
+    """One fresh http.client connection. Only fake factories can run in B1."""
+    check((HOST,PATH)==('api.openai.com','/v1/responses'), 'ENDPOINT')
     client = connect(HOST, timeout=remaining())
     try:
         client.set_debuglevel(0)
@@ -46,7 +51,11 @@ def _post(body, credential, connect, remaining):
         length = response.getheader('Content-Length')
         if length is not None:
             check(length.isdecimal() and int(length) <= ENVELOPE, 'SIZE')
-        data = response.read(ENVELOPE+1)
+        from http.client import IncompleteRead
+        try:
+            data = response.read(ENVELOPE+1)
+        except IncompleteRead:
+            raise Stop('DISCONNECT') from None
         check(len(data) <= ENVELOPE, 'SIZE')
         check(length is None or len(data) == int(length), 'DISCONNECT')
         return Reply(response.status, data, response.getheader('x-request-id', ''))
@@ -54,7 +63,7 @@ def _post(body, credential, connect, remaining):
         client.close()
 
 
-def _worker(shared, body, seconds, factory):
+def _worker(body, seconds, factory):
     end = time.monotonic()+seconds
 
     def remaining():
@@ -70,50 +79,93 @@ def _worker(shared, body, seconds, factory):
         data = meta+b'\n'+reply.raw
     except TimeoutError:
         data = b'TIMEOUT'
+    except OSError:
+        data = b'CONNECTION'
     except Stop as exc:
         data = str(exc).encode() if str(exc) in ('SIZE','DISCONNECT','API_DISABLED','TIMEOUT') else b'TRANSPORT'
     except BaseException:
         data = b'TRANSPORT'
-    shared[4:4+len(data)] = data
-    shared[:4] = len(data).to_bytes(4, 'big')
+    return data
+
+
+# A fresh interpreter instead of inheriting the parent's environment, cwd,
+# stdio or open descriptors via multiprocessing.spawn. The only supported
+# injection is a trusted test factory, never selected by a provider or CLI.
+_WORKER = """
+import sys,json,importlib,functools
+roots,module,name,args,seconds=json.loads(sys.stdin.buffer.readline())
+sys.path[:0]=roots
+from ai_chem_agent.transport import _worker
+factory=functools.partial(getattr(importlib.import_module(module),name),*args)
+data=_worker(sys.stdin.buffer.read(),seconds,factory)
+sys.stdout.buffer.write(data)
+"""
+
+
+def _launch(factory, seconds):
+    import functools
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+    import sysconfig
+    fn, args = factory, ()
+    if isinstance(factory, functools.partial):
+        check(not factory.keywords, 'FACTORY')
+        fn, args = factory.func, factory.args
+    base = Path(__file__).resolve().parents[2]
+    module = sys.modules[fn.__module__]
+    location = Path(module.__file__).resolve().parent
+    check(location == base/'tests'/'agent_host' and fn.__module__.isidentifier()
+          and getattr(module, fn.__name__, None) is fn, 'FACTORY')
+    roots = [str(base/'agent_host'), str(base/'src'), str(location), sysconfig.get_path('purelib')]
+    info = json.dumps([roots,fn.__module__,fn.__name__,args,seconds]).encode()+b'\n'
+    env = {'SystemRoot':os.environ['SystemRoot']} if os.name == 'nt' else {}
+    return info, subprocess.Popen([sys.executable,'-I','-S','-B','-c',_WORKER],
+        env=env, cwd=base, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, close_fds=True)
 
 
 class IsolatedHTTP:
-    """No pool, redirects, proxy lookup, SDK or retries. Kill a blocked DNS/read/write worker."""
+    """Single-flight fake HTTP. Deadline covers process startup and blocked pipe I/O."""
     def __init__(self, factory=_https):
         self.factory = factory
         self.outstanding = None
 
     def send(self, body, seconds, cancelled):
+        from concurrent.futures import ThreadPoolExecutor
         check(self.factory is not _https, 'API_DISABLED')
+        check(type(body) is bytes and len(body)<=ENVELOPE, 'SIZE')
         check(self.outstanding is None and 0 < seconds <= 30, 'TIMEOUT')
         check(not cancelled(), 'CANCELLED')
-        import multiprocessing
         end = time.monotonic()+seconds
-        ctx = multiprocessing.get_context('spawn')
-        shared = ctx.RawArray('B', ENVELOPE+2048)
-        worker = ctx.Process(target=_worker, args=(shared, body, seconds, self.factory))
-        worker.start()
-        self.outstanding = worker
-        try:
-            while worker.is_alive():
-                check(not cancelled(), 'CANCELLED')
-                left = end-time.monotonic()
-                check(left > 0, 'TIMEOUT')
-                worker.join(min(left, 0.025))
-            check(not cancelled(), 'CANCELLED')
-            check(time.monotonic() < end, 'TIMEOUT')
-            length = int.from_bytes(bytes(shared[:4]), 'big')
-            check(worker.exitcode == 0 and 0 < length <= len(shared)-4, 'TRANSPORT')
-            raw = bytes(shared[4:4+length])
-            if b'\n' not in raw:
-                raise Stop(raw.decode('ascii'))
-            meta, data = raw.split(b'\n', 1)
-            status, request_id = json.loads(meta)
-            return Reply(status, data, request_id)
-        finally:
-            if worker.is_alive():
-                worker.kill()
-            worker.join()
-            worker.close()
-            self.outstanding = None
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            info,worker = _launch(self.factory,seconds)
+            self.outstanding = worker
+            try:
+                with worker:
+                    try:
+                        result = pool.submit(worker.communicate, info+body)
+                        while not result.done():
+                            check(not cancelled(), 'CANCELLED')
+                            left = end-time.monotonic()
+                            check(left > 0, 'TIMEOUT')
+                            time.sleep(min(left,0.01))
+                        check(not cancelled(), 'CANCELLED')
+                        check(time.monotonic()<end, 'TIMEOUT')
+                        raw,_ = result.result()
+                        check(worker.returncode==0 and 0<len(raw)<=ENVELOPE+1025, 'TRANSPORT')
+                    finally:
+                        if worker.poll() is None:
+                            worker.kill()
+                        worker.wait()
+                        pool.shutdown(wait=True)
+            finally:
+                self.outstanding = None
+        if b'\n' not in raw:
+            check(raw in (b'SIZE', b'DISCONNECT', b'API_DISABLED', b'TIMEOUT',
+                          b'CONNECTION', b'TRANSPORT'), 'TRANSPORT')
+            raise Stop(raw.decode('ascii'))
+        meta, data = raw.split(b'\n',1)
+        status, request_id = json.loads(meta)
+        return Reply(status,data,request_id)

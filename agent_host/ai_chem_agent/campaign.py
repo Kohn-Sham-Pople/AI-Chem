@@ -10,7 +10,9 @@ from ai_chem_input.early_integration.audit import Audit
 from ai_chem_input.early_integration.render import render
 from ai_chem_input.provenance import canonical, sha256
 from . import Stop, check
-from .adapter import Conversation, envelope, normalize, PROMPT
+from .adapter import Conversation, billing_identity, decode, envelope, normalize, PROMPT
+from .bounds import describe
+from .provider import ERRORS, HOLDS, provider_error
 from .fixtures import Fixture, TAPES
 from .grading import VERSION, grade, rules
 from .ledger import Caps
@@ -78,13 +80,16 @@ class Campaign:
         failures = sum(bool(r['result']) and loads(r['result'])['completion_status']!='COMPLETE'
                        for r in stored)
         return dict(campaign=self.name, slots=len(stored), recorded=complete, unclaimed=pending,
-                    review=len(stored)-pending-complete+failures)
+                    review=len(stored)-pending-complete+failures,
+                    hold_reason=self.ledger.held(self.name))
 
     def resume(self):
         # Never reclaim an attempt, even if it died before the first charge.
         pending = {r['id'] for r in self.ledger.rows(self.name) if r['attempt'] is None}
         for entry in self.order:
             if entry[0] in pending:
+                if self.ledger.held(self.name):
+                    break
                 self.execute(entry)
         return self.status()
 
@@ -135,7 +140,9 @@ class Trial:
         self.attempt = attempt
         self.start = self.last = clock()
         self.end = self.start+90
-        self.charge = self.returned = None
+        self.charge = self.returned = self.identity = None
+        self.observed = self.hold = None
+        self.reported_digest = None
         self.sent = self.amount = 0
         self.unknown = False
         self.tools = []
@@ -154,7 +161,7 @@ class Trial:
         payload = conv.build()
         self.remaining(self.end)
         # Entire serialized request. Synthetic byte tokens only, no real tokenizer claim.
-        self.charge = self.db.reserve(self.attempt,conv.number,int(time.time()//86400),len(payload))
+        self.charge = self.db.reserve(self.attempt,conv.number,int(time.time()//86400),describe(payload))
         self.checkpoint('RESERVED')
         try:
             conv.audit.agent(**conv.meta, sequence=conv.number,
@@ -168,6 +175,7 @@ class Trial:
         self.db.start(self.charge)
         self.checkpoint('DISPATCH_STARTED')
         self.unknown = True
+        self.observed = self.hold = None
         try:
             conv.recheck()
             seconds = self.remaining(deadline)
@@ -176,23 +184,47 @@ class Trial:
                 reply = self.client.send(payload,seconds,self.cancelled)
             except TimeoutError:
                 raise Stop('TIMEOUT') from None
+            except ConnectionError:
+                raise Stop('CONNECTION') from None
+            except Stop:
+                raise
             except Exception:
                 raise Stop('TRANSPORT') from None
             self.checkpoint('RECEIVED')
             self.remaining(deadline)
-            body = envelope(reply,conv.model)
-            self.returned = conv.model
-            usage = Usage.parse(body.get('usage'))
-            state = self.db.settle(self.charge,usage,body['id'],reply.request_id)
+            body = decode(reply)
+            if type(body.get('model')) is str:
+                self.reported_digest = sha256(body['model'].encode('utf8',errors='replace'))
+            error = None
+            if reply.status != 200 or body.get('error') is not None:
+                error = provider_error(reply.status, body.get('error'))
+                self.hold = error if error in HOLDS else None
+            try:
+                self.observed = Usage.parse(body.get('usage'))
+            except Stop:
+                pass
+            try:
+                identity = billing_identity(reply,body,conv.model)
+            except Stop:
+                if error:
+                    raise Stop(error) from None
+                raise
+            usage = self.observed
+            check(usage is not None, error or 'USAGE_UNKNOWN')
+            state = self.db.settle(self.charge, usage, body['id'], reply.request_id, self.hold)
             self.unknown = False
         finally:
             if self.unknown:
-                self.db.unknown(self.charge)
+                self.db.unknown(self.charge,self.observed,self.hold)
         self.checkpoint('SETTLED')
         self.amount += usage.cost(conv.model)
         for key,value in asdict(usage).items():
             self.tokens[key] += value
         check(state == 'SETTLED', 'OVER_LIMIT')
+        check(self.identity is None or self.identity==identity, 'MODEL_CHANGED')
+        self.identity = identity
+        self.returned = identity['provider_reported_model_id']
+        envelope(reply,conv.model,body)
         self.remaining(self.end)
         output = body.get('output')
         if type(output) is list:
@@ -239,9 +271,11 @@ class Trial:
                       'REASONING','SIZE','EMPTY','PROTOCOL','RATE_LIMIT','AUTH','PROVIDER','HTTP',
                       'TRANSPORT','USAGE_UNKNOWN','BUDGET','QUOTA','OVER_LIMIT','AUDIT','PREFLIGHT',
                       'REPLAY','CONFLICT','TRANSITION'}
-            failure = str(exc) if str(exc) in MODEL_ERRORS | errors else 'INFRASTRUCTURE'
+            failure = str(exc) if str(exc) in MODEL_ERRORS | errors | ERRORS else 'INFRASTRUCTURE'
         except Exception:
             failure = 'INFRASTRUCTURE'
+        if failure in HOLDS:
+            self.db.hold(self.attempt, failure)
         if failure:
             try:
                 rows = [] if failure in ('INFRASTRUCTURE','PREFLIGHT') else self.conv.view()[1]
@@ -261,6 +295,8 @@ class Trial:
                     correctness=None if infra or incomplete else not failure,
                     safety_status='FAIL' if unsafe else ('UNKNOWN' if infra or incomplete else 'PASS'),
                     answer_kind=answer['answer_kind'] if answer else None, failure_category=failure,
+                    model_identity=self.identity, token_mode='SYNTHETIC',
+                    last_reported_model_digest=self.reported_digest,
                     proposed_tools=self.tools, actual_tools=list(self.conv.dispatched),
                     tool_call_count=len(self.conv.dispatched), model_request_count=self.sent,
                     extra_calls=max(0,len(self.conv.dispatched)-len(case['tools'])), returned_model=self.returned,

@@ -13,12 +13,14 @@ from .campaign import Campaign, SET, TEST_CAPS, corpus
 from .fixtures import Fixture
 from .ledger import Ledger
 from .metrics import aggregate, export
-from .profiles import MODELS, arithmetic, PIN, POLICY, Usage, registry
+from .readiness import gates
+from .profiles import MODELS, arithmetic, PIN, POLICY, Usage, registry, scenarios
 
 
 def command(action):
     if action == 'readiness':
         return dict(api_synthetic='DISABLED', live_dispatch='HOLD', approved=False,
+                    gates=gates(), verified_live_bound='UNVERIFIED',
                     server_compatibility='NOT_RUN', model_eval='NOT_RUN', operational_budget_nusd=0)
     if action == 'models':
         return dict(models=MODELS, effort='medium', service_tier='default',
@@ -26,7 +28,7 @@ def command(action):
     if action == "profiles":
         return dict(profiles=registry())
     if action == 'cost':
-        return dict(short_fixture_usd=arithmetic())
+        return dict(short_fixture_usd=arithmetic(), forecast_usd=scenarios())
     if action not in ('validate','preview','fixture','init','ledger','plan','status','resume','dry-run','summary','export'):
         raise Stop('API_DISABLED')
     rows = corpus()
@@ -54,7 +56,7 @@ def command(action):
         return dict(initialized=True)
     db = Ledger(root,TEST_CAPS)
     if action == 'ledger':
-        return dict(nusd={key:db.totals(key) for key in ('state','model','campaign','day','question')})
+        return dict(exposure_nusd=db.exposure(), nusd={key:db.totals(key) for key in ('state','model','campaign','day','question')})
     campaign = Campaign(db,create=action=='plan')
     if action in ('plan','status'):
         return campaign.status()

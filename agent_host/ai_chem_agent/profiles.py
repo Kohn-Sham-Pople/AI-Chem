@@ -6,7 +6,7 @@ from ai_chem_input.provenance import canonical, sha256
 from . import check
 
 DOCS = 'https://developers.openai.com/api/docs/'
-POLICY = 'ei-c2-a-1'
+POLICY = 'ei-c2-b1-1'
 PRICE_VERSION = 'standard-ref-2026-12-27'
 SHORT = 272000
 INPUT = 512000   # shared offline policy limits, not advertised API limits
@@ -118,3 +118,15 @@ def arithmetic():
     costs = [96*Usage(20000, 2000).cost(m) for m in MODELS]
     check(tuple(costs) == expected and sum(costs) == 31968000000, 'ARITHMETIC')
     return {k: format(Decimal(x)/NANO, '.3f') for k,x in zip((*MODELS, 'total'), costs+[sum(costs)])}
+
+
+def scenarios():
+    result = {}
+    for half_units in (1, 2, 4, 6):
+        usage = Usage(10000*half_units, 1000*half_units)
+        values = {m:96*usage.cost(m) for m in MODELS}
+        values['total'] = sum(values.values())
+        result[str(Decimal(half_units)/2)] = {
+            k:format(Decimal(n)/NANO, '.3f') for k,n in values.items()}
+    check(result['1'] == arithmetic(), 'ARITHMETIC')
+    return result

@@ -1,0 +1,229 @@
+"""Run with python -I -S -B -X utf8. No cwd imports, profile scripts or account probes."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import stat
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+BASE = '7c59798e4fa96396f17c994c20b1989a9625f409'
+WIN = os.name == 'nt'
+MARKER = b'AI-Chem EI-C2-B1 private offline runtime\n'
+
+
+def source(expected):
+    def git(*args):
+        return subprocess.check_output(['git','--no-optional-locks','-c','core.fsmonitor=false',
+                                        '-C',str(REPO),*args], stderr=subprocess.DEVNULL,
+                                       timeout=25).decode('utf8').strip()
+    head = git('rev-parse','HEAD')
+    if (not re.fullmatch('[a-f0-9]{40}',head) or head==BASE or (expected and head!=expected)
+            or git('status','--porcelain','--untracked-files=all')):
+        raise ValueError
+    git('merge-base','--is-ancestor',BASE,head)
+    version = git('--version')
+    if not re.fullmatch(r'git version [\w.+-]+',version):
+        raise ValueError
+    return head, version.split()[-1]
+
+
+def confined(root):
+    from ai_chem_agent import check
+    from ai_chem_agent.security import check_windows_path, windows_location
+    check(root.is_absolute() and '..' not in root.parts and REPO!=root
+          and REPO not in root.parents and root not in REPO.parents, 'RUNTIME_LOCATION')
+    if WIN:
+        check_windows_path(root)
+        local = Path(os.environ['LOCALAPPDATA'])
+        check(local in root.parents, 'LOCAL_ONLY')
+        windows_location(root.parent)
+        check(sys.getwindowsversion().build >= 22000 and
+              (3,12,8) <= sys.version_info[:3] < (3,13,0), 'WINDOWS_TARGET')
+    check(root.parent.resolve(strict=True)==root.parent, 'RUNTIME_LOCATION')
+
+
+def tree(path):
+    from ai_chem_agent.security import verify
+    verify(path, directory=True)
+    for item in path.iterdir():
+        if stat.S_ISDIR(item.lstat().st_mode):
+            tree(item)
+        else:
+            verify(item)
+
+
+def runtime(root, create):
+    from ai_chem_agent import check
+    from ai_chem_agent.security import create_private, verify, write_new
+    marker = root/'runtime.id'
+    if create and not os.path.lexists(root):
+        create_private(root)
+        write_new(marker,MARKER)
+    verify(root,directory=True,root=True)
+    verify(marker)
+    check(marker.read_bytes()==MARKER, 'RUNTIME_CONFLICT')
+    tree(root)
+    for name in ('offline','reports','temp'):
+        folder = root/name
+        if create and not folder.exists():
+            create_private(folder)
+        verify(folder,directory=True,root=True)
+
+
+def windows_setup(args, root):
+    from ai_chem_agent import check
+    from ai_chem_agent.security import create_private, verify, write_new
+    from prepare import activate, provision, WHEEL
+    from ai_chem_input.provenance import sha256
+    env = root/'venv'
+    exe = env/'Scripts'/'python.exe'
+    seal = root/'venv.sha256'
+    if args.action=='Initialize':
+        provision(root,args.wheel,args.download)
+        if not env.exists():
+            import venv
+            create_private(env)
+            # No pip, activation or site packages. No .pth files are evaluated.
+            venv.EnvBuilder(with_pip=False,symlinks=False).create(env)
+            tree(env)
+            write_new(seal,sha256(exe.read_bytes()+(env/'pyvenv.cfg').read_bytes()).encode())
+    elif (root/WHEEL).exists():
+        activate(root)
+    if env.exists():
+        verify(env,directory=True,root=True)
+        verify(seal)
+        check(seal.read_bytes()==sha256(exe.read_bytes()+(env/'pyvenv.cfg').read_bytes()).encode(),
+              'VENV_CHANGED')
+    if args.action!='Test':
+        check(exe.exists(), 'VENV_REQUIRED')
+        if not os.path.samefile(sys.executable,exe):
+            # Re-enter through the verified isolated interpreter. Never forward setup flags.
+            check(not args.child, 'VENV')
+            command = [str(exe),'-I','-S','-B','-X','utf8',str(HERE/'agent.py'),args.action,
+                       '--runtime',str(root),'--child','--expected',args.expected]
+            env_vars = {k:os.environ[k] for k in ('SystemRoot','LOCALAPPDATA','PATH')}
+            env_vars.update(TEMP=str(root/'temp'),TMP=str(root/'temp'))
+            raise SystemExit(subprocess.call(command,cwd=REPO,env=env_vars,close_fds=True))
+    return env.exists()
+
+
+def main(args, out):
+    from ai_chem_agent import check
+    from ai_chem_agent.readiness import (gates, local_checks, zone_ready, documents, publish,
+                                          metadata, validation, observe_offline)
+    from ai_chem_agent.campaign import Campaign, TEST_CAPS
+    from ai_chem_agent.ledger import Ledger
+    states = gates()
+    out['gates'] = states
+    states['SOURCE_INTEGRITY']='FAIL'
+    head, git_version = source(args.expected)
+    args.expected = head
+    states['SOURCE_INTEGRITY']='PASS'
+    root = Path(args.runtime)
+    check(args.action=='Initialize' or not (args.wheel or args.download), 'MODE')
+    if WIN:
+        states['WINDOWS_BOOTSTRAP']='FAIL'
+    confined(root)
+    exists = os.path.lexists(root)
+    out.update(runtime_exists=exists, platform=sys.platform, python=sys.version.split()[0],
+               sqlite=sqlite3.sqlite_version, git=git_version, commit=head, venv=False)
+    if WIN:
+        from ai_chem_agent.winacl import current
+        check(current(), 'ACL_TOKEN')
+        out['acl_api']='AVAILABLE'
+    else:
+        out['acl_api']='NOT_APPLICABLE'
+        check(not args.download and not args.wheel,'WINDOWS_SETUP_ONLY')
+    if exists or args.action!='Test':
+        if WIN:
+            states['WINDOWS_NATIVE_ACL']='FAIL'
+        runtime(root,args.action=='Initialize')
+        out['runtime_exists']=True
+        if WIN:
+            states['WINDOWS_NATIVE_ACL']='PASS'
+            out['venv']=windows_setup(args,root)
+    from importlib.util import find_spec
+    out.update(zoneinfo=zone_ready(), tzdata=find_spec('tzdata') is not None)
+    if args.action=='Test' and not exists:
+        from ai_chem_agent.campaign import corpus
+        states['CONTRACT_INTEGRITY']='FAIL'
+        corpus()
+        states['CONTRACT_INTEGRITY']='PASS'
+        if WIN:
+            states['WINDOWS_BOOTSTRAP']='NOT_RUN'
+        return
+    check(out['zoneinfo'] and (not WIN or out['tzdata']), 'TIMEZONE')
+    local_checks(states)
+    folder = root/'offline'/'ei-c2a-private'
+    create = args.action=='Initialize'
+    if create:
+        db = Ledger(folder,TEST_CAPS) if folder.exists() else Ledger.create(folder,TEST_CAPS)
+        Campaign(db,create=True)
+    states['PERSISTENT_LEDGER']='FAIL'
+    db = Ledger(folder,TEST_CAPS)
+    run = Campaign(db)
+    out.update(ledger=run.status())
+    states['PERSISTENT_LEDGER']='PASS'
+    if WIN:
+        states['WINDOWS_BOOTSTRAP']='PASS'
+    if args.action in ('Test','Initialize'):
+        return
+    execute = args.action=='Validate'
+    if not execute and out['ledger']['recorded']==0 and out['ledger']['review']==0:
+        out['offline_validation']='NOT_RUN'
+        return
+    if WIN:
+        states['WINDOWS_OFFLINE_CAMPAIGN']='FAIL'
+    out['offline_validation']='FAIL'
+    with observe_offline(folder):
+        rows, summary = validation(folder,states,execute)
+    out['ledger']=run.status()
+    check(source(head)==(head,git_version), 'SOURCE_CHANGED')
+    runtime(root,False)
+    verified = states.copy()
+    if WIN:
+        verified['WINDOWS_OFFLINE_CAMPAIGN']='PASS'
+    meta = metadata(head,git_version,verified,summary)
+    meta.update(venv=out['venv'], zoneinfo=out['zoneinfo'], tzdata=out['tzdata'])
+    publish(root/'reports',documents(rows,meta),execute)
+    runtime(root,False)
+    out.update(gates=verified,campaign=summary,offline_validation='PASS')
+
+
+if __name__=='__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('action',choices=['Test','Initialize','Validate','Readiness'])
+    parser.add_argument('--runtime',required=True)
+    parser.add_argument('--expected')
+    parser.add_argument('--child',action='store_true')
+    options=parser.add_mutually_exclusive_group()
+    options.add_argument('--download',action='store_true')
+    options.add_argument('--wheel')
+    args = parser.parse_args()
+    out = dict(action=args.action, actual_api_requests=0, actual_cost_usd=0,
+               api_synthetic='DISABLED', live_dispatch='HOLD', operational_budget_nusd=0,
+               live_api_approval=False, model_eval='NOT_RUN', verified_live_bound='UNVERIFIED')
+    code = 0
+    try:
+        if not (sys.flags.isolated and sys.flags.no_site and sys.flags.dont_write_bytecode):
+            raise ValueError
+        sys.path[:0]=[str(HERE),str(REPO/'agent_host'),str(REPO/'src')]
+        main(args,out)
+        out['summary'] = ('오프라인 검증 통과.' if out.get('offline_validation')=='PASS'
+                          else '사전 점검 또는 초기화 완료. 검증 결과를 확인하세요.')
+        out['summary'] += ' 실제 API와 제출은 차단 상태입니다.'
+    except KeyboardInterrupt:
+        out.update(error='INTERRUPTED',summary='중단됨. 원장을 보존하고 상태를 확인하세요.')
+        code = 130
+    except Exception as exc:
+        from ai_chem_agent import Stop
+        error = str(exc) if isinstance(exc,Stop) and re.fullmatch('[A-Z_]{1,48}',str(exc)) else 'CHECK_FAILED'
+        out.update(error=error,summary='검사 실패. 재전송하지 말고 차단 항목을 확인하세요.')
+        code = 4
+    print(json.dumps(out,ensure_ascii=WIN,sort_keys=True))
+    sys.exit(code)
