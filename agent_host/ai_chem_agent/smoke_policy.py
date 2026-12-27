@@ -10,7 +10,7 @@ from .bounds import Ceiling
 from .profiles import MODELS, PRICE_VERSION, PIN, Usage, INPUT, OUTPUT, maximum, prices, profile, validate
 from .transport import COUNT, HOST, PATH
 
-VERSION = 'ei-c2-b3-c1-1'
+VERSION = 'ei-c2-b4-a-1'
 # SHA-256 of the four reviewed B2.1 rows, including canonical and wire digests.
 COUNT_MATRIX = '1cecb60b5750206436d936ea8f7aaeb2be35fb51226ccc118b4aa1f1cc8cdbb4'
 COUNT_URL = 'https://api.openai.com/v1/responses/input_tokens'
@@ -221,7 +221,7 @@ class Grant:
                 for row in rows:
                     generation_ceiling(row,1,False,now)
             check(type(self) is CountGrant or type(self) is S2Grant or self.operation in LIVE_OPERATIONS,'LIVE_DISABLED')
-        if type(self) is S2Grant:
+        if type(self) in (S2Grant,RiskFixture):
             self.check_release(context,now,simulated,rows)
         return rows
 
@@ -357,7 +357,7 @@ class S2Grant(Grant):
         check(self.tariffs_digest==digest([asdict(r) for r in rows]),'PRICE_EVIDENCE')
         if simulated:
             check(self.account_review=='FIXTURE','OFFLINE_ONLY')
-            caps = [2048]*4  # Replica's first-turn contract, never used for a real request.
+            caps = [8192 if type(self) is RiskFixture else 2048]*4  # Replica's first-turn contract, never used for a real request.
         else:
             terms = s2_terms(rows,now)
             check(self.account_review==digest(asdict(terms)) and
@@ -370,3 +370,42 @@ class S2Grant(Grant):
         costs = [generation_reserve(m,c,1024,simulated) for m,c in zip(MODELS,caps)]
         check(all(v<=min(self.request_limit,m) for v,m in zip(costs,self.model_limits))
               and sum(costs)<=min(self.stage_limit,self.total_limit,self.daily_limit),'BUDGET')
+
+
+RISK_LANES = ('risk-offline', 'overspend-offline')
+
+
+@dataclass(frozen=True)
+class RiskFixture(S2Grant):
+    """Simulation only. Neither live decoder nor WindowsChannel accepts this type."""
+    lane: str
+    decision_digest: str
+    run_digest: str
+    prior_nusd: int
+    prior_daily_nusd: int
+    prior_day: int
+    prior_models: tuple
+
+    def verify(self, context, now, simulated):
+        check(simulated and self.lane in RISK_LANES and
+              self.mode=='OFFLINE_TRANSPORT' and self.duration==900 and
+              all(re.fullmatch('[0-9a-f]{64}', v) for v in (self.decision_digest,self.run_digest)),
+              'OFFLINE_ONLY')
+        rows = super().verify(context,now,simulated)
+        total = sum(maximum(m,8192,1024) for m in MODELS)
+        check(len(self.prior_models)==4 and sum(self.prior_models)==self.prior_nusd
+              and all(integer(v,0,limit-maximum(m,8192,1024))
+                      for v,limit,m in zip(self.prior_models,self.model_limits,MODELS))
+              and integer(self.prior_nusd,0,self.total_limit-total)
+              and integer(self.prior_daily_nusd,0,min(self.prior_nusd,self.daily_limit-total)),
+              'BUDGET')
+        return rows
+
+
+def reservation_basis(grant,row,measured,simulated,now):
+    ceiling = generation_ceiling(row,measured,simulated,now)
+    if type(grant) is RiskFixture:
+        check(simulated and grant.mode=='OFFLINE_TRANSPORT' and 1<=measured<=8192,
+              'OFFLINE_ONLY')
+        return 'FIXTURE_G_ESTIMATE',8192
+    return ('SYNTHETIC' if simulated else 'VERIFIED_BOUND'),ceiling

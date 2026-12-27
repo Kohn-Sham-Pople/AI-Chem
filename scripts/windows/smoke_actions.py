@@ -13,7 +13,7 @@ from ai_chem_agent.readiness import observe_offline, publish
 from ai_chem_agent.security import create_private, verify, write_new
 from ai_chem_agent.smoke import Stage
 from ai_chem_agent.smoke_policy import (Grant, CountGrant, COUNT_MATRIX, COUNT_TTL, COUNT_URL,
-                                        digest, rehearsal_grant, schedule, scope, LIVE_OPERATIONS)
+                                        digest, rehearsal_grant, schedule, scope, LIVE_OPERATIONS, RISK_LANES)
 from ai_chem_agent.smoke_report import documents, plan, reconcile
 from ai_chem_agent.smoke_secret import WindowsChannel
 from ai_chem_agent.smoke_store import Journal
@@ -25,15 +25,18 @@ WIN = os.name=='nt'
 def setup(root,head,create,out):
     context = scope(head)
     folders = [root/'state',root/'audit',root/'live',root/'reports'/'b2']
+    extra = ()
     if root.name=='AI-Chem-B3-C-1':
-        folders.append(root/'s2-offline')
+        extra = ('s2-offline',)
+    if root.name=='AI-Chem-B4-A':
+        extra = ('s2-offline',*RISK_LANES)
+    folders.extend(root/lane for lane in extra)
     for folder in folders:
         if create and not os.path.lexists(folder):
             create_private(folder)
         verify(folder,directory=True,root=True)
     lanes = ('offline','live') if WIN else ('offline',)
-    if root.name=='AI-Chem-B3-C-1':
-        lanes += ('s2-offline',)
+    lanes += extra
     installation = persistence.marker(root,context,lanes,create)
     out.update(installation=installation,scope_digest=digest(context),
                windows_persistence='NOT_RUN',persistence_status='PERSISTENCE_NOT_RUN',
@@ -116,6 +119,7 @@ def preflight(root,ctx,out,offline):
             blockers.append(name)
     grant = None
     try:
+        check(root.name!='AI-Chem-B4-A','APPROVAL_REQUIRED')
         grant = read_grant(root,ctx)
     except Stop as exc:
         blockers.append(str(exc))
@@ -305,7 +309,7 @@ def count_actions(root,args,out,ctx,offline,unchanged):
     plan = count_only.plan(ctx)
     if action=='CountOnlyPlan':
         out['count_plan'] = plan
-    if not WIN:
+    if not WIN or root.name=='AI-Chem-B4-A':
         check(not active and action not in ('CountOnlyReconcile','ExportCountReport'),
               'WINDOWS_REQUIRED')
         return

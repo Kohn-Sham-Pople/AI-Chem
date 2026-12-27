@@ -110,7 +110,8 @@ def observe_offline(directory, *, smoke=False):
     active = False
     blocked = []
     if smoke:
-        check(directory.name in ('offline','s2-offline'),'OFFLINE_ONLY')
+        from .smoke_policy import RISK_LANES
+        check(directory.name in ('offline','s2-offline',*RISK_LANES),'OFFLINE_ONLY')
     store = (directory/('b2-smoke.sqlite3' if smoke else NAME)).as_uri()+'?mode=rw'
 
     def watch(event,args):

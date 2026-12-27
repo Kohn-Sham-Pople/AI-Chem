@@ -3,7 +3,7 @@ import os
 import sys
 import time
 
-from ai_chem_agent import Stop, check, count_only, persistence, s2
+from ai_chem_agent import Stop, check, count_only, persistence, risk, s2
 from ai_chem_agent.readiness import observe_offline, publish
 from ai_chem_agent.security import verify, write_new
 from ai_chem_agent.smoke_policy import S2Grant, digest, scope
@@ -16,12 +16,14 @@ from smoke_actions import load_grant
 
 WIN = os.name=='nt'
 ROOT = 'AI-Chem-B3-C-1'
+B4 = 'AI-Chem-B4-A'
+C1 = '45a7bde09ed963610c913ec351476ebc013f8eab'
 BASE = 'd58e5f0d08de72a23d8676c6f7898421ae78714d'
 
 
 def history(root):
-    """Read both installed releases in place. Never open or copy an old approval."""
-    check(root.name==ROOT,'VERSIONED_ROOT')
+    """Read predecessor installations in place. Never open or copy an old approval."""
+    check(root.name in (ROOT,B4),'VERSIONED_ROOT')
     a,c = root.with_name('AI-Chem-B3-A'),root.with_name('AI-Chem-B3-C')
     for old in (a,c):
         persistence.native_locations(old)
@@ -34,8 +36,28 @@ def history(root):
     check(receipts[0]=='PASS','PRIOR_RECEIPTS')
     dry,live = [reconcile(Journal(c/k,ctx,readonly=True)) for k in ('offline','live')]
     check(dry['full_replay'] and dry['disposition']=='COMPLETE' and not live['steps'],'PRIOR_INCOMPLETE')
-    return dict(s1=s1,release=BASE,evidence_digest=digest(
-        [s1,marker,receipts,dry['audit_tip'],live['audit_tip']]))
+    previous = digest([s1,marker,receipts,dry['audit_tip'],live['audit_tip']])
+    if root.name==ROOT:
+        return dict(s1=s1,release=BASE,evidence_digest=previous)
+    old = root.with_name(ROOT)
+    persistence.native_locations(old)
+    seal = old/'state'/'s2-prior.json'
+    verify(seal)
+    check(seal.read_bytes()==canonical(previous),'PRIOR_CHANGED')
+    ctx = scope(C1)
+    ctx.update(policy='ei-c2-b3-c1-1',code='7947a2dcac935adefacddac8ba41cdc67e84239f8fb7a38c165332887311ce14')
+    check(digest(ctx)=='83791da304d80d60b821a35881a5d43b3acb09c503e47658559859b453ea47d2','PRIOR_RELEASE')
+    lanes = ('offline','live','s2-offline')
+    marker = persistence.marker(old,ctx,lanes,readonly=True)
+    receipts = persistence.continuity(old,marker,'PersistenceStatus')
+    dry,live,fixture = [Journal(old/k,ctx,readonly=True) for k in lanes]
+    report = s2.review(fixture)
+    check(receipts[0]=='PASS' and reconcile(dry)['full_replay'] and not live.read().steps
+          and not os.path.lexists(old/'state'/'s2-consumed')
+          and report['disposition']=='COMPLETE' and report['totals']['settled_nusd']==29836800,
+          'PRIOR_INCOMPLETE')
+    return dict(s1=s1,release=C1,evidence_digest=digest(
+        [previous,marker,receipts,dry.read().tip,live.read().tip,report['audit_tip']]))
 
 
 def operator():
@@ -71,7 +93,7 @@ def prompt(g):
 def commands(root,args,out,ctx,offline,unchanged):
     action = args.action
     active = action=='S2Run'
-    check(root.name==ROOT and args.expected==ctx['commit'] and not args.model and not args.stage
+    check(root.name in (ROOT,B4) and args.expected==ctx['commit'] and not args.model and not args.stage
           and args.lane==('live' if active else 'offline'),'EXPLICIT_SCOPE')
     installation = out['installation']
     dry = Journal(root/'s2-offline',ctx)
@@ -121,7 +143,7 @@ def commands(root,args,out,ctx,offline,unchanged):
                        offline['audit_tip'],result['audit_tip'],out.get('prior_digest')])
     path = root/'state'/'s2-approval.json'
     grant = None
-    if db and os.path.lexists(path):
+    if root.name==ROOT and db and os.path.lexists(path):
         try:
             candidate = load_grant(path,S2Grant)
             verify_local(candidate,db,installation,operator(),receipts,now)
@@ -138,6 +160,26 @@ def commands(root,args,out,ctx,offline,unchanged):
                    approval_verified=bool(grant),readiness='BLOCKED' if reasons else 'READY_FOR_CONFIRMATION',
                    budget_nusd=grant.stage_limit if grant else 0,
                    installation_receipts=out.get('windows_persistence'),live_dispatch='HOLD')
+    if root.name==B4:
+        summary['risk'] = risk.assessment(summary['plan'])
+        summary['risk']['examples'] = {}
+        for lane in risk.RISK_LANES:
+            sandbox = Journal(root/lane,ctx)
+            if action=='S2Rehearsal':
+                check(offline['full_replay'] and result['disposition']=='COMPLETE'
+                      and not (actual and actual['steps']) and not os.path.lexists(fence),
+                      'OFFLINE_REQUIRED')
+                identity = operator() if WIN else digest('fixture')
+                with observe_offline(sandbox.root,smoke=True):
+                    risk.rehearse(sandbox,installation,identity,receipts)
+            example = risk.summary(sandbox)
+            summary['risk']['examples'][lane] = example
+            if action=='S2Rehearsal' and lane==risk.RISK_LANES[0]:
+                check(example['disposition']=='COMPLETE','REVIEW_REQUIRED')
+        summary['strict_blockers'] = summary['blockers']
+        summary['blockers'] = sorted(set(reasons+summary['risk']['missing']))
+        summary['required_evidence'] = {code:risk.REMEDY[code] for code in summary['blockers']}
+        summary['readiness'] = 'BLOCKED'
     out['s2'] = summary
     if action=='ExportS2Report':
         name = 's2-'+digest(summary)[:24]+'.json'
@@ -145,7 +187,7 @@ def commands(root,args,out,ctx,offline,unchanged):
         out['export'] = name
     if not active:
         return
-    check(not reasons and grant and WIN and out['venv'] and args.host_pid,'PILOT_BLOCKED')
+    check(root.name==ROOT and not reasons and grant and WIN and out['venv'] and args.host_pid,'PILOT_BLOCKED')
     token = canonical(dict(run=grant.fingerprint,installation=installation,tip=grant.initial_tip))
 
     def confirm():

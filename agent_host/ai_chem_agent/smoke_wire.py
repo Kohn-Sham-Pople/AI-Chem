@@ -14,7 +14,7 @@ from .fixtures import Fixture
 from .grading import grade
 from .profiles import MODELS, OUTPUT
 from .provider import provider_error
-from .smoke_policy import (COUNT_MATRIX, STAGES, digest, generation_ceiling, generation_reserve, integer,
+from .smoke_policy import (COUNT_MATRIX, STAGES, digest, reservation_basis, generation_reserve, integer,
                            tariff as reviewed_tariff)
 from .transport import COUNT, PATH, ENVELOPE, Reply
 
@@ -173,8 +173,8 @@ def generation_bound(pair, receipt, grant, tariff, simulated, now=0):
               tariff.pricing_evidence==tariff_evidence.price_pin(tariff.model),'BOUND_UNVERIFIED')
     measured = receipt['verified_input_tokens']
     check(integer(measured,1,grant.input_limit),'INPUT_LIMIT')
-    ceiling = generation_ceiling(tariff,measured,simulated,now)
-    return dict(basis='SYNTHETIC' if simulated else 'VERIFIED_BOUND',receipt=digest(receipt),
+    basis,ceiling = reservation_basis(grant,tariff,measured,simulated,now)
+    return dict(basis=basis,receipt=digest(receipt),
                 input_ceiling=ceiling,output_ceiling=grant.output_limit,
                 maximum=generation_reserve(tariff.model,ceiling,grant.output_limit,simulated))
 

@@ -10,11 +10,12 @@ from ai_chem_input.provenance import canonical, sha256
 from . import check
 from .profiles import PRICE_VERSION, Usage
 from .security import verify, write_new
-from .smoke_policy import (CountGrant, RehearsalGrant, S2Grant, s2_plan, STAGES, digest, generation_ceiling,
+from .smoke_policy import (CountGrant, RehearsalGrant, RiskFixture, RISK_LANES, S2Grant, s2_plan, STAGES, digest, reservation_basis,
                            generation_reserve, integer, schedule)
 
 DDL = 'CREATE TABLE events(seq INTEGER PRIMARY KEY, body BLOB NOT NULL, seal TEXT NOT NULL)'
-APPS = {'offline':0x42424658, 'live':0x42424C56, 's2-offline':0x53324658}
+APPS = {'offline':0x42424658, 'live':0x42424C56, 's2-offline':0x53324658,
+        RISK_LANES[0]:0x42344131, RISK_LANES[1]:0x42344132}
 
 
 def day(epoch):
@@ -125,7 +126,11 @@ class History:
         checks = ((grant.total_limit,self.calls),
                   (grant.daily_limit,[r for r in self.calls if day(r['reserved_at'])==day(now)]),
                   (grant.model_limits[grant.models.index(model)],[r for r in self.calls if r['model']==model]))
-        if type(grant) is S2Grant:
+        if type(grant) is RiskFixture:
+            carry = (grant.prior_nusd, grant.prior_daily_nusd if day(now)==grant.prior_day else 0,
+                     grant.prior_models[grant.models.index(model)])
+            checks = tuple((cap-used,rows) for (cap,rows),used in zip(checks,carry))
+        if type(grant) in (S2Grant,RiskFixture):
             checks += ((grant.stage_limit,self.calls),)
         if type(grant) is RehearsalGrant:
             stage = self.steps[-1]['stage']
@@ -148,7 +153,7 @@ class Journal:
         self.readonly = readonly
         self.root, self.context = root, context
         self.app = APPS[root.name]
-        self.simulated = root.name in ('offline','s2-offline')
+        self.simulated = root.name in ('offline','s2-offline',*RISK_LANES)
         self.path = root/'b2-smoke.sqlite3'
         verify(root,directory=True,root=True)
         if create:
@@ -244,8 +249,9 @@ class Journal:
                 return prior
             if grant is not None:
                 tariffs = grant.verify(self.context,now,self.simulated)
-                if type(grant) is S2Grant:
-                    check(self.root.name==('s2-offline' if self.simulated else 'live'),'PILOT_SCOPE')
+                if type(grant) in (S2Grant,RiskFixture):
+                    lane = grant.lane if type(grant) is RiskFixture else ('s2-offline' if self.simulated else 'live')
+                    check(self.root.name==lane,'PILOT_SCOPE')
                     if not h.steps:
                         check(h.tip==grant.initial_tip,'AUDIT_CHANGED')
                     if event=='CLAIM':
@@ -254,8 +260,8 @@ class Journal:
                     elif event=='PASS':
                         check(len(h.calls)==2*len(h.steps) and not h.tools,'ORDER')
                 else:
-                    check(self.root.name!='s2-offline','PILOT_SCOPE')
-                if type(grant) in (CountGrant,RehearsalGrant,S2Grant):
+                    check(self.root.name not in ('s2-offline',*RISK_LANES),'PILOT_SCOPE')
+                if type(grant) in (CountGrant,RehearsalGrant,S2Grant,RiskFixture):
                     check(grant.journal_id==h.installation, 'INSTALLATION_CHANGED')
                 manifest = digest([asdict(grant),[asdict(t) for t in tariffs]])
                 check(now>=h.last_time and (not h.steps or
@@ -273,7 +279,7 @@ class Journal:
                     if event=='RESERVE':
                         current = h.steps[-1]
                         grant.permits(values['category'],current['stage'])
-                        if type(grant) is S2Grant:
+                        if type(grant) in (S2Grant,RiskFixture):
                             check(len(h.calls)<8,'REQUEST_LIMIT')
                             expected_request = s2_plan()[len(h.calls)]
                             check(current['stage']=='S2' and expected_request['model']==current['model']
@@ -295,8 +301,8 @@ class Journal:
                         if values['category']=='generation':
                             n = values['counted_input_tokens']
                             check(integer(n,1,grant.input_limit),'INPUT_LIMIT')
-                            cap = generation_ceiling(row,n,self.simulated,now)
-                            check(bound['basis']==('SYNTHETIC' if self.simulated else 'VERIFIED_BOUND')
+                            basis,cap = reservation_basis(grant,row,n,self.simulated,now)
+                            check(bound['basis']==basis
                                   and cap==bound['input_ceiling'] and grant.output_limit==bound['output_ceiling'],
                                   'BOUND_UNVERIFIED')
                             expected = generation_reserve(current['model'],cap,grant.output_limit,self.simulated)
@@ -307,7 +313,7 @@ class Journal:
                         if values['category']=='generation':
                             check(h.calls and h.calls[-1]['category']=='count','COUNT_BINDING')
                             prev = h.calls[-1]
-                            if type(grant) is S2Grant:
+                            if type(grant) in (S2Grant,RiskFixture):
                                 verify_s2_count(prev)
                             check(prev['input_count_source']==('SYNTHETIC' if self.simulated else
                                                                'RESPONSE_INPUT_TOKENS')
@@ -320,7 +326,7 @@ class Journal:
                     if event=='SENDING':
                         grant.permits(h.calls[-1]['category'],h.steps[-1]['stage'])
                         check(day(h.calls[-1]['at'])==day(now),'DAY_CHANGED')
-                        if type(grant) is S2Grant and h.calls[-1]['category']=='generation':
+                        if type(grant) in (S2Grant,RiskFixture) and h.calls[-1]['category']=='generation':
                             verify_s2_count(h.calls[-2])
             else:
                 check(event in ('RESULT','TOOL','STOP'), 'APPROVAL_REQUIRED')

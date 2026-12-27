@@ -80,7 +80,7 @@ def reconcile(journal):
     ordered = schedule(h.plan['models'],h.plan['stages']) if h.plan else []
     complete = bool(ordered and not h.held and len(h.steps)==len(ordered))
     next_stage = ordered[len(h.steps)] if ordered and not complete and not h.held else None
-    remaining = h.plan['total_limit']-sum(map(exposure,h.calls)) if h.plan else None
+    remaining = h.plan['total_limit']-h.plan.get('prior_nusd',0)-sum(map(exposure,h.calls)) if h.plan else None
     t = totals(h.calls)
     if h.plan and not t['over_limit']:
         check(remaining>=0, 'BUDGET')

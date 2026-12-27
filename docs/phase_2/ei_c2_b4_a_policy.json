@@ -1,0 +1,33 @@
+{
+  "id": "EI-7.2-S2-G4-v1",
+  "status": "PROPOSED",
+  "default": "STRICT",
+  "candidate": "S2_G4_MANAGED_RISK",
+  "active": false,
+  "contract": "3f4c05c55543484eb856512021b856570d87043d94d8ea2859c6f1ae345d8635",
+  "matrix": "266dba99803e9621e8040a76ba95799cc7dc0f849e834ba906f1186bedb57b3e",
+  "stage": "S2",
+  "case": "G4",
+  "models": ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra"],
+  "campaigns": 1,
+  "counts": 4,
+  "generations": 4,
+  "http": 8,
+  "concurrency": 1,
+  "retries": 0,
+  "tools": 0,
+  "input": 8192,
+  "output": 1024,
+  "tier": "default",
+  "effort": "medium",
+  "estimate_nusd": [2560000, 25600000, 51200000, 204800000],
+  "candidate_nusd": {
+    "campaign": 5000000000,
+    "stage": 500000000,
+    "daily": 500000000,
+    "request": 204800000,
+    "models": [5000000, 45000000, 90000000, 360000000]
+  },
+  "approval_seconds": 900,
+  "stop": ["COMPLETE", "EXPIRED", "REVOKED", "CANCELLED", "SCOPE_CHANGED", "PRICE_CHANGED", "ACCOUNT_CHANGED", "BUDGET", "OVER_LIMIT", "UNKNOWN_EXPOSURE", "EXTRA_CHARGE", "CONTRACT_FAILURE", "EVALUATION_FAILURE", "INTERRUPTED"]
+}

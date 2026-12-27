@@ -1,3 +1,4 @@
+# AI-Chem-B3-C-1 remains read-only history.
 # Windows PowerShell 5.1 or PowerShell 7. Keep this file ASCII for 5.1.
 [CmdletBinding()]
 param(
@@ -11,7 +12,7 @@ param(
                  'S2History','S2Plan','S2Preflight','S2Rehearsal','S2Run','S2Reconcile','ExportS2Report')]
     [string]$Action = 'Test',
     [string]$PythonExecutable,
-    [string]$Runtime = (Join-Path $env:LOCALAPPDATA 'AI-Chem-B3-C-1'),
+    [string]$Runtime = (Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-A'),
     [string]$ExpectedCommit,
     [ValidateSet('gpt-6-luna','gpt-6.1-terra','gpt-6.2-sol','gpt-6.3-astra')]
     [string]$Model,
@@ -94,7 +95,7 @@ try {
         !([IO.Path]::GetFullPath($Runtime).StartsWith($local+'\',[StringComparison]::OrdinalIgnoreCase))) {
         throw 'LOCAL_ONLY'
     }
-    if ([IO.Path]::GetFullPath($Runtime) -ne (Join-Path $local 'AI-Chem-B3-C-1')) {
+    if ([IO.Path]::GetFullPath($Runtime) -ne (Join-Path $local 'AI-Chem-B4-A')) {
         throw 'LOCAL_ONLY'
     }
     $exe = Find-AgentPython

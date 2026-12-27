@@ -8,7 +8,7 @@ from ai_chem_input.provenance import sha256
 from . import Stop, check
 from .adapter import billing_identity, decode, envelope, normalize
 from .profiles import PRICE_VERSION, Usage
-from .smoke_policy import STAGES, CountGrant, Grant, RehearsalGrant, S2Grant, s2_plan, digest, scope
+from .smoke_policy import STAGES, CountGrant, Grant, RehearsalGrant, RiskFixture, S2Grant, s2_plan, digest, scope
 from .smoke_secret import WindowsChannel, S2Channel
 from .smoke_wire import Question, Replica, count_receipt, generation_bound, reviewed_binding
 from .transport import COUNT, PATH, ENVELOPE, Reply
@@ -28,13 +28,19 @@ def reason(exc):
 
 class Stage:
     def __init__(self, journal, grant, client, *, clock=time.monotonic, wall=time.time,
-                 cancelled=lambda:False, checkpoint=lambda _:None):
-        check(type(grant) in (Grant,CountGrant,RehearsalGrant,S2Grant),'APPROVAL_REQUIRED')
+                 cancelled=lambda:False, checkpoint=lambda _:None, session=None):
+        check(type(grant) in (Grant,CountGrant,RehearsalGrant,S2Grant,RiskFixture),'APPROVAL_REQUIRED')
         if journal.simulated:
             check(isinstance(client,Replica),'OFFLINE_ONLY')
         else:
             check(type(client) is (S2Channel if type(grant) is S2Grant else WindowsChannel) and client.journal is journal
                   and client.grant is grant,'LIVE_DISABLED')
+        if type(grant) is RiskFixture:
+            from .risk import Session
+            check(type(session) is Session and session.db is journal and journal.simulated
+                  and journal.root.name==grant.lane,'OFFLINE_ONLY')
+            session.validate(grant,int(wall()))
+        self.session = session
         self.db,self.grant,self.client = journal,grant,client
         self.simulated = journal.simulated
         self.clock,self.wall,self.cancelled,self.checkpoint = clock,wall,cancelled,checkpoint
@@ -46,6 +52,8 @@ class Stage:
 
     def check_time(self):
         check(not self.cancelled(),'CANCELLED')
+        if self.session is not None:
+            self.session.validate(self.grant,int(self.wall()))
         left = min(self.deadline-self.clock(), self.grant.expires-self.wall(),
                    self.end-self.wall())
         check(left>0,'TIMEOUT')
@@ -91,7 +99,7 @@ class Stage:
                 self.check_time()
                 if self.grant.operation=='IDENTIFY':
                     return  # Even an exact match cannot drive a tool in this mode.
-                if type(self.grant) is S2Grant:
+                if type(self.grant) in (S2Grant,RiskFixture):
                     check(item['type']=='message','TOOL_CHOICE')
                 done = q.accept(data,item)
                 if done:
@@ -111,7 +119,7 @@ class Stage:
         kind = 'generation' if gen else 'count'
         self.grant.permits(kind,self.stage)
         release = type(self.grant) is CountGrant
-        pilot = type(self.grant) is S2Grant
+        pilot = type(self.grant) in (S2Grant,RiskFixture)
         if pilot:
             fixed = s2_plan()[2*self.grant.models.index(self.model)+int(gen)]
             check(self.stage=='S2' and q.key=='G4' and turn==1 and

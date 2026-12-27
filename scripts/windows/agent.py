@@ -12,7 +12,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-BASE = 'd58e5f0d08de72a23d8676c6f7898421ae78714d'
+BASE = '45a7bde09ed963610c913ec351476ebc013f8eab'
 WIN = os.name == 'nt'
 MARKER = b'AI-Chem EI-C2-B1 private offline runtime\n'
 
@@ -171,7 +171,7 @@ def main(args, out):
     if WIN:
         from ai_chem_agent import persistence
         # Keep the old source, state, databases and all B3-A receipts untouched.
-        check(root.name.casefold()=='ai-chem-b3-c-1', 'VERSIONED_ROOT')
+        check(root.name=='AI-Chem-B4-A', 'VERSIONED_ROOT')
         persistence.native_locations(root, creating=create or test)
         states['WINDOWS_BOOTSTRAP']='FAIL'
     confined(root)

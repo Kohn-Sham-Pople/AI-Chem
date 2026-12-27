@@ -6,7 +6,7 @@ from . import Stop, check
 from .generation_review import report
 from .profiles import MODELS, maximum
 from .smoke import Stage
-from .smoke_policy import (ENDPOINTS, S2_MATRIX, S2Grant, digest, generation_ceiling,
+from .smoke_policy import (ENDPOINTS, S2_MATRIX, RISK_LANES, RiskFixture, S2Grant, digest, generation_ceiling,
                            generation_reserve, s2_plan, s2_terms, tariff)
 from .smoke_report import reconcile
 from .smoke_secret import S2Channel
@@ -15,7 +15,7 @@ from .smoke_wire import Replica
 
 
 def fixture(db, installation, now):
-    check(db.root.name=='s2-offline' and db.simulated,'OFFLINE_ONLY')
+    check(db.root.name in ('s2-offline',*RISK_LANES) and db.simulated,'OFFLINE_ONLY')
     h = db.read()
     check(not h.steps,'CAMPAIGN_HELD')
     ctx = db.context
@@ -112,9 +112,16 @@ def review(db):
 
 
 def execute(db, installation, grant, client, *, wall=time.time, checkpoint=lambda _:None,
-            cancelled=lambda:False):
-    check(type(grant) is S2Grant,'APPROVAL_REQUIRED')
-    check((db.simulated and db.root.name=='s2-offline' and isinstance(client,Replica))
+            cancelled=lambda:False, session=None):
+    risk = type(grant) is RiskFixture
+    if risk:
+        from .risk import Session
+        check(type(session) is Session and session.db is db and db.simulated
+              and db.root.name==grant.lane and isinstance(client,Replica),'OFFLINE_ONLY')
+        session.consume(grant,installation,int(wall()))
+    else:
+        check(type(grant) is S2Grant and session is None,'APPROVAL_REQUIRED')
+    check(risk or (db.simulated and db.root.name=='s2-offline' and isinstance(client,Replica))
           or (not db.simulated and type(client) is S2Channel and
               client.grant is grant and client.journal is db),'PILOT_SCOPE')
     try:
@@ -125,7 +132,8 @@ def execute(db, installation, grant, client, *, wall=time.time, checkpoint=lambd
         grant.verify(db.context,int(wall()),db.simulated)
         for model in MODELS:
             check(not cancelled(),'CANCELLED')
-            Stage(db,grant,client,wall=wall,checkpoint=checkpoint,cancelled=cancelled).run(model,'S2')
+            Stage(db,grant,client,wall=wall,checkpoint=checkpoint,cancelled=cancelled,
+                  session=session).run(model,'S2')
             checkpoint('MODEL_COMPLETE')
         result = review(db)
         check(result['disposition']=='COMPLETE','RECONCILE')
