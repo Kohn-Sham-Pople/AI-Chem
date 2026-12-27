@@ -8,3 +8,4 @@ local/
 *.db
 build/
 dist/
+ei-c2a-private/
