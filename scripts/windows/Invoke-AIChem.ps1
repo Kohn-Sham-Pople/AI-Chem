@@ -1,11 +1,19 @@
 # Windows PowerShell 5.1 or PowerShell 7. Keep this file ASCII for 5.1.
 [CmdletBinding()]
 param(
-    [ValidateSet('Test','Initialize','Validate','Readiness')]
+    [ValidateSet('Test','Initialize','Validate','Readiness','EnvironmentCheck','InitializePersistent',
+                 'OfflineValidate','TokenCountPreview','LivePreflight','SmokePlan','SmokeDryRun',
+                 'SmokeRun','SmokeStatus','CostReconcile','ExportSmokeReport')]
     [string]$Action = 'Test',
     [string]$PythonExecutable,
     [string]$Runtime = (Join-Path $env:LOCALAPPDATA 'AI-Chem'),
     [string]$ExpectedCommit,
+    [ValidateSet('gpt-6-luna','gpt-6.1-terra','gpt-6.2-sol','gpt-6.3-astra')]
+    [string]$Model,
+    [ValidateSet('S1','S2','S3','S4','S5')]
+    [string]$Stage,
+    [ValidateSet('offline','live')]
+    [string]$Lane = 'offline',
     [string]$Wheel,
     [switch]$DownloadTzdata,
     [switch]$Json
@@ -65,7 +73,7 @@ function Find-AgentPython {
 
 try {
     if ([Environment]::OSVersion.Platform -ne 'Win32NT') { throw 'WINDOWS' }
-    if (($Wheel -and $DownloadTzdata) -or (($Wheel -or $DownloadTzdata) -and $Action -ne 'Initialize')) {
+    if (($Wheel -and $DownloadTzdata) -or (($Wheel -or $DownloadTzdata) -and $Action -notin @('Initialize','InitializePersistent'))) {
         throw 'OPTIONS'
     }
     $local = [Environment]::GetFolderPath('LocalApplicationData')
@@ -80,6 +88,9 @@ try {
     if ($Wheel) { $arguments += @('--wheel',(Get-Item -LiteralPath $Wheel).FullName) }
     if ($DownloadTzdata) { $arguments += '--download' }
     if ($ExpectedCommit) { $arguments += @('--expected',$ExpectedCommit) }
+    if ($Model) { $arguments += @('--model',$Model) }
+    if ($Stage) { $arguments += @('--stage',$Stage) }
+    $arguments += @('--lane',$Lane)
     $result = & $exe @arguments
     $code = $LASTEXITCODE
     if (!$result) { throw 'EMPTY' }

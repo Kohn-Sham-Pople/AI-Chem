@@ -1,5 +1,6 @@
 """Run with python -I -S -B -X utf8. No cwd imports, profile scripts or account probes."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,9 +12,25 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-BASE = '7c59798e4fa96396f17c994c20b1989a9625f409'
+BASE = 'cdb42fdc183aaed543a427e8eff10cc23f712ae9'
 WIN = os.name == 'nt'
 MARKER = b'AI-Chem EI-C2-B1 private offline runtime\n'
+
+
+ACTIONS = ('EnvironmentCheck','InitializePersistent','OfflineValidate','TokenCountPreview',
+           'LivePreflight','SmokePlan','SmokeDryRun','SmokeRun','SmokeStatus','CostReconcile',
+           'ExportSmokeReport')
+CONTRACT = REPO/'src/ai_chem_input/early_integration/AI_Chem_Phase_2_Early_Integration_Contracts_v1.0.json'
+
+
+def contract_check(path):
+    from ai_chem_agent import check
+    raw = path.read_bytes()
+    pin = '3f4c05c55543484eb856512021b856570d87043d94d8ea2859c6f1ae345d8635'
+    if hashlib.sha256(raw).hexdigest()!=pin:
+        check(hashlib.sha256(raw.replace(b'\r\n',b'\n')).hexdigest()!=pin,
+              'CHECKOUT_LINE_ENDING_MISMATCH')
+        check(False,'CONTRACT_DIGEST_MISMATCH')
 
 
 def source(expected):
@@ -83,7 +100,7 @@ def windows_setup(args, root):
     env = root/'venv'
     exe = env/'Scripts'/'python.exe'
     seal = root/'venv.sha256'
-    if args.action=='Initialize':
+    if args.action in ('Initialize','InitializePersistent'):
         provision(root,args.wheel,args.download)
         if not env.exists():
             import venv
@@ -99,13 +116,16 @@ def windows_setup(args, root):
         verify(seal)
         check(seal.read_bytes()==sha256(exe.read_bytes()+(env/'pyvenv.cfg').read_bytes()).encode(),
               'VENV_CHANGED')
-    if args.action!='Test':
+    if args.action not in ('Test','EnvironmentCheck'):
         check(exe.exists(), 'VENV_REQUIRED')
         if not os.path.samefile(sys.executable,exe):
             # Re-enter through the verified isolated interpreter. Never forward setup flags.
             check(not args.child, 'VENV')
             command = [str(exe),'-I','-S','-B','-X','utf8',str(HERE/'agent.py'),args.action,
                        '--runtime',str(root),'--child','--expected',args.expected]
+            for option in ('model','stage','lane'):
+                if getattr(args,option,None):
+                    command.extend(['--'+option,getattr(args,option)])
             env_vars = {k:os.environ[k] for k in ('SystemRoot','LOCALAPPDATA','PATH')}
             env_vars.update(TEMP=str(root/'temp'),TMP=str(root/'temp'))
             raise SystemExit(subprocess.call(command,cwd=REPO,env=env_vars,close_fds=True))
@@ -113,6 +133,7 @@ def windows_setup(args, root):
 
 
 def main(args, out):
+    contract_check(CONTRACT)
     from ai_chem_agent import check
     from ai_chem_agent.readiness import (gates, local_checks, zone_ready, documents, publish,
                                           metadata, validation, observe_offline)
@@ -121,11 +142,16 @@ def main(args, out):
     states = gates()
     out['gates'] = states
     states['SOURCE_INTEGRITY']='FAIL'
+    action = args.action
+    if action=='SmokeRun':
+        check(args.expected and args.stage and args.model and args.lane=='live','EXPLICIT_SCOPE')
     head, git_version = source(args.expected)
     args.expected = head
     states['SOURCE_INTEGRITY']='PASS'
     root = Path(args.runtime)
-    check(args.action=='Initialize' or not (args.wheel or args.download), 'MODE')
+    create = action in ('Initialize','InitializePersistent')
+    test = action in ('Test','EnvironmentCheck')
+    check(create or not (args.wheel or args.download), 'MODE')
     if WIN:
         states['WINDOWS_BOOTSTRAP']='FAIL'
     confined(root)
@@ -139,17 +165,17 @@ def main(args, out):
     else:
         out['acl_api']='NOT_APPLICABLE'
         check(not args.download and not args.wheel,'WINDOWS_SETUP_ONLY')
-    if exists or args.action!='Test':
+    if exists or not test:
         if WIN:
             states['WINDOWS_NATIVE_ACL']='FAIL'
-        runtime(root,args.action=='Initialize')
+        runtime(root,create)
         out['runtime_exists']=True
         if WIN:
             states['WINDOWS_NATIVE_ACL']='PASS'
             out['venv']=windows_setup(args,root)
     from importlib.util import find_spec
     out.update(zoneinfo=zone_ready(), tzdata=find_spec('tzdata') is not None)
-    if args.action=='Test' and not exists:
+    if test and (not exists or action=='EnvironmentCheck'):
         from ai_chem_agent.campaign import corpus
         states['CONTRACT_INTEGRITY']='FAIL'
         corpus()
@@ -159,8 +185,14 @@ def main(args, out):
         return
     check(out['zoneinfo'] and (not WIN or out['tzdata']), 'TIMEZONE')
     local_checks(states)
-    folder = root/'offline'/'ei-c2a-private'
-    create = args.action=='Initialize'
+    marker = root/'state'/'b2.id'
+    b2 = action in ACTIONS or marker.exists()
+    folder = root/'offline'/('b2-campaign' if b2 else 'ei-c2a-private')
+    reports = root/'reports'
+    if b2:
+        from smoke_actions import setup, commands
+        reports = reports/'b2'
+        setup(root,head,create,out)
     if create:
         db = Ledger(folder,TEST_CAPS) if folder.exists() else Ledger.create(folder,TEST_CAPS)
         Campaign(db,create=True)
@@ -171,11 +203,12 @@ def main(args, out):
     states['PERSISTENT_LEDGER']='PASS'
     if WIN:
         states['WINDOWS_BOOTSTRAP']='PASS'
-    if args.action in ('Test','Initialize'):
+    if test or create:
         return
-    execute = args.action=='Validate'
+    execute = action in ('Validate','OfflineValidate')
     if not execute and out['ledger']['recorded']==0 and out['ledger']['review']==0:
         out['offline_validation']='NOT_RUN'
+        check(action=='Readiness','OFFLINE_REQUIRED')
         return
     if WIN:
         states['WINDOWS_OFFLINE_CAMPAIGN']='FAIL'
@@ -190,16 +223,21 @@ def main(args, out):
         verified['WINDOWS_OFFLINE_CAMPAIGN']='PASS'
     meta = metadata(head,git_version,verified,summary)
     meta.update(venv=out['venv'], zoneinfo=out['zoneinfo'], tzdata=out['tzdata'])
-    publish(root/'reports',documents(rows,meta),execute)
+    publish(reports,documents(rows,meta),execute)
     runtime(root,False)
     out.update(gates=verified,campaign=summary,offline_validation='PASS')
+    if b2:
+        commands(root,args,out,lambda: source(head)==(head,git_version))
 
 
 if __name__=='__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('action',choices=['Test','Initialize','Validate','Readiness'])
+    parser.add_argument('action',choices=['Test','Initialize','Validate','Readiness',*ACTIONS])
     parser.add_argument('--runtime',required=True)
     parser.add_argument('--expected')
+    parser.add_argument('--model',choices=('gpt-6-luna','gpt-6.1-terra','gpt-6.2-sol','gpt-6.3-astra'))
+    parser.add_argument('--stage',choices=('S1','S2','S3','S4','S5'))
+    parser.add_argument('--lane',choices=('offline','live'),default='offline')
     parser.add_argument('--child',action='store_true')
     options=parser.add_mutually_exclusive_group()
     options.add_argument('--download',action='store_true')
@@ -216,7 +254,9 @@ if __name__=='__main__':
         main(args,out)
         out['summary'] = ('오프라인 검증 통과.' if out.get('offline_validation')=='PASS'
                           else '사전 점검 또는 초기화 완료. 검증 결과를 확인하세요.')
-        out['summary'] += ' 실제 API와 제출은 차단 상태입니다.'
+        out['summary'] += ' 계산 제출은 차단 상태입니다.'
+        if args.action=='SmokeRun':
+            out['summary'] = '지정된 한 단계 종료. 비용과 보류 상태를 확인하세요.'
     except KeyboardInterrupt:
         out.update(error='INTERRUPTED',summary='중단됨. 원장을 보존하고 상태를 확인하세요.')
         code = 130

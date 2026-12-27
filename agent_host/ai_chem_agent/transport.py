@@ -1,4 +1,4 @@
-"""Workstation transport. The real HTTPS factory is unreachable in this release."""
+"""Workstation transport. B1 injection remains test-only. B2 uses a dedicated worker."""
 from dataclasses import dataclass, field
 import json
 import time
@@ -7,6 +7,7 @@ from . import Stop, check
 
 HOST = 'api.openai.com'
 PATH = '/v1/responses'
+COUNT = PATH+'/input_tokens'
 ENVELOPE = 1024 * 1024
 
 
@@ -18,7 +19,7 @@ class Reply:
 
 
 def _live_credential():
-    # No credential lookup or operational approval source in this release.
+    # The legacy test transport must never read a credential, including in B2.
     raise Stop('API_DISABLED')
 
 
@@ -36,15 +37,16 @@ def log_headers():
     return {'Authorization':'[REDACTED]', 'Content-Type':'application/json'}
 
 
-def _post(body, credential, connect, remaining):
-    """One fresh http.client connection. Only fake factories can run in B1."""
-    check((HOST,PATH)==('api.openai.com','/v1/responses'), 'ENDPOINT')
+def _post(body, credential, connect, remaining, path=PATH):
+    """One fresh http.client connection. No redirects, retries or proxy discovery."""
+    check(HOST == 'api.openai.com' and path in ('/v1/responses','/v1/responses/input_tokens'), 'ENDPOINT')
+    check(type(body) is bytes and 0 < len(body) <= ENVELOPE, 'SIZE')
     client = connect(HOST, timeout=remaining())
     try:
         client.set_debuglevel(0)
         client.connect()
         client.sock.settimeout(remaining())
-        client.request('POST', PATH, body=body, headers={
+        client.request('POST', path, body=body, headers={
             'Content-Type': 'application/json', 'Authorization': 'Bearer '+credential()})
         client.sock.settimeout(remaining())
         response = client.getresponse()
@@ -63,7 +65,7 @@ def _post(body, credential, connect, remaining):
         client.close()
 
 
-def _worker(body, seconds, factory):
+def _worker(body, seconds, factory, path=PATH):
     end = time.monotonic()+seconds
 
     def remaining():
@@ -73,7 +75,7 @@ def _worker(body, seconds, factory):
 
     try:
         connect, credential = factory()
-        reply = _post(body, credential, connect, remaining)
+        reply = _post(body, credential, connect, remaining, path)
         meta = json.dumps([reply.status, reply.request_id]).encode()
         check(len(meta) <= 1024, 'TRANSPORT')
         data = meta+b'\n'+reply.raw
@@ -133,14 +135,17 @@ class IsolatedHTTP:
         self.outstanding = None
 
     def send(self, body, seconds, cancelled):
-        from concurrent.futures import ThreadPoolExecutor
         check(self.factory is not _https, 'API_DISABLED')
+        return self._exchange(body, seconds, cancelled, lambda: _launch(self.factory,seconds))
+
+    def _exchange(self, body, seconds, cancelled, launch):
+        from concurrent.futures import ThreadPoolExecutor
         check(type(body) is bytes and len(body)<=ENVELOPE, 'SIZE')
         check(self.outstanding is None and 0 < seconds <= 30, 'TIMEOUT')
         check(not cancelled(), 'CANCELLED')
         end = time.monotonic()+seconds
         with ThreadPoolExecutor(max_workers=1) as pool:
-            info,worker = _launch(self.factory,seconds)
+            info,worker = launch()
             self.outstanding = worker
             try:
                 with worker:

@@ -103,13 +103,15 @@ def local_checks(states):
 
 
 @contextmanager
-def observe_offline(directory):
+def observe_offline(directory, *, smoke=False):
     # Only during evaluation/replay, outside Git checks and dependency setup.
     # Python audit events are an extra tripwire, not an OS sandbox.
     from .ledger import NAME
     active = False
     blocked = []
-    store = (directory/NAME).as_uri()+'?mode=rw'
+    if smoke:
+        check(directory.name=='offline','OFFLINE_ONLY')
+    store = (directory/('b2-smoke.sqlite3' if smoke else NAME)).as_uri()+'?mode=rw'
 
     def watch(event,args):
         if not active:

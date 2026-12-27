@@ -138,6 +138,12 @@ class Conversation:
     def build(self):
         check(not self.done and self.waiting is None and self.number < 7, 'ORDER')
         allowed, rows = self.view()
+        wire = self.rebuild(allowed, rows)
+        self.number += 1
+        self.waiting = (allowed, rows)
+        return wire
+
+    def rebuild(self, allowed, rows):
         history = list(self.prefix)
         check(len(rows) == len(self.calls), 'ACCESS')
         for (key, name, args, result), (server_id, binding) in zip(rows, self.calls.items()):
@@ -161,8 +167,6 @@ class Conversation:
                                           strict=True, schema=protocol.FINAL)))
         wire = json.dumps(body, separators=(',', ':'), allow_nan=False).encode('ascii')
         check(len(wire) <= ENVELOPE, 'SIZE')
-        self.number += 1
-        self.waiting = (allowed, rows)
         return wire
 
     def recheck(self):

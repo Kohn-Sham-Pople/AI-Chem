@@ -1,0 +1,205 @@
+"""B2 journals use separate application IDs, files and scopes from the B1 slot ledger."""
+from contextlib import contextmanager
+from dataclasses import asdict
+import os
+import sqlite3
+from uuid import uuid4
+
+from ai_chem_input.config import loads
+from ai_chem_input.provenance import canonical, sha256
+from . import check
+from .profiles import Usage
+from .security import verify, write_new
+from .smoke_policy import digest, schedule
+
+DDL = 'CREATE TABLE events(seq INTEGER PRIMARY KEY, body BLOB NOT NULL, seal TEXT NOT NULL)'
+APPS = {'offline':0x42424658, 'live':0x42424C56}
+
+
+def day(epoch):
+    return (epoch+9*3600)//86400  # Korea (UTC+09), not workstation locale
+
+
+def exposure(row):
+    if row['cost_status']=='SETTLED':
+        return row['actual_usage_cost']
+    return max(row['reserved_maximum_cost'],row.get('actual_usage_cost') or 0)
+
+
+class History:
+    """Append-only events. An interrupted claim is a hold, never a lease."""
+    def __init__(self, events):
+        self.steps, self.calls, self.tools = [], [], []
+        self.ids = set()
+        self.manifest = None
+        self.plan = None
+        self.last_time = 0
+        for event in events:
+            self.apply(event)
+
+    @property
+    def held(self):
+        return bool(self.steps and self.steps[-1]['status']!='PASS')
+
+    def apply(self,e):
+        kind = e['event']
+        if kind=='CLAIM':
+            check(not self.held and (not self.manifest or self.manifest==e['manifest']), 'CAMPAIGN_HELD')
+            self.manifest = e['manifest']
+            self.plan = e['plan']
+            ordered = schedule(self.plan['models'],self.plan['stages'])
+            check(len(self.steps)<len(ordered) and ordered[len(self.steps)]==(e['model'],e['stage']),
+                  'CAMPAIGN_HELD')
+            self.steps.append(dict(model=e['model'],stage=e['stage'],attempt=e['attempt'],
+                                   started=e['at'],status='INTERRUPTED_OR_RUNNING'))
+        else:
+            step = self.steps[-1]
+            check(step['attempt']==e['attempt'] and step['status']=='INTERRUPTED_OR_RUNNING','ORDER')
+            if kind=='RESERVE':
+                check(not self.calls or self.calls[-1]['cost_status']=='SETTLED','UNSETTLED')
+                self.calls.append(dict(e,model=step['model'],stage=step['stage'],
+                                       reserved_at=e['at'],cost_status='RESERVED',dispatch='NOT_STARTED'))
+            elif kind in ('SENDING','RESULT'):
+                r = self.calls[-1]
+                check(r['attempt']==e['attempt'] and r['seq']==e['seq'], 'ORDER')
+                if kind=='SENDING':
+                    check(r['cost_status']=='RESERVED','ORDER')
+                    r.update(cost_status='USAGE_UNKNOWN',dispatch='POSSIBLE')
+                else:
+                    check(r['cost_status']=='USAGE_UNKNOWN','ORDER')
+                    for key in ('request','response_id','call_id'):
+                        value = e.get(key)
+                        if value:
+                            check((key,value) not in self.ids,'REPLAY')
+                            self.ids.add((key,value))
+                    r.update(e)
+                    if 'usage' in r:
+                        check(Usage(**r['usage']).cost(r['model'])==r['actual_usage_cost'],'COST')
+            elif kind=='TOOL':
+                check(e['call_id']==self.calls[-1].get('call_id'),'CALL_ID')
+                self.tools.append(e)
+            else:
+                check(kind in ('STOP','PASS'), 'ORDER')
+                if kind=='PASS':
+                    check(self.calls and self.calls[-1]['attempt']==e['attempt']
+                          and self.calls[-1]['cost_status']=='SETTLED','UNSETTLED')
+                step.update(status=kind,reason=e.get('reason'))
+        self.last_time = max(self.last_time,e['at'])
+
+    def budget(self, grant, model, category, maximum, now):
+        checks = ((grant.total_limit,self.calls),
+                  (grant.daily_limit,[r for r in self.calls if day(r['reserved_at'])==day(now)]),
+                  (grant.model_limits[grant.models.index(model)],[r for r in self.calls if r['model']==model]))
+        check(0<=maximum<=grant.request_limit and
+              all(sum(map(exposure,rows))+maximum<=cap for cap,rows in checks),'BUDGET')
+        cap = grant.max_counts if category=='count' else grant.max_generations
+        check(len(self.calls)<grant.max_requests and
+              sum(r['category']==category for r in self.calls)<cap,'REQUEST_LIMIT')
+
+
+class Journal:
+    def __init__(self, root, context, create=False):
+        self.root, self.context = root, context
+        self.app = APPS[root.name]
+        self.simulated = root.name=='offline'
+        self.path = root/'b2-smoke.sqlite3'
+        verify(root,directory=True,root=True)
+        if create:
+            write_new(self.path,b'')
+            with self.tx(init=True) as db:
+                db.execute(DDL)
+                db.execute(f'PRAGMA application_id={self.app}')
+                db.execute('PRAGMA user_version=1')
+                self.append(db,dict(event='INIT',context=context,installation=uuid4().hex,
+                                    lane=root.name))
+        self.read()
+
+    def private(self):
+        verify(self.root,directory=True,root=True)
+        verify(self.path)
+        for suffix in ('-journal','-wal','-shm'):
+            file = self.path.with_name(self.path.name+suffix)
+            if os.path.lexists(file):
+                verify(file)
+
+    @contextmanager
+    def tx(self,init=False):
+        self.private()
+        db = sqlite3.connect(self.path.as_uri()+'?mode=rw',uri=True,timeout=1,isolation_level=None)
+        try:
+            db.execute('PRAGMA trusted_schema=OFF')
+            db.execute('PRAGMA temp_store=MEMORY')
+            db.execute('PRAGMA synchronous=FULL')
+            db.execute('BEGIN IMMEDIATE')
+            if not init:
+                check(db.execute('PRAGMA application_id').fetchone()==(self.app,) and
+                      db.execute('PRAGMA user_version').fetchone()==(1,) and
+                      db.execute('SELECT sql FROM sqlite_master').fetchall()==[(DDL,)] and
+                      db.execute('PRAGMA quick_check').fetchall()==[('ok',)], 'CORRUPT')
+            yield db
+            self.private()
+            db.commit()
+        finally:
+            db.close()
+
+    def append(self, db, event):
+        last = db.execute('SELECT seq,seal FROM events ORDER BY seq DESC LIMIT 1').fetchone()
+        seq,prev = last or (0,'')
+        raw = canonical(event)
+        db.execute('INSERT INTO events VALUES(?,?,?)',(seq+1,raw,sha256(prev.encode()+raw)))
+
+    def replay(self, db):
+        events,prev = [],''
+        for seq,raw,seal in db.execute('SELECT * FROM events ORDER BY seq'):
+            check(seq==len(events)+1 and sha256(prev.encode()+raw)==seal, 'CORRUPT')
+            events.append(loads(raw))
+            prev=seal
+        check(events and events[0]['event']=='INIT' and events[0]['context']==self.context
+              and events[0]['lane']==self.root.name,'JOURNAL_SCOPE')
+        h = History(events[1:])
+        h.installation = events[0]['installation']
+        h.tip = prev
+        return h
+
+    def read(self):
+        with self.tx() as db:
+            return self.replay(db)
+
+    def record(self, event, attempt, now, *, grant=None, **values):
+        with self.tx() as db:
+            h = self.replay(db)
+            if grant is not None:
+                tariffs = grant.verify(self.context,now,self.simulated)
+                manifest = digest([asdict(grant),[asdict(t) for t in tariffs]])
+                check(now>=h.last_time and (not h.steps or
+                      now<h.steps[0]['started']+grant.duration),'EXPIRED')
+                if event=='CLAIM':
+                    todo = schedule(grant.models,grant.stages)
+                    check(not h.held and len(h.steps)<len(todo) and
+                          (values['model'],values['stage'])==todo[len(h.steps)],'CAMPAIGN_HELD')
+                    # No approval file or identifier in the journal, just its digest and public limits.
+                    limits = asdict(grant)
+                    del limits['approval_id']
+                    values.update(manifest=manifest,approval=grant.fingerprint,plan=limits)
+                else:
+                    check(h.manifest==manifest,'APPROVAL_CHANGED')
+                    if event=='RESERVE':
+                        h.budget(grant,h.steps[-1]['model'],values['category'],
+                                 values['reserved_maximum_cost'],now)
+                        if values['category']=='generation':
+                            check(h.calls and h.calls[-1]['category']=='count','COUNT_BINDING')
+                            prev = h.calls[-1]
+                            check(prev['attempt']==attempt and prev['cost_status']=='SETTLED'
+                                  and prev['count_receipt']==values['bound']['receipt']
+                                  and prev['verified_input_tokens']==values['counted_input_tokens']
+                                  and all(prev[k]==values[k] for k in ('key','turn','binding','tariff')),
+                                  'COUNT_BINDING')
+                        values['seq'] = len(h.calls)+1
+                    if event=='SENDING':
+                        check(day(h.calls[-1]['at'])==day(now),'DAY_CHANGED')
+            else:
+                check(event in ('RESULT','TOOL','STOP'), 'APPROVAL_REQUIRED')
+            entry = dict(event=event,attempt=attempt,at=now,**values)
+            h.apply(entry)
+            self.append(db,entry)
+            return entry

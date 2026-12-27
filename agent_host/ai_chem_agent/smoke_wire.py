@@ -1,0 +1,151 @@
+"""No caller-supplied input. Build and re-derive both bodies from a single EI session."""
+from dataclasses import asdict, dataclass, field
+import json
+
+from ai_chem_input.config import loads
+from ai_chem_input.early_integration import cases, scripted
+from ai_chem_input.early_integration.audit import Audit
+from ai_chem_input.early_integration.render import render
+from ai_chem_input.provenance import sha256
+from . import Stop, check
+from .adapter import Conversation, _id, decode
+from .campaign import corpus
+from .fixtures import Fixture
+from .grading import grade
+from .profiles import maximum
+from .provider import provider_error
+from .smoke_policy import STAGES, digest, integer, tariff as reviewed_tariff
+from .transport import COUNT, PATH, ENVELOPE, Reply
+
+COUNT_FIELDS = ('model','input','instructions','tools','tool_choice','parallel_tool_calls',
+                'reasoning','text','truncation')
+
+
+def wire(obj):
+    raw = json.dumps(obj,separators=(',',':'),allow_nan=False).encode('ascii')
+    check(0 < len(raw) <= ENVELOPE,'SIZE')
+    return raw
+
+
+@dataclass(frozen=True)
+class Candidate:
+    create: bytes = field(repr=False)
+    count: bytes = field(repr=False)
+
+    @property
+    def binding(self):
+        return dict(create=sha256(self.create),count=sha256(self.count))
+
+
+class Question:
+    def __init__(self, stage, key, model, output):
+        check(key in STAGES[stage], 'FIXTURE')
+        self.case = next(c for c in corpus() if c['case_id']==key)
+        self.key, self.output = key, output
+        self.audit = Audit()
+        session = scripted.session(self.case['snapshot'],self.audit)
+        self.conv = Conversation(session,model,key)
+
+    def build(self):
+        self.conv.build()
+        return self.current()
+
+    def current(self):
+        c = self.conv
+        c.recheck()
+        check(c.prefix == [dict(role='user',content=s) for s in cases.messages(self.key)], 'FIXTURE')
+        allowed, rows = c.waiting
+        check(tuple(r[1] for r in rows)==self.case['tools'][:len(rows)] and
+              len(rows)<7 and len(rows)==len(self.audit.events), 'AUDIT')
+        # Only the next synthetic read/draft operation. Last turn is answer-only.
+        step = self.case['tools'][len(rows):len(rows)+1]
+        check(set(step)<=set(allowed), 'ACCESS')
+        body = loads(c.rebuild(step,rows))
+        body.update(max_output_tokens=self.output, include=['reasoning.encrypted_content'])
+        if step:
+            body['tool_choice'] = 'required'
+        if self.key == 'P1':
+            body['instructions'] += ' FM, AFM1 순서로 각각 3600초, 저장량 null, 이후 REVIEW 한 건으로 계획하세요.'
+        check(set(body)==set(COUNT_FIELDS) | {'include','store','background','stream',
+                                              'service_tier','max_output_tokens'}, 'WIRE')
+        return Candidate(wire(body),wire({k:body[k] for k in COUNT_FIELDS}))
+
+    def accept(self, data, item):
+        c = self.conv
+        rows = c.waiting[1]
+        step = self.case['tools'][len(rows):len(rows)+1]
+        if item['type']=='function_call':
+            check((item['name'],)==step and item['call_id'] not in c.calls, 'TOOL_CHOICE')
+        else:
+            check(not step,'TOOL_CHOICE')
+        answer = c.accept(data)
+        if answer is None:
+            return False
+        _,rows = c.view()
+        grade(self.case,rows,answer,render(rows,answer))
+        if self.key=='P1':
+            draft, preview = rows[-2][3],rows[-1][3]
+            check(draft['status']==preview['status']=='DRAFT_ONLY'
+                  and preview['data']['mode']=='STATIC_DRAFT'
+                  and draft['data']['estimate']==preview['data']['estimate']==dict(
+                      jobs=2,slot_seconds=230400,storage_bytes=None)
+                  and [n['spin_ref'] for n in draft['data']['nodes'] if n['stage']=='STATIC']
+                      ==rows[0][3]['data']['items'][0]['spin_refs']
+                  and [n['walltime_s'] for n in draft['data']['nodes'] if n['stage']=='STATIC']
+                      ==[3600,3600], 'PLAN')
+        return True
+
+
+def read_count(reply, model):
+    data = decode(reply)
+    if reply.status!=200 or data.get('error') is not None:
+        raise Stop(provider_error(reply.status,data.get('error')))
+    _id(reply.request_id)
+    check(data.get('model',model)==model,'MODEL_MISMATCH')
+    check(data.keys()-{'model'}=={'object','input_tokens'} and
+          data['object']=='response.input_tokens' and integer(data['input_tokens'],1,10**10),
+          'COUNT_RESPONSE')
+    return data['input_tokens']
+
+
+def count_receipt(pair, reply, model, tariff):
+    n = read_count(reply,model)
+    return dict(**pair.binding,model=model,verified_input_tokens=n,
+                request=sha256(reply.request_id.encode()), response=sha256(reply.raw),
+                evidence=digest(asdict(tariff)))
+
+
+def generation_bound(pair, receipt, grant, tariff, simulated, now=0):
+    check(grant.mode==('OFFLINE_TRANSPORT' if simulated else 'API_SYNTHETIC')
+          and reviewed_tariff(tariff.model,now,simulated)==tariff, 'BOUND_UNVERIFIED')
+    check(pair.binding=={k:receipt[k] for k in pair.binding}
+          and receipt['model']==tariff.model==loads(pair.create)['model']
+          and receipt['evidence']==digest(asdict(tariff))
+          and loads(pair.create)['max_output_tokens']==grant.output_limit,'COUNT_BINDING')
+    ceiling = receipt['verified_input_tokens']+tariff.overhead
+    check(ceiling<=grant.input_limit,'INPUT_LIMIT')
+    return dict(basis='SYNTHETIC' if simulated else 'VERIFIED_BOUND',receipt=digest(receipt),
+                input_ceiling=ceiling,output_ceiling=grant.output_limit,
+                maximum=maximum(tariff.model,ceiling,grant.output_limit))
+
+
+class Replica:
+    """No network factory and no secrets. Deterministic token quantities, not tokenization."""
+    def begin(self,key):
+        self.tape = Fixture(scripted.TAPES[key])
+        self.pair = None
+
+    def send(self,path,raw,seconds,cancelled):
+        from uuid import uuid4
+        check(not cancelled() and 0<seconds<=30,'CANCELLED')
+        if path==COUNT:
+            self.pair = raw
+            self.tokens = 2048+512*self.tape.count
+            return Reply(200,wire(dict(object='response.input_tokens',input_tokens=self.tokens)),
+                         'req_'+uuid4().hex)
+        check(path==PATH and self.pair==wire({k:loads(raw)[k] for k in COUNT_FIELDS}), 'COUNT_BINDING')
+        self.pair = None
+        reply = self.tape.send(raw,seconds,cancelled)
+        body = loads(reply.raw)
+        body['usage'].update(input_tokens=self.tokens,total_tokens=self.tokens+128)
+        return Reply(200,wire(body),reply.request_id)
