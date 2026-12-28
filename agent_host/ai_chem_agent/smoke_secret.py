@@ -50,7 +50,7 @@ def _console():
 # SSLKEYLOGFILE inherited from the workstation, no stdout/stderr diagnostics.
 _CHILD = """
 import sys,json,ssl,http.client,functools
-root,path,seconds,key,count_only=json.loads(sys.stdin.buffer.readline())
+root,path,seconds,key,count_only,route=json.loads(sys.stdin.buffer.readline())
 if count_only and path!='/v1/responses/input_tokens':
     raise ValueError
 sys.path.insert(0,root)
@@ -60,16 +60,16 @@ def factory():
     if not ctx.check_hostname or ctx.verify_mode!=ssl.CERT_REQUIRED:
         raise ValueError
     return functools.partial(http.client.HTTPSConnection,context=ctx),lambda:key
-sys.stdout.buffer.write(_worker(sys.stdin.buffer.read(),seconds,factory,path))
+sys.stdout.buffer.write(_worker(sys.stdin.buffer.read(),seconds,factory,path,route))
 """
 
 
-def _pipe(path,seconds,secret,*,count_only=False):
+def _pipe(path,seconds,secret,*,count_only=False,route=None):
     import json
     check(path in (COUNT,PATH) and (not count_only or
           path==COUNT=='/v1/responses/input_tokens'), 'ENDPOINT')
     root=Path(__file__).resolve().parents[1]
-    info=json.dumps([str(root),path,seconds,validate(secret),count_only]).encode()+b'\n'
+    info=json.dumps([str(root),path,seconds,validate(secret),count_only,route]).encode()+b'\n'
     child=subprocess.Popen([sys.executable,'-I','-S','-B','-c',_CHILD],cwd=root,
                            env={'SystemRoot':os.environ['SystemRoot']} if os.name=='nt' else {},
                            stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
@@ -195,6 +195,8 @@ class S2Channel(WindowsChannel):
 
     def permit(self,attempt,seq,path,body):
         check(seq not in self._issued and self._permit is None,'REPLAY')
+        if self.desk is not None and self.desk.personal:
+            self.confirm()
         self._match(attempt,seq,path,body)
         self._issued.add(seq)
         self._permit = (attempt,seq,path,sha256(body))
@@ -213,6 +215,14 @@ class S2Channel(WindowsChannel):
             self.desk.check_key(self._key)
             check(self.grant.expires-self.desk.now()>=MIN_SEND,'EXPIRED')
             check(not self.desk.exists('revoked'),'REVOKED')
+            if self.desk.personal:
+                left = min(left,seconds-(time.monotonic()-started))
+                if self.desk.isolated:
+                    return self.http._exchange(body,left,cancelled,
+                        lambda:self.desk.io.pipe(path,left,self._key,self.desk.route))
+                check(self.journal.root.name=='live' and os.name=='nt','LIVE_DISABLED')
+                return self.http._exchange(body,left,cancelled,
+                    lambda:_pipe(path,left,self._key,route=self.desk.route))
             if self.desk.isolated:
                 return self.http._exchange(body,left,cancelled,
                     lambda:self.desk.io.pipe(path,left,self._key))

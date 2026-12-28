@@ -4,7 +4,7 @@ import sys
 import time
 
 from ai_chem_agent import Stop, check, count_only, persistence, risk, s2
-from ai_chem_agent import operations
+from ai_chem_agent import operations, boundary_check
 from ai_chem_agent.operations import verify_local
 from ai_chem_agent.readiness import observe_offline, publish
 from ai_chem_agent.security import verify, write_new
@@ -81,7 +81,30 @@ def history(root):
           and a['totals']['settled_nusd']==29836800 and b['incident']=='OVER_LIMIT'
           and b['totals']['total_provider_requests']==4
           and b['totals']['incident_exposure_nusd']==30640000,'PRIOR_INCOMPLETE')
-    return dict(s1=s1,release=operations.BASE,evidence_digest=digest(
+    previous = digest([previous,marker,receipts,[j.read().tip for j in journals]])
+    old = root.with_name('AI-Chem-B4-B1')
+    persistence.native_locations(old)
+    seal = old/'state'/'s2-prior.json'
+    verify(seal)
+    check(seal.read_bytes()==canonical(previous),'PRIOR_CHANGED')
+    ctx = scope(operations.PARENT)
+    ctx.update(policy='ei-c2-b4-b1-1',code='b702af16498678cd28615ab808dc4d08ec79b4cb06bd135cbd1fc0f35afc8316')
+    check(digest(ctx)=='0fd560f181a8ccf4d55abe969acc81021a856d764261b3cdc46d9a990866d099','PRIOR_RELEASE')
+    lanes += operations.CHECK_LANES
+    marker = persistence.marker(old,ctx,lanes,readonly=True)
+    receipts = persistence.continuity(old,marker,'PersistenceStatus')
+    journals = [Journal(old/k,ctx,readonly=True) for k in lanes]
+    dry,live,fixture,normal,over,*examples = journals
+    check(receipts[0]=='PASS' and reconcile(dry)['full_replay'] and not live.read().steps
+          and not any(os.path.lexists(old/'state'/('s2-'+name)) for name in
+                      ('issue','consumed','release','approval.json','decision-1','revoked'))
+          and s2.review(fixture)['disposition']=='COMPLETE'
+          and risk.summary(normal)['disposition']=='COMPLETE'
+          and risk.summary(over)['incident']=='OVER_LIMIT','PRIOR_INCOMPLETE')
+    for db in examples:
+        check(operations.read_record(db.root/'check-seal')==boundary_check.summarize(db),
+              'PRIOR_CHANGED')
+    return dict(s1=s1,release=operations.PARENT,evidence_digest=digest(
         [previous,marker,receipts,[j.read().tip for j in journals]]))
 
 

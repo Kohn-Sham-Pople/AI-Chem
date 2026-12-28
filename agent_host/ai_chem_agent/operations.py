@@ -10,24 +10,28 @@ from uuid import uuid4
 
 from ai_chem_input.config import loads
 from ai_chem_input.provenance import canonical, sha256
-from . import Stop, account, check, risk
+from . import Stop, account, check, personal, risk
 from .profiles import MODELS
 from .security import verify, write_new
-from .smoke_policy import (CHECK_LANES, ENDPOINTS, S2_MATRIX, S2Grant, ManagedGrant, digest,
+from .smoke_policy import (CHECK_LANES, PERSONAL_LANES, ENDPOINTS, S2_MATRIX, S2Grant, ManagedGrant, digest,
                            integer, scope, tariff)
 
-ROOT = 'AI-Chem-B4-B1'
+ROOT = 'AI-Chem-B4-B2'
+PARENT = 'b8d71080ed717a046945ae937042196c2c0cc01d'
 BASE = '2511e7e0192e7531d2d88a5f1fcc96932ca9f85c'
-ACTIONS = ('S2ReleaseReview','S2Issue','S2ManagedRun','S2Revoke')
+PERSONAL_ACTIONS = ('S2PersonalReleaseReview','S2PersonalIssue','S2PersonalRun')
+ACTIONS = ('S2ReleaseReview','S2Issue','S2ManagedRun','S2Revoke',*PERSONAL_ACTIONS)
 REQUIRED = ('ADDENDUM_NOT_EFFECTIVE','RESIDUAL_RISK_NOT_ACCEPTED','ACCOUNT_UNVERIFIED',
             'NO_VERIFIED_BUDGET','APPROVAL_REQUIRED','FINAL_CONFIRMATION_REQUIRED')
 MIN_SEND = 31   # leave a complete 30 second exchange and epoch rounding margin
 
 
 def check_managed(g, simulated, rows):
-    policy = risk.policy()
+    operator = g.policy_id==personal.ID
+    policy = personal.policy() if operator else risk.policy()
+    lanes = PERSONAL_LANES if operator else CHECK_LANES
     b = policy['candidate_nusd']
-    check(not simulated and g.lane in ('live',*CHECK_LANES)
+    check(not simulated and g.lane in ('live',*lanes)
           and all(account.pin(v) for v in (g.release_digest,g.decisions_digest,g.account_review))
           and g.policy_id==policy['id'] and 0<g.duration<=policy['approval_seconds']
           and all(r.bound_evidence is None and r.billable_input_ceiling is None for r in rows)
@@ -36,7 +40,7 @@ def check_managed(g, simulated, rows):
           'MANAGED_SCOPE')
 
 
-def verify_local(g, db, installation, owner, receipts, now):
+def verify_local(g, db, installation, owner, receipts, now, *, desk=None):
     check(type(g) in (S2Grant,ManagedGrant) and
           g.campaign==('managed-g4' if type(g) is ManagedGrant else 'paid-s2')
           and g.mode=='API_SYNTHETIC' and not db.simulated,'APPROVAL_SCOPE')
@@ -47,6 +51,11 @@ def verify_local(g, db, installation, owner, receipts, now):
         check(g.initial_tip==h.tip,'AUDIT_CHANGED')
     else:
         check(all(c['approval']==g.fingerprint for c in h.claims),'APPROVAL_CHANGED')
+    if type(g) is ManagedGrant and g.policy_id==personal.ID:
+        check(type(desk) is Desk and desk.personal and desk.db is db,'MANAGED_SCOPE')
+        _,_,_,p,form,facts,_ = desk._required()
+        check(g.account_review==digest(form) and g.release_digest==digest(desk.load('release'))
+              and g.expires<=facts['expires'] and g.policy_id==p['id'],'APPROVAL_CHANGED')
     g.verify(db.context,now,False)
 
 
@@ -55,9 +64,11 @@ def expiry(epoch):
         epoch,timezone(timedelta(hours=9))).isoformat())
 
 
-def screen(index, challenge, expires, account_id):
-    p = risk.policy()
-    return '\n'.join([risk.DECISIONS[index],p['id']+' '+risk.PIN,
+def screen(index, challenge, expires, account_id, operator=False):
+    p = personal.policy() if operator else risk.policy()
+    pin = personal.PIN if operator else risk.PIN
+    return '\n'.join([risk.DECISIONS[index],p['id']+' '+pin,
+        *([personal.WARNING] if operator else []),
         'G4 Standard medium · 모델당 무료 count 1회, 유료 생성 1회 · 최대 HTTP 8회',
         '입력 8192, 출력 1024 이하 · 실패 과금은 같은 단가 또는 무료, 추가 요금 없음 조건',
         '계정·가격 검토 지문 '+account_id,
@@ -116,12 +127,15 @@ def save(path,body):
 
 class Desk:
     """A permanent issue claim, chained decisions, and an exclusive dispatch fence."""
-    def __init__(self,db,local,io):
+    def __init__(self,db,local,io,*,operator=False):
         from .boundary_check import IsolatedIO
         self.db,self.local,self.io = db,local,io
         self.isolated = type(io) is IsolatedIO
+        self.personal = operator
+        self.route = self.session = None
+        lanes = PERSONAL_LANES if operator else CHECK_LANES
         check(not db.simulated and db.root.parent.name==ROOT and
-              ((self.isolated and db.root.name in CHECK_LANES and io.lane==db.root.name)
+              ((self.isolated and db.root.name in lanes and io.lane==db.root.name)
                or (type(io) is LocalIO and db.root.name=='live' and os.name=='nt')),
               'MANAGED_SCOPE')
         self.state = db.root if self.isolated else db.root.parent/'state'
@@ -160,22 +174,30 @@ class Desk:
         now = self.now()
         check(type(b) is Binding and account.pin(b.installation) and account.pin(b.owner)
               and account.pin(b.receipts) and re.fullmatch('[a-f0-9]{40}',b.tree)
-              and ctx==scope(ctx['commit']) and ctx['commit']!=BASE,'INSTALLATION_CHANGED')
+              and ctx==scope(ctx['commit']) and ctx['commit'] not in (BASE,PARENT),'INSTALLATION_CHANGED')
         check(h.last_time<=now,'CLOCK')
-        p = risk.policy()
+        p = personal.policy() if self.personal else risk.policy()
         release = dict(commit=ctx['commit'],tree=b.tree,code=ctx['code'],scope=digest(ctx),
                        realm=self.io.realm,lane=self.db.root.name,operator=b.owner,
                        receipts=b.receipts,installation=b.installation,journal=h.installation,
                        initial=h.sentinel,contract=ctx['contract'],policy=risk.PIN,text=risk.TEXT,
                        matrix=S2_MATRIX)
+        if self.personal:
+            check(p['minimum_send_seconds']==MIN_SEND,'POLICY_SCOPE')
+            release.update(personal=personal.PIN,personal_text=personal.TEXT)
         return b,h,release,p,now
+
+    def terms(self):
+        return self.io.terms if self.isolated else personal.REVIEWED_TERMS
 
     def review_release(self):
         b,h,release,_,now = self.context()
         check(not b.blockers and not h.steps and not self.exists('revoked')
               and not self.exists('issue') and not self.exists('consumed'),'OFFLINE_RELEASE')
-        message = ('독립 검토한 B4-B1 릴리스의 커밋과 트리를 입력하세요. 운영 승인은 별도입니다.\n'
+        message = ('독립 검토한 B4-B2 릴리스의 커밋과 트리를 입력하세요. 운영 승인은 별도입니다.\n'
                    'REVIEW <commit> <tree>')
+        if self.personal:
+            message = personal.ID+' 개인용 경로\n'+message
         check(self.io.ask(message)=='REVIEW '+release['commit']+' '+release['tree'],'OFFLINE_RELEASE')
         current,ledger,bound,_,_ = self.context()
         check(current==b and bound==release and not ledger.steps
@@ -192,11 +214,18 @@ class Desk:
             check(set(r)=={'binding','at'} and integer(r['at'],account.MIN_TIME,now),'CLOCK')
             if r['binding']!=release:
                 blockers.append('OFFLINE_RELEASE')
-        form,sources = self.io.evidence(self.state)
-        facts = account.inspect(form,sources,self.io.realm,b.installation,h.installation,now)
-        if facts['account']!='VERIFIED':
+        if self.personal:
+            _,revision,record = personal.current(self)
+            form,facts = personal.assess(record,release,now,self.terms())
+            form['revision'] = revision
+            good_account,good_price = facts['account_eligible'],facts['price_eligible']
+        else:
+            form,sources = self.io.evidence(self.state)
+            facts = account.inspect(form,sources,self.io.realm,b.installation,h.installation,now)
+            good_account,good_price = facts['account']=='VERIFIED',facts['price']=='VERIFIED'
+        if not good_account:
             blockers.append('ACCOUNT_UNVERIFIED')
-        if facts['price']!='VERIFIED':
+        if not good_price:
             blockers.append('PRICE_SCOPE_UNVERIFIED')
         if self.exists('revoked'):
             blockers.append('REVOKED')
@@ -215,6 +244,9 @@ class Desk:
         check(end-now>=MIN_SEND,'EXPIRED')
         check(not self.exists('issue') and not any(self.exists('decision-'+str(i))
               for i in range(1,7)),'RUN_CONSUMED')
+        # A long dashboard review on the same desk does not consume authority time.
+        self.start = self.io.monotonic()
+        self.first = now
         ticket = dict(id=uuid4().hex,start=now,end=end,release=digest(self.load('release')),
                       evidence=digest(form),policy=digest(p),realm=self.io.realm)
         save(self.path('issue'),ticket)
@@ -231,7 +263,9 @@ class Desk:
 
     def _decide(self,index,g,last):
         challenge = f'S2 {index+1} {last[:16]}'
-        check(self.io.ask(screen(index,challenge,g.expires,g.account_review))==challenge,'CANCELLED')
+        if self.personal:
+            challenge = personal.ID+' '+challenge
+        check(self.io.ask(screen(index,challenge,g.expires,g.account_review,self.personal))==challenge,'CANCELLED')
         check(self.read(index)==(g,last),'APPROVAL_CHANGED')
         save(self.path('decision-'+str(index+1)),
              dict(index=index+1,action=risk.DECISIONS[index],previous=last,at=self.now()))
@@ -272,7 +306,7 @@ class Desk:
             tier='default',tariffs_digest=digest([asdict(tariff(m,now,False)) for m in MODELS]),
             account_review=ticket['evidence'],lane=self.db.root.name,release_digest=ticket['release'],
             decisions_digest=fingerprint,policy_id=p['id'])
-        verify_local(g,self.db,b.installation,b.owner,b.receipts,now)
+        verify_local(g,self.db,b.installation,b.owner,b.receipts,now,desk=self)
         return g,previous
 
     def status(self):
@@ -319,6 +353,17 @@ class Desk:
         check(not self.exists('revoked'),'REVOKED')
 
     def check_key(self,key):
+        if self.personal:
+            _,_,_,_,form,_,_ = self._required()
+            check(self.active and digest(form)==self.active[0].account_review and self.route and
+                  all(personal.parse(k,v)==form['record']['values'][k]
+                      for k,v in zip(personal.TARGET,self.route)),'CREDENTIAL_SCOPE')
+            # Session continuity only. No assertion of provider key ownership.
+            mark = sha256(key.encode())
+            if self.session is None:
+                self.session = mark
+            check(hmac.compare_digest(mark,self.session),'CREDENTIAL_SCOPE')
+            return
         form,_ = self.io.evidence(self.state)
         check(self.active and digest(form)==self.active[0].account_review
               and hmac.compare_digest(sha256(key.encode()),form['account']['credential_binding']),
@@ -332,11 +377,13 @@ class Desk:
         g,last = self.read(5)
         # A crash or refusal during the final prompt is terminal too.
         save(self.path('consumed'),dict(run=g.fingerprint))
-        self._decide(5,g,last)
-        self.active = self.read(6)
         try:
+            if self.personal:
+                self.route = personal.routing(self)
+            self._decide(5,g,last)
+            self.active = self.read(6)
             self.confirm()
             client = S2Channel(g,self.db,self.confirm,desk=self)
             return s2.execute(self.db,g.installation,g,client,wall=self.io.wall,checkpoint=checkpoint)
         finally:
-            self.active = None
+            self.active = self.session = self.route = None

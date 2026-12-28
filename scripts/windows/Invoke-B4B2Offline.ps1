@@ -1,0 +1,244 @@
+# Windows PowerShell 5.1. Runs only offline commands, never an approval or transport.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory=$true)][ValidateSet(1,2)][int]$Part,
+    [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ExpectedCommit
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+trap {
+    if ($_.Exception.Message -eq 'INDEPENDENT_RUN') {
+        Write-Host 'INDEPENDENT_RUN: close this window and run only Part 2 in a new PowerShell window.'
+    }
+    Write-Host 'STOP. Keep all installations and ledgers. No retry or approval.'
+    exit 4
+}
+if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) { throw 'PS51' }
+$parent = 'b8d71080ed717a046945ae937042196c2c0cc01d'
+$b1Source = Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-B1-src'
+$b4a = '2511e7e0192e7531d2d88a5f1fcc96932ca9f85c'
+$b4aSource = Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-A-src'
+$c1 = '45a7bde09ed963610c913ec351476ebc013f8eab'
+$c1Source = Join-Path $env:LOCALAPPDATA 'AI-Chem-B3-C-1-src'
+$previous = 'd58e5f0d08de72a23d8676c6f7898421ae78714d'
+$priorSource = Join-Path $env:LOCALAPPDATA 'AI-Chem-B3-C-src'
+$base = 'f539f92bb097011fe50cf38e8e9d2ca596222e91'
+$source = Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-B2-src'
+$runtime = Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-B2'
+$oldSource = Join-Path $env:LOCALAPPDATA 'AI-Chem-B3-A-src'
+$oldRuntime = Join-Path $env:LOCALAPPDATA 'AI-Chem-B3-A'
+$entry = Join-Path $PSScriptRoot 'Invoke-AIChem.ps1'
+if ($PSScriptRoot -ne (Join-Path $source 'scripts\windows')) { throw 'Wrong location' }
+Set-Location -LiteralPath $source
+foreach ($repo in @($source,$oldSource,$priorSource,$c1Source,$b4aSource,$b1Source)) {
+    $target = if ($repo -eq $source) { $ExpectedCommit } elseif ($repo -eq $priorSource) { $previous } elseif ($repo -eq $c1Source) { $c1 } elseif ($repo -eq $b4aSource) { $b4a } elseif ($repo -eq $b1Source) { $parent } else { $base }
+    $tip = git --no-optional-locks -C $repo rev-parse HEAD
+    if ($LASTEXITCODE -or $tip -ne $target) { throw 'Commit mismatch' }
+    $dirty = git --no-optional-locks -C $repo status --porcelain --untracked-files=all
+    if ($LASTEXITCODE -or $dirty) { throw 'Source changed' }
+    $contract = Join-Path $repo 'src\ai_chem_input\early_integration\AI_Chem_Phase_2_Early_Integration_Contracts_v1.0.json'
+    if ((Get-FileHash -LiteralPath $contract -Algorithm SHA256).Hash -ne '3f4c05c55543484eb856512021b856570d87043d94d8ea2859c6f1ae345d8635') {
+        throw 'Contract mismatch'
+    }
+}
+$actualParent = git show -s --format='%P' HEAD
+if ($LASTEXITCODE -or $actualParent -ne $parent) { throw 'Parent' }
+$branch = git branch --show-current
+if ($LASTEXITCODE -or $branch -ne 'codex/phase2-early-ei-c2-b4-b2') { throw 'Branch' }
+$origin = git remote get-url origin
+if ($LASTEXITCODE -or $origin -ne 'https://github.com/Kohn-Sham-Pople/AI-Chem.git') { throw 'Release' }
+
+function Invoke-B4B2Step([string]$Name, [hashtable]$Setup=@{}) {
+    $script:step += 1
+    Write-Progress -Activity "B4-B2 offline part $Part" -Status $Name -PercentComplete ([Math]::Min(99,10*$script:step))
+    Write-Host "[$Part] $Name ..."
+    $raw = & $entry -Action $Name -Lane offline -Runtime $runtime -ExpectedCommit $ExpectedCommit -Json @Setup
+    if ($LASTEXITCODE) {
+        if ($raw -match 'INDEPENDENT_RUN') { throw 'INDEPENDENT_RUN' }
+        Write-Host ('STOP ' + $Name)
+        throw $Name
+    }
+    if (!$raw) { throw 'EMPTY' }
+    $r = ConvertFrom-Json -InputObject $raw
+    if ($r.PSObject.Properties['error'] -or $r.action -ne $Name) { throw 'FAILED' }
+    if ($r.commit -ne $ExpectedCommit -or $r.live_dispatch -ne 'HOLD' -or
+        $r.actual_api_requests -ne 0 -or $r.actual_cost_usd -ne 0 -or
+        $r.operational_budget_nusd -ne 0 -or $r.live_api_approval -ne $false) { throw 'Guard' }
+    return $r
+}
+
+$script:step = 0
+$envCheck = Invoke-B4B2Step EnvironmentCheck
+$envCheck | Select-Object platform,python,sqlite,git,acl_api,runtime_exists
+$prior = (Invoke-B4B2Step S2History).prior
+if ($prior.release -ne $parent -or $prior.s1.release -ne $base -or
+    $prior.s1.measured -ne 4 -or $prior.s1.generation_authority -ne $false -or
+    $prior.s1.approval_imported -ne $false -or
+    $prior.s1.s1_matrix -ne '1cecb60b5750206436d936ea8f7aaeb2be35fb51226ccc118b4aa1f1cc8cdbb4') {
+    throw 'Prior records'
+}
+$prior.s1.counts | Format-List
+
+function Assert-S2Offline($r) {
+    $s = $r.s2
+    $t = $s.synthetic.totals
+    if ($r.prior_digest -ne $prior.evidence_digest -or
+        $s.plan.matrix -ne '266dba99803e9621e8040a76ba95799cc7dc0f849e834ba906f1186bedb57b3e' -or
+        $s.plan.requests.Count -ne 8 -or $s.synthetic.disposition -ne 'COMPLETE' -or
+        $t.unresolved -ne 0 -or $t.generation_requests -ne 4 -or $t.token_count_requests -ne 4 -or
+        $t.settled_nusd -ne 29836800 -or $s.live.totals.total_provider_requests -ne 0 -or
+        $s.budget_nusd -ne 0 -or $s.approval_verified -ne $false -or $s.readiness -ne 'BLOCKED' -or
+        $s.blockers -notcontains 'BOUND_UNVERIFIED' -or $s.blockers -notcontains 'APPROVAL_REQUIRED' -or
+        $s.credential -ne 'NOT_READ' -or $s.plan.campaign_candidate.approved -ne $false) {
+        throw 'S2 guard'
+    }
+    $normal = $s.boundary.'boundary-check'
+    $over = $s.boundary.'boundary-over'
+    foreach ($record in @($normal,$over)) {
+        if ($record.transport -ne 'MEMORY_ONLY' -or $record.actual_api_requests -ne 0) { throw 'Isolation' }
+    }
+    if ($normal.disposition -ne 'COMPLETE' -or $normal.totals.reserved_nusd -ne 284160000 -or
+        $normal.totals.settled_nusd -ne 29836800 -or $normal.totals.unresolved -ne 0 -or
+        $normal.totals.token_count_requests -ne 4 -or $normal.totals.generation_requests -ne 4 -or
+        $over.disposition -ne 'HOLD' -or $over.last_difference -ne 5040000 -or
+        $over.totals.incident_exposure_nusd -ne 30640000 -or $over.totals.total_provider_requests -ne 4) {
+        throw 'Operational replay'
+    }
+    $okPersonal = $s.boundary.'personal-check'
+    $overPersonal = $s.boundary.'personal-over'
+    $missing = $s.boundary.'personal-unknown'
+    foreach ($record in @($okPersonal,$overPersonal,$missing)) {
+        if ($record.transport -ne 'MEMORY_ONLY' -or $record.actual_api_requests -ne 0 -or
+            $record.hypothetical_terms -ne $true -or $record.account_source -ne 'OPERATOR_ATTESTED' -or
+            $record.key_attribution -ne 'UNKNOWN') { throw 'Personal isolation' }
+    }
+    if ($okPersonal.disposition -ne 'COMPLETE' -or $okPersonal.totals.reserved_nusd -ne 284160000 -or
+        $okPersonal.totals.settled_nusd -ne 29836800 -or $okPersonal.totals.unresolved -ne 0 -or
+        $okPersonal.totals.token_count_requests -ne 4 -or $okPersonal.totals.generation_requests -ne 4 -or
+        $overPersonal.disposition -ne 'HOLD' -or $overPersonal.last_difference -ne 5040000 -or
+        $overPersonal.totals.incident_exposure_nusd -ne 30640000 -or
+        $overPersonal.totals.total_provider_requests -ne 4 -or $missing.disposition -ne 'HOLD' -or
+        $missing.totals.total_provider_requests -ne 2 -or $missing.totals.unresolved -ne 1 -or
+        $missing.totals.unknown_exposure_nusd -ne 2560000) { throw 'Operator boundary' }
+    $p = $s.personal
+    if ($p.default -ne 'STRICT' -or $p.active -ne $false -or $p.decisions -ne 0 -or
+        $p.release_eligible -ne $false -or $p.actual_result -ne 'NOT_RUN' -or
+        $p.evidence.hypothetical -ne $false -or $p.evidence.policy_status -ne 'PROPOSED' -or
+        $p.evidence.record -ne 'MISSING' -or $p.evidence.eligible -ne $false -or
+        $p.strict_reason -ne 'BOUND_UNVERIFIED') { throw 'Personal disabled' }
+    Write-Host 'Isolated personal G4 4+4, Terra stop, missing usage held. Provider conditions hypothetical.'
+    $g = $s.managed
+    if ($g.default -ne 'STRICT' -or $g.active -ne $false -or $g.decisions -ne 0 -or
+        $g.release_eligible -ne $false -or $g.actual_result -ne 'NOT_RUN' -or
+        $g.evidence.account -ne 'UNKNOWN' -or $g.evidence.price -ne 'UNKNOWN' -or
+        $g.provider_bound_status -ne 'UNVERIFIED' -or $s.strict.automatic_exception -ne $false) {
+        throw 'Authorization'
+    }
+    foreach ($code in @('OFFLINE_RELEASE','ACCOUNT_UNVERIFIED','PRICE_SCOPE_UNVERIFIED',
+        'ADDENDUM_NOT_EFFECTIVE','RESIDUAL_RISK_NOT_ACCEPTED','NO_VERIFIED_BUDGET',
+        'APPROVAL_REQUIRED','FINAL_CONFIRMATION_REQUIRED','BOUND_UNVERIFIED')) {
+        if ($s.blockers -notcontains $code) { throw 'Blockers' }
+    }
+    if ($Part -eq 2 -and $s.blockers -contains 'INSTALLATION_RECEIPTS') { throw 'Receipts' }
+    $risk = $s.risk
+    $ok = $risk.examples.'risk-offline'
+    $bad = $risk.examples.'overspend-offline'
+    if ($risk.policy.status -ne 'PROPOSED' -or $risk.policy.default -ne 'STRICT' -or
+        $risk.managed_risk_active -ne $false -or $risk.residual_risk_accepted -ne $false -or
+        $risk.provider_bound_status -ne 'UNVERIFIED' -or $risk.exception_review -ne 'BLOCKED' -or
+        $s.blockers -notcontains 'ACCOUNT_UNVERIFIED' -or $s.blockers -notcontains 'NO_VERIFIED_BUDGET' -or
+        $ok.disposition -ne 'COMPLETE' -or $ok.totals.token_count_requests -ne 4 -or
+        $ok.totals.generation_requests -ne 4 -or $ok.totals.unresolved -ne 0 -or
+        $ok.totals.reserved_nusd -ne 284160000 -or $ok.totals.settled_nusd -ne 29836800 -or
+        $bad.disposition -ne 'HOLD' -or $bad.incident -ne 'OVER_LIMIT' -or
+        $bad.totals.total_provider_requests -ne 4 -or $bad.totals.incident_exposure_nusd -ne 30640000 -or
+        $bad.requests[3].settlement_difference -ne 5040000) { throw 'Risk guard' }
+    $expected = @(268800,2688000,5376000,21504000)
+    for ($i=0; $i -lt 4; $i++) {
+        if ($ok.requests[2*$i+1].actual_usage_cost -ne $expected[$i]) { throw 'Settlement' }
+    }
+    Write-Host 'Fixture G 284160000 nUSD reserved, 29836800 settled. Overspend stopped after Terra.'
+    $t | Select-Object token_count_requests,generation_requests,settled_nusd,unresolved
+    $s.plan.scenarios.PSObject.Properties | ForEach-Object {
+        [pscustomobject]@{Scenario=$_.Name; S2_nUSD=$_.Value.s2_nusd; Campaign_nUSD=$_.Value.campaign_nusd}
+    } | Format-Table
+    Write-Host ('Blocked by ' + ($s.blockers -join ', '))
+}
+
+if ($Part -eq 1) {
+    if (!$envCheck.runtime_exists) {
+        $wheel = Join-Path $oldRuntime 'tzdata-2025.2-py2.py3-none-any.whl'
+        $init = Invoke-B4B2Step InitializePersistent @{Wheel=$wheel}
+        if (!$init.venv -or !$init.tzdata -or !$init.zoneinfo) { throw 'Setup' }
+    }
+    $v = Invoke-B4B2Step OfflineValidate
+    $m = $v.campaign
+    if ($v.offline_validation -ne 'PASS' -or $m.slots -ne 384 -or $m.fixture_pass -ne 384 -or
+        $m.tool_calls -ne 432 -or $m.virtual_requests -ne 816 -or $m.missing -or $m.duplicates) {
+        throw 'Offline campaign'
+    }
+    $m | Select-Object slots,fixture_pass,tool_calls,virtual_requests,missing,duplicates
+    $dry = Invoke-B4B2Step SmokeDryRun
+    if (!$dry.smoke.full_replay -or $dry.smoke.totals.unresolved -or
+        $dry.smoke.totals.generation_requests -ne 52 -or $dry.smoke.totals.token_count_requests -ne 56) {
+        throw 'Offline regression'
+    }
+    $fixture = Invoke-B4B2Step S2Rehearsal
+    $pilot = Invoke-B4B2Step S2BoundaryCheck
+    Assert-S2Offline $pilot
+    $pre = Invoke-B4B2Step S2Preflight
+    Assert-S2Offline $pre
+    $first = $pilot
+    if ($first.persistence_status -eq 'PERSISTENCE_NOT_RUN') { $first = Invoke-B4B2Step PersistenceStart }
+    if (!$first.first_receipt -or $first.installation -ne $v.installation) { throw 'First receipt' }
+    $first | Select-Object persistence_status,offline_functional
+    $final = $first
+} else {
+    $start = Invoke-B4B2Step PersistenceStatus
+    $end = $start
+    if ($start.persistence_status -eq 'PERSISTENCE_PENDING') { $end = Invoke-B4B2Step PersistenceVerify }
+    if ($end.persistence_status -ne 'PERSISTENCE_PASS' -or !$end.second_receipt -or
+        $start.first_receipt -ne $end.first_receipt -or $start.installation -ne $end.installation) {
+        throw 'Continuity'
+    }
+    $cost = Invoke-B4B2Step S2Reconcile
+    $review = Invoke-B4B2Step S2Preflight
+    $diagnosis = Invoke-B4B2Step S2AccountCheck
+    $facts = $diagnosis.account_check
+    if ($facts.account -ne 'UNKNOWN' -or $facts.price -ne 'UNKNOWN' -or
+        $facts.fields.failure.source -ne 'UNKNOWN' -or $facts.fields.extras.source -ne 'UNKNOWN' -or
+        $facts.fields.rates.source -ne 'INDEPENDENTLY_VERIFIED' -or $facts.key_attribution -ne 'UNKNOWN') {
+        throw 'Evidence sources'
+    }
+    $facts | Select-Object record,account,price,key_attribution,provider_bound,eligible
+    $export = Invoke-B4B2Step ExportS2Report
+    foreach ($r in @($cost,$review,$diagnosis,$export)) {
+        if ($r.installation -ne $end.installation -or $r.first_receipt -ne $end.first_receipt -or
+            $r.second_receipt -ne $end.second_receipt -or $r.prior_digest -ne $prior.evidence_digest -or
+            $r.s2.synthetic.audit_tip -ne $cost.s2.synthetic.audit_tip -or
+            $r.s2.risk.examples.'risk-offline'.audit_tip -ne $cost.s2.risk.examples.'risk-offline'.audit_tip -or
+            $r.s2.risk.examples.'overspend-offline'.audit_tip -ne $cost.s2.risk.examples.'overspend-offline'.audit_tip -or
+            $r.s2.boundary.'boundary-check'.tip -ne $cost.s2.boundary.'boundary-check'.tip -or
+            $r.s2.boundary.'boundary-over'.tip -ne $cost.s2.boundary.'boundary-over'.tip -or
+            $r.s2.boundary.'personal-check'.tip -ne $cost.s2.boundary.'personal-check'.tip -or
+            $r.s2.boundary.'personal-over'.tip -ne $cost.s2.boundary.'personal-over'.tip -or
+            $r.s2.boundary.'personal-unknown'.tip -ne $cost.s2.boundary.'personal-unknown'.tip -or
+            $r.s2.live.audit_tip -ne $cost.s2.live.audit_tip) { throw 'Reconciliation' }
+    }
+    Assert-S2Offline $export
+    $export | Select-Object persistence_status,offline_functional,export
+    $final = $end
+}
+if ((Invoke-B4B2Step S2History).prior.evidence_digest -ne $prior.evidence_digest) { throw 'History' }
+$last = Invoke-B4B2Step PersistenceStatus
+if ($last.installation -ne $final.installation -or $last.first_receipt -ne $final.first_receipt -or
+    $last.second_receipt -ne $final.second_receipt -or $last.offline_functional -ne 'OFFLINE_FUNCTIONAL_PASS') {
+    throw 'Final comparison'
+}
+Write-Progress -Activity "B4-B2 offline part $Part" -Completed
+if ($Part -eq 1) {
+    Write-Host 'Close this window. Run Part 2 in a new PowerShell window.'
+} else {
+    Write-Host 'Offline acceptance complete. Memory HTTP only. Live dispatch HOLD.'
+}
+exit 0

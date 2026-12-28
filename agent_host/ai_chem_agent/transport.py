@@ -37,7 +37,7 @@ def log_headers():
     return {'Authorization':'[REDACTED]', 'Content-Type':'application/json'}
 
 
-def _post(body, credential, connect, remaining, path=PATH):
+def _post(body, credential, connect, remaining, path=PATH, route=None):
     """One fresh http.client connection. No redirects, retries or proxy discovery."""
     check(HOST == 'api.openai.com' and path in ('/v1/responses','/v1/responses/input_tokens'), 'ENDPOINT')
     check(type(body) is bytes and 0 < len(body) <= ENVELOPE, 'SIZE')
@@ -46,8 +46,13 @@ def _post(body, credential, connect, remaining, path=PATH):
         client.set_debuglevel(0)
         client.connect()
         client.sock.settimeout(remaining())
-        client.request('POST', path, body=body, headers={
-            'Content-Type': 'application/json', 'Authorization': 'Bearer '+credential()})
+        headers = {'Content-Type':'application/json','Authorization':'Bearer '+credential()}
+        if route is not None:
+            import re
+            check(len(route)==2 and re.fullmatch('org[-_][A-Za-z0-9_-]{3,80}',route[0])
+                  and re.fullmatch('proj_[A-Za-z0-9_-]{3,80}',route[1]),'CREDENTIAL_SCOPE')
+            headers.update({'OpenAI-Organization':route[0],'OpenAI-Project':route[1]})
+        client.request('POST',path,body=body,headers=headers)
         client.sock.settimeout(remaining())
         response = client.getresponse()
         length = response.getheader('Content-Length')
@@ -65,7 +70,7 @@ def _post(body, credential, connect, remaining, path=PATH):
         client.close()
 
 
-def _worker(body, seconds, factory, path=PATH):
+def _worker(body, seconds, factory, path=PATH, route=None):
     end = time.monotonic()+seconds
 
     def remaining():
@@ -75,7 +80,7 @@ def _worker(body, seconds, factory, path=PATH):
 
     try:
         connect, credential = factory()
-        reply = _post(body, credential, connect, remaining, path)
+        reply = _post(body, credential, connect, remaining, path, route)
         meta = json.dumps([reply.status, reply.request_id]).encode()
         check(len(meta) <= 1024, 'TRANSPORT')
         data = meta+b'\n'+reply.raw
