@@ -16,6 +16,7 @@ BASE = '45a7bde09ed963610c913ec351476ebc013f8eab'
 B1_BASE = '2511e7e0192e7531d2d88a5f1fcc96932ca9f85c'
 B2_BASE = 'b8d71080ed717a046945ae937042196c2c0cc01d'
 B3_BASE = '08285bf535c7a7b49deb7afcffdae7744b9d9920'
+B32_BASE = '7b7d20e3ed12ce6694ed6dac409364f5d91a289b'
 B31_BASE = '5d0915bf2f13e5f80d0a9eaf292528a434a1d5bc'
 MANAGED = ('S2ReleaseReview','S2Issue','S2ManagedRun','S2Revoke','S2PersonalReleaseReview','S2PersonalIssue','S2PersonalRun','S2ResidualReleaseReview','S2ResidualIssue','S2ResidualRun','S2KeyReleaseReview','S2KeyIssue','S2KeyRun')
 WIN = os.name == 'nt'
@@ -56,7 +57,7 @@ def source(expected):
             or git('status','--porcelain','--untracked-files=all')):
         raise ValueError
     git('merge-base','--is-ancestor',BASE,head)
-    if git('show','-s','--format=%P',head)!=B31_BASE:
+    if git('show','-s','--format=%P',head)!=B32_BASE:
         raise ValueError
     version = git('--version')
     if not re.fullmatch(r'git version [\w.+-]+',version):
@@ -166,6 +167,7 @@ def main(args, out):
               and args.lane==('live' if action in ('S2Run',*MANAGED) else 'offline'),'EXPLICIT_SCOPE')
         if action in ('S2Run',*MANAGED):
             check(WIN and args.host_pid,'WINDOWS_REQUIRED')
+            check(action=='S2Revoke','PRIOR_UNRESOLVED')
     if action=='SmokeRun':
         check(args.expected and args.stage and args.model and args.lane=='live','EXPLICIT_SCOPE')
     if action in ('CountOnlyApprove','CountOnlyRun'):
@@ -182,7 +184,7 @@ def main(args, out):
     if WIN:
         from ai_chem_agent import persistence
         # Keep the old source, state, databases and all B3-A receipts untouched.
-        check(root.name=='AI-Chem-B4-B3-1', 'VERSIONED_ROOT')
+        check(root.name=='AI-Chem-B4-B3-2', 'VERSIONED_ROOT')
         persistence.native_locations(root, creating=create or test)
         states['WINDOWS_BOOTSTRAP']='FAIL'
     confined(root)

@@ -5,7 +5,7 @@ import time
 from uuid import uuid4
 
 from ai_chem_input.provenance import sha256
-from . import Stop, check
+from . import Stop, check, compatibility
 from .adapter import billing_identity, decode, envelope, normalize
 from .profiles import PRICE_VERSION, Usage
 from .smoke_policy import STAGES, CountGrant, Grant, RehearsalGrant, RiskFixture, ManagedGrant, S2Grant, s2_plan, digest, scope
@@ -183,6 +183,8 @@ class Stage:
         except (Exception,KeyboardInterrupt) as exc:
             # Evaluation may fail after a final, attributable usage record.
             # An interrupted settlement or an unpriced response stays encumbered.
+            if isinstance(exc,compatibility.Incompatible):
+                info['diagnostic'] = exc.detail
             status = 'USAGE_UNKNOWN'
             if gen and 'usage' in info:
                 usage = info['usage']
@@ -203,21 +205,14 @@ class Stage:
 
     def generation(self,reply,info,receipt,bound):
         data = decode(reply)
+        fixed = type(self.grant) in (S2Grant,RiskFixture,ManagedGrant)
         try:
             if reply.status!=200 or data.get('error') is not None:
                 # Preserve attributable final usage on failed responses, too.
                 if data.get('status')!='failed' or data.get('usage') is None:
-                    envelope(reply,self.model,data)
-            identity = billing_identity(reply,data,self.model)
-            info_cfg = data.get('reasoning')
-            options = data.get('prompt_cache_options')
-            check(options is None or (type(options) is dict and
-                  not options.keys()-{'mode','ttl','comparison_response_id'} and
-                  options.get('mode','implicit')=='implicit' and options.get('ttl','30m')=='30m'
-                  and options.get('comparison_response_id') is None),'INCOMPATIBLE')
-            check(type(info_cfg) is dict and info_cfg.get('mode','standard')=='standard'
-                  and not info_cfg.get('experimental')
-                  and data.get('prompt_cache_retention') in (None,'30m'),'INCOMPATIBLE')
+                    envelope(reply,self.model,data,fixed=fixed)
+            identity = billing_identity(reply,data,self.model,fixed=fixed)
+            compatibility.generation_terms(data)
         except Stop as exc:
             if str(exc)=='MODEL_REVISION_UNVERIFIED':
                 # Never persist an arbitrary provider string. Only a date snapshot is displayable.
@@ -248,7 +243,7 @@ class Stage:
         check(not difference,'COUNT_DIFFERENCE')
         check(not u.write12, 'CACHE_POLICY')
         check(u.outputs<=self.grant.output_limit and charge<=bound['maximum'],'OVER_LIMIT')
-        envelope(reply,self.model,data)
+        envelope(reply,self.model,data,fixed=fixed)
         if self.grant.operation=='IDENTIFY':
             check(data.get('status')=='completed' and not data.get('incomplete_details'),'INCOMPLETE')
             return (None,None),charge

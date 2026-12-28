@@ -10,7 +10,7 @@ from .bounds import Ceiling
 from .profiles import MODELS, PRICE_VERSION, PIN, Usage, INPUT, OUTPUT, maximum, prices, profile, validate
 from .transport import COUNT, HOST, PATH
 
-VERSION = 'ei-c2-b4-b31-1'
+VERSION = 'ei-c2-b4-b32-1'
 # SHA-256 of the four reviewed B2.1 rows, including canonical and wire digests.
 COUNT_MATRIX = '1cecb60b5750206436d936ea8f7aaeb2be35fb51226ccc118b4aa1f1cc8cdbb4'
 COUNT_URL = 'https://api.openai.com/v1/responses/input_tokens'

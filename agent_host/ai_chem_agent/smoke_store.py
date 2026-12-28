@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from ai_chem_input.config import loads
 from ai_chem_input.provenance import canonical, sha256
-from . import check
+from . import check, compatibility
 from .profiles import PRICE_VERSION, Usage
 from .security import verify, write_new
 from .smoke_policy import (CountGrant, RehearsalGrant, RiskFixture, RISK_LANES, S2Grant, ManagedGrant, CHECK_LANES, PERSONAL_LANES, RESIDUAL_LANES, KEY_LANES, s2_plan, STAGES, digest, reservation_basis,
@@ -105,6 +105,9 @@ class History:
                                   (e['actual_usage_cost']>r['reserved_maximum_cost'] or
                                    e['usage']['inputs']>r['bound']['input_ceiling'] or
                                    e['usage']['outputs']>r['bound']['output_ceiling']), 'COST')
+                    if 'diagnostic' in e:
+                        check(e.get('failure')=='INCOMPATIBLE' and r['category']=='generation','DIAGNOSTIC')
+                        compatibility.validate(e['diagnostic'])
                     self.results[e['seq']] = e
                     for key in ('request','response_id','call_id'):
                         value = e.get(key)

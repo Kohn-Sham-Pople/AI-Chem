@@ -1,10 +1,11 @@
 """One Windows S2 installation. Strict and managed decisions use distinct entry points."""
 import os
+import subprocess
 import sys
 import time
 
 from ai_chem_agent import Stop, check, count_only, persistence, risk, s2
-from ai_chem_agent import operations, boundary_check
+from ai_chem_agent import operations, boundary_check, incident
 from ai_chem_agent.operations import verify_local
 from ai_chem_agent.readiness import observe_offline, publish
 from ai_chem_agent.security import verify, write_new
@@ -53,8 +54,8 @@ def prior_report(path,previous,examples,dry,live,normal,over,*,b3=False):
 
 
 def history(root):
-    """Read predecessor installations in place. Never open or copy an old approval."""
-    check(root.name in (ROOT,B4,operations.ROOT),'VERSIONED_ROOT')
+    """Read predecessor installations in place. Never import a prior authority."""
+    check(root.name in (ROOT,B4,operations.ROOT,operations.RECOVERY_ROOT),'VERSIONED_ROOT')
     a,c = root.with_name('AI-Chem-B3-A'),root.with_name('AI-Chem-B3-C')
     for old in (a,c):
         persistence.native_locations(old)
@@ -186,7 +187,77 @@ def history(root):
     paths = sorted(reports.glob('s2-*.json'))
     check(len(paths)==1,'PRIOR_REPORT')
     evidence = prior_report(paths[0],previous,replay,fixture,live,normal,over,b3=True)
-    return dict(s1=s1,release=operations.B31_PARENT,report=paths[0].name,evidence_digest=evidence)
+    if root.name!=operations.RECOVERY_ROOT:
+        return dict(s1=s1,release=operations.B31_PARENT,report=paths[0].name,evidence_digest=evidence)
+    try:
+        return recovery(root.with_name(operations.ROOT),s1,evidence,lanes+operations.KEY_LANES)
+    except FileNotFoundError:
+        raise Stop('PRIOR_FILE_MISSING') from None
+    except (KeyError,TypeError,ValueError,IndexError,AttributeError):
+        raise Stop('PRIOR_RECORD_FORMAT') from None
+
+
+def prior_code(source):
+    # Never import the predecessor. Git and the original cross-platform module digest must agree.
+    cmd = ['git','--no-optional-locks','-c','core.fsmonitor=false','-C',str(source)]
+    def git(*args):
+        try:
+            return subprocess.check_output(cmd+list(args),stderr=subprocess.DEVNULL,timeout=25)
+        except (OSError,subprocess.SubprocessError):
+            raise Stop('PRIOR_SOURCE') from None
+    check(git('show','-s','--format=%H %P %T','HEAD').decode('ascii').split()==
+          [operations.B32_PARENT,operations.B31_PARENT,incident.TREE]
+          and not git('status','--porcelain','--untracked-files=all'),'PRIOR_SOURCE')
+    roots = (source/'agent_host'/'ai_chem_agent',source/'src'/'ai_chem_input'/'early_integration')
+    check(digest([{p.name:sha256(p.read_text(encoding='utf8').encode())
+                   for p in root.glob('*.py')} for root in roots])==incident.CODE,'PRIOR_CODE')
+
+
+def recovery(old,s1,evidence,lanes):
+    prior_code(old.with_name(old.name+'-src'))
+    persistence.native_locations(old)
+    ctx = incident.context()
+    state = old/'state'
+    verify(state,directory=True,root=True)
+    for file,expected in ((old/'runtime.id',b'AI-Chem EI-C2-B1 private offline runtime\n'),
+                          (state/'s2-prior.json',canonical(evidence))):
+        verify(file)
+        check(file.read_bytes()==expected,'PRIOR_CHANGED')
+    marker = persistence.marker(old,ctx,lanes,readonly=True)
+    receipts = persistence.continuity(old,marker,'PersistenceStatus')
+    check(receipts[0]=='PASS','PRIOR_RECEIPTS')
+    dry,live,fixture,normal,over,*examples = [Journal(old/k,ctx,readonly=True) for k in lanes]
+    offline = reconcile(dry)
+    synthetic = s2.review(fixture)
+    risks = {j.root.name:risk.summary(j) for j in (normal,over)}
+    check(offline['full_replay'] and synthetic['disposition']=='COMPLETE'
+          and risks['risk-offline']['disposition']=='COMPLETE'
+          and risks['overspend-offline']['incident']=='OVER_LIMIT','PRIOR_INCOMPLETE')
+    results = {j.root.name:boundary_check.summarize(j) for j in examples}
+    check(set(results)==set(boundary_check.LANES) and all(
+        operations.read_record(j.root/'check-seal')==results[j.root.name] for j in examples),'PRIOR_BOUNDARY')
+    path = old/'reports'/'b2'/incident.REPORT
+    check(os.path.lexists(path),'PRIOR_REPORT_MISSING')
+    verify(path.parent,directory=True,root=True)
+    verify(path)
+    check(path.stat().st_size<=2**21,'PRIOR_REPORT')
+    raw = path.read_bytes()
+    check('s2-'+sha256(raw)[:24]+'.json'==incident.REPORT,'PRIOR_REPORT_DIGEST')
+    report = loads(raw)
+    check(raw==canonical(report) and report['installation_receipts']=='PASS'
+          and report['plan']['release']==operations.B32_PARENT
+          and report['plan']['matrix']==operations.S2_MATRIX
+          and report['live_dispatch']=='HOLD' and not report['approval_verified']
+          and not report['budget_nusd'] and report['key']['evidence']['record']=='MISSING'
+          and report['key']['evidence']['policy_digest']==operations.key_limit.PIN
+          and report['key']['evidence']['policy_text']==operations.key_limit.TEXT
+          and report['boundary']==results and report['synthetic']==synthetic
+          and report['risk']['examples']==risks,'PRIOR_REPORT')
+    link = digest([evidence,receipts,offline['audit_tip'],synthetic['audit_tip'],risks,results])
+    binding = operations.Binding(incident.TREE,marker,operator(),link,())
+    view = incident.replay(live,binding,state,report['live'],digest(report))
+    return dict(s1=s1,release=operations.B32_PARENT,report=incident.REPORT,incident=view,
+                evidence_digest=digest([evidence,view]))
 
 
 def prior_snapshot(root):
@@ -252,13 +323,16 @@ def prompt(g):
 def commands(root,args,out,ctx,offline,unchanged):
     action = args.action
     active = action=='S2Run'
-    check(root.name in (ROOT,B4,operations.ROOT) and args.expected==ctx['commit'] and not args.model and not args.stage
+    check(root.name in (ROOT,B4,operations.ROOT,operations.RECOVERY_ROOT) and args.expected==ctx['commit'] and not args.model and not args.stage
           and args.lane==('live' if active or action in operations.ACTIONS else 'offline'),'EXPLICIT_SCOPE')
     installation = out['installation']
     dry = Journal(root/'s2-offline',ctx)
     prior = history(root) if WIN else None
     if prior:
         seal = root/'state'/'s2-prior.json'
+        if root.name==operations.RECOVERY_ROOT:
+            incident.attach(root,prior,create=(action=='S2Rehearsal' and not dry.read().steps
+                                              and not os.path.lexists(seal)))
         if action=='S2Rehearsal' and not os.path.lexists(seal):
             check(not dry.read().steps,'PRIOR_MISSING')
             write_new(seal,canonical(prior['evidence_digest']))
@@ -319,7 +393,12 @@ def commands(root,args,out,ctx,offline,unchanged):
                    approval_verified=bool(grant),readiness='BLOCKED' if reasons else 'READY_FOR_CONFIRMATION',
                    budget_nusd=grant.stage_limit if grant else 0,
                    installation_receipts=out.get('windows_persistence'),live_dispatch='HOLD')
-    if root.name in (B4,operations.ROOT):
+    if root.name==operations.RECOVERY_ROOT and prior:
+        check(not actual['steps'] and not os.path.lexists(fence),'RECOVERY_LIVE_CHANGED')
+        summary['prior_incident'] = prior['incident']
+        reasons.append('PRIOR_UNRESOLVED')
+        summary['blockers'] = sorted(set(reasons))
+    if root.name in (B4,operations.ROOT,operations.RECOVERY_ROOT):
         summary['risk'] = risk.assessment(summary['plan'])
         summary['risk']['examples'] = {}
         for lane in risk.RISK_LANES:
@@ -337,10 +416,11 @@ def commands(root,args,out,ctx,offline,unchanged):
                 check(example['disposition']=='COMPLETE','REVIEW_REQUIRED')
         summary['strict_blockers'] = summary['blockers']
         summary['blockers'] = sorted(set(reasons+summary['risk']['missing']))
-        summary['required_evidence'] = {code:risk.REMEDY[code] for code in summary['blockers']}
+        summary['required_evidence'] = {code:'기존 미확정 비용 대조' if code=='PRIOR_UNRESOLVED'
+                                        else risk.REMEDY[code] for code in summary['blockers']}
         summary['readiness'] = 'BLOCKED'
     out['s2'] = summary
-    if root.name==operations.ROOT:
+    if root.name in (operations.ROOT,operations.RECOVERY_ROOT):
         from operational_actions import managed
         managed(root,args,out,ctx,offline,prior,unchanged,db,summary)
     if action=='ExportS2Report':

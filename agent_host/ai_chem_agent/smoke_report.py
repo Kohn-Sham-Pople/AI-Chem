@@ -131,6 +131,7 @@ def documents(db, readiness):
                     input_difference=r.get('input_difference'),input_count_source=r.get('input_count_source'),
                     reserved_maximum_cost=r['reserved_maximum_cost'],actual_usage_cost=r.get('actual_usage_cost'),
                     settlement_difference=r.get('settlement_difference'),price_profile_version=r['price_version'],
+                    **({'diagnostic':r['diagnostic']} if 'diagnostic' in r else {}),
                     **r.get('usage',{})) for r in h.calls]
     stream = io.StringIO(newline='')
     writer = csv.DictWriter(stream,fieldnames=sorted(set().union(*(r.keys() for r in results))) or ['seq'])

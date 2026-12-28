@@ -17,7 +17,7 @@ def release_tree(commit):
     raw = subprocess.check_output(['git','--no-optional-locks','-C',str(repo),'show','-s',
                                    '--format=%H %P %T','HEAD'],stderr=subprocess.DEVNULL,timeout=20)
     head,parent,tree = raw.decode('ascii').split()
-    check(head==commit and parent==operations.B31_PARENT,'OFFLINE_RELEASE')
+    check(head==commit and parent==operations.B32_PARENT,'OFFLINE_RELEASE')
     return tree
 
 

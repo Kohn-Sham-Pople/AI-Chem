@@ -7,7 +7,7 @@ from ai_chem_input.early_integration import cases, contracts, protocol
 from ai_chem_input.early_integration.budget import Block
 from ai_chem_input.early_integration.session import Stop as AccessDenied
 from ai_chem_input.provenance import canonical
-from . import Stop, check
+from . import Stop, check, compatibility
 from .provider import identify, provider_error
 from .profiles import OUTPUT, profile, prices, validate
 from .transport import ENVELOPE, Reply
@@ -42,31 +42,24 @@ def decode(reply):
     return data
 
 
-def billing_identity(reply, data, model):
+def billing_identity(reply, data, model, *, fixed=False):
     # Failed responses may still provide billable usage. Bind that evidence
     # before independently deciding if the response can drive a tool.
     _id(reply.request_id)
     _id(data.get('id'))
     check(data.get('object') == 'response', 'PROTOCOL')
     identity = identify(model, data.get('model'))
-    check(data.get('service_tier') == 'default' and not data.get('tool_usage')
-          and data.get('modalities', ['text']) == ['text']
-          and data.get('prompt_cache_retention') in (None,'30m','12h'), 'INCOMPATIBLE')
+    compatibility.billing(data, fixed)
     return identity
 
 
-def envelope(reply, model, data=None):
+def envelope(reply, model, data=None, *, fixed=False):
     if data is None:
         data = decode(reply)
     if reply.status != 200 or data.get('error') is not None:
         raise Stop(provider_error(reply.status, data.get('error')))
-    billing_identity(reply,data,model)
-    check(data.get('service_tier') == 'default' and not data.get('tool_usage')
-          and data.get('store', False) is False and data.get('background', False) is False
-          and data.get('parallel_tool_calls', False) is False and not data.get('previous_response_id')
-          and type(data.get('reasoning')) is dict and data['reasoning'].get('effort') == 'medium'
-          and data['reasoning'].get('mode', 'standard') == 'standard'
-          and not data['reasoning'].get('experimental'), 'INCOMPATIBLE')
+    billing_identity(reply,data,model,fixed=fixed)
+    compatibility.evaluation(data)
     return data
 
 

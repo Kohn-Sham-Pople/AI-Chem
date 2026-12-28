@@ -98,6 +98,8 @@ def review(db):
             'seq','model','category','dispatch','cost_status','http','response_status','failure',
             'reserved_maximum_cost','actual_usage_cost','verified_input_tokens','usage',
             'incomplete_reason','settlement_difference','latency_ms')})
+        if 'diagnostic' in r:
+            rows[-1]['diagnostic'] = r['diagnostic']
         rows[-1]['accounting'] = ('UNKNOWN_EXPOSURE' if r['cost_status']=='USAGE_UNKNOWN'
                                   else r['cost_status'])
     if result['disposition']=='COMPLETE':
