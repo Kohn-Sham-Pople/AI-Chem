@@ -1,0 +1,28 @@
+{
+  "id": "EI-7.2-S2-G4-personal-residual-v1",
+  "status": "PROPOSED",
+  "active": false,
+  "default": "STRICT",
+  "inherits": "c6c825d61374ab55bd34ebbacebf4a54c30fad82dfe97af89ccca29125ad290f",
+  "inherits_text": "856b6074b3a181f14ea08f9dd02f7f167437b56de7ca473bc6240a127958c9e5",
+  "matrix": "266dba99803e9621e8040a76ba95799cc7dc0f849e834ba906f1186bedb57b3e",
+  "stage": "S2",
+  "case": "G4",
+  "campaigns": 1,
+  "approval_seconds": 900,
+  "provider_bound": "UNVERIFIED",
+  "replaces": "B2_REQUIRED_PROVIDER_TERMS_FOR_ABSENCE_ONLY",
+  "individual_choices": ["provider_bound", "cache", "failure", "extras"],
+  "disproof": "HOLD",
+  "withdrawal": "STOP_NO_RETRY",
+  "reservation": "MAX_SHORT_STANDARD_NO_DISCOUNT",
+  "scenario_s2_nusd": {"C": 60823900, "F": 147763200, "G": 284160000, "I": 170496000, "J": 26022748000},
+  "review_date_utc": "2026-12-28",
+  "public_pages": {
+    "pricing": "573ea3ecadba5aab7a73c5cb2c931d8c9474685fe7ae76e978cf410ce03ffe9e",
+    "cache": "23bfe36ea2b0b383473c2366137c5576e84e3e5742186a62e64d42369d8e93b1",
+    "tokens": "5dd88ef7f3fbebc4234b7d58b207392257515fef5e5ede92a7f34390aad2902e",
+    "reference": "0131d191d421715fbead52a4b910a619d13d211a75171d0b6ba4959801e94097",
+    "projects": "0927e4ab43391c874bb4307aa9c9595508aac035f3b69c30cef7ea2fe155a1f8"
+  }
+}

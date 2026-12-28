@@ -10,14 +10,15 @@ from ai_chem_input.provenance import canonical, sha256
 from . import check
 from .profiles import PRICE_VERSION, Usage
 from .security import verify, write_new
-from .smoke_policy import (CountGrant, RehearsalGrant, RiskFixture, RISK_LANES, S2Grant, ManagedGrant, CHECK_LANES, PERSONAL_LANES, s2_plan, STAGES, digest, reservation_basis,
+from .smoke_policy import (CountGrant, RehearsalGrant, RiskFixture, RISK_LANES, S2Grant, ManagedGrant, CHECK_LANES, PERSONAL_LANES, RESIDUAL_LANES, s2_plan, STAGES, digest, reservation_basis,
                            reservation_amount, integer, schedule)
 
 DDL = 'CREATE TABLE events(seq INTEGER PRIMARY KEY, body BLOB NOT NULL, seal TEXT NOT NULL)'
 APPS = {'offline':0x42424658, 'live':0x42424C56, 's2-offline':0x53324658,
         RISK_LANES[0]:0x42344131, RISK_LANES[1]:0x42344132,
         CHECK_LANES[0]:0x42344231, CHECK_LANES[1]:0x42344232,
-        PERSONAL_LANES[0]:0x42345031, PERSONAL_LANES[1]:0x42345032, PERSONAL_LANES[2]:0x42345033}
+        PERSONAL_LANES[0]:0x42345031, PERSONAL_LANES[1]:0x42345032, PERSONAL_LANES[2]:0x42345033,
+        RESIDUAL_LANES[0]:0x42345231, RESIDUAL_LANES[1]:0x42345232, RESIDUAL_LANES[2]:0x42345233}
 
 
 def day(epoch):
@@ -262,7 +263,7 @@ class Journal:
                     elif event=='PASS':
                         check(len(h.calls)==2*len(h.steps) and not h.tools,'ORDER')
                 else:
-                    check(self.root.name not in ('s2-offline',*RISK_LANES,*CHECK_LANES,*PERSONAL_LANES),'PILOT_SCOPE')
+                    check(self.root.name not in ('s2-offline',*RISK_LANES,*CHECK_LANES,*PERSONAL_LANES,*RESIDUAL_LANES),'PILOT_SCOPE')
                 if type(grant) in (CountGrant,RehearsalGrant,S2Grant,RiskFixture,ManagedGrant):
                     check(grant.journal_id==h.installation, 'INSTALLATION_CHANGED')
                 manifest = digest([asdict(grant),[asdict(t) for t in tariffs]])

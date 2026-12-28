@@ -5,9 +5,9 @@ from pathlib import Path
 import subprocess
 import sys
 
-from ai_chem_agent import account, boundary_check, check, operations, personal, persistence, risk, s2, Stop
+from ai_chem_agent import account, boundary_check, check, operations, personal, residual, persistence, risk, s2, Stop
 from ai_chem_agent.security import verify
-from ai_chem_agent.smoke_policy import CHECK_LANES, PERSONAL_LANES, digest, scope
+from ai_chem_agent.smoke_policy import digest, scope
 from ai_chem_agent.smoke_store import Journal
 from ai_chem_input.provenance import canonical
 
@@ -17,7 +17,7 @@ def release_tree(commit):
     raw = subprocess.check_output(['git','--no-optional-locks','-C',str(repo),'show','-s',
                                    '--format=%H %P %T','HEAD'],stderr=subprocess.DEVNULL,timeout=20)
     head,parent,tree = raw.decode('ascii').split()
-    check(head==commit and parent==operations.PARENT,'OFFLINE_RELEASE')
+    check(head==commit and parent==operations.B3_PARENT,'OFFLINE_RELEASE')
     return tree
 
 
@@ -25,13 +25,18 @@ def managed(root,args,out,ctx,offline,prior,unchanged,db,summary):
     from s2_actions import history, operator
     action = args.action
     live = action in operations.ACTIONS
-    interactive = action in ('S2AccountPreview','S2AccountRecord','S2AccountWithdraw')
+    use_b3 = action.startswith('S2Residual')
+    interactive = action in ('S2AccountPreview','S2AccountRecord','S2AccountWithdraw',
+                             'S2ResidualPreview','S2ResidualRecord','S2ResidualWithdraw')
     use_personal = action in operations.PERSONAL_ACTIONS
     tree = release_tree(ctx['commit'])
     installation = out['installation']
     lanes = ('offline','live') if db else ('offline',)
-    lanes += ('s2-offline',*risk.RISK_LANES,*CHECK_LANES,*PERSONAL_LANES)
+    lanes += ('s2-offline',*risk.RISK_LANES,*boundary_check.LANES)
     examples = summary['risk']['examples']
+    policy = residual.policy()
+    check(policy['scenario_s2_nusd']=={k:v['s2_nusd'] for k,v in summary['plan']['scenarios'].items()},
+          'ARITHMETIC')
     ok = (offline['full_replay'] and summary['synthetic']['disposition']=='COMPLETE'
           and examples['risk-offline']['disposition']=='COMPLETE'
           and examples['overspend-offline']['incident']=='OVER_LIMIT')
@@ -53,7 +58,7 @@ def managed(root,args,out,ctx,offline,prior,unchanged,db,summary):
     checks = [x for x in summary['strict_blockers'] if x in (
         'WINDOWS_REQUIRED','VERIFIED_INSTALLATION_REQUIRED','INSTALLATION_RECEIPTS',
         'OFFLINE_REQUIRED','REHEARSAL_REQUIRED','REVIEW_REQUIRED')]
-    if not ok or len(results)!=len(CHECK_LANES+PERSONAL_LANES):
+    if not ok or len(results)!=len(boundary_check.LANES):
         checks.append('BOUNDARY_CHECK_REQUIRED')
     if not db:
         check(not (live or interactive),'WINDOWS_REQUIRED')
@@ -61,6 +66,9 @@ def managed(root,args,out,ctx,offline,prior,unchanged,db,summary):
         summary['personal'] = dict(evidence=facts,active=False,decisions=0,default='STRICT',
                                    blockers=sorted(set(checks+list(operations.REQUIRED)+
                                             ['PRICE_SCOPE_UNVERIFIED','OFFLINE_RELEASE'])))
+        _,facts = residual.assess(None,dict(realm='WINDOWS'),int(time.time()),())
+        summary['residual'] = dict(summary['personal'],evidence=facts,
+            review=residual.explain(facts,0,summary['personal']['blockers']))
         state = dict(implementation='CONNECTED',default='STRICT',provider_bound_status='UNVERIFIED',
                      active=False,decisions=0,release_eligible=False,actual_result='NOT_RUN',
                      blockers=sorted(set(checks+list(operations.REQUIRED)+
@@ -68,7 +76,7 @@ def managed(root,args,out,ctx,offline,prior,unchanged,db,summary):
     else:
         def local():
             expected = (out['windows_persistence'],out['first_receipt'],out['second_receipt'])
-            if live or action=='S2AccountRecord':
+            if live or action in ('S2AccountRecord','S2ResidualRecord'):
                 check(unchanged() and scope(ctx['commit'])==ctx,'SOURCE_CHANGED')
                 verify(root/'audit',directory=True,root=True)
                 persistence.native_locations(root)
@@ -89,20 +97,25 @@ def managed(root,args,out,ctx,offline,prior,unchanged,db,summary):
 
         independent = operations.Desk(db,local,operations.LocalIO())
         operator_desk = operations.Desk(db,local,operations.LocalIO(),operator=True)
-        desk = operator_desk if use_personal else independent
+        residual_desk = operations.Desk(db,local,operations.LocalIO(),residual=True)
+        desk = independent
+        if use_b3:
+            desk = residual_desk
+        elif use_personal or interactive:
+            desk = operator_desk
         if interactive:
             check(args.host_pid and sys.stdin.isatty() and sys.stderr.isatty(),'CONSOLE')
-            if action=='S2AccountWithdraw':
-                personal.withdraw(operator_desk)
+            if action in ('S2AccountWithdraw','S2ResidualWithdraw'):
+                personal.withdraw(desk)
             else:
-                out['observation'] = personal.interview(operator_desk,store=action=='S2AccountRecord')
+                out['observation'] = personal.interview(desk,store=action.endswith('Record'))
         if live:
             check(args.host_pid and sys.stdin.isatty() and sys.stderr.isatty(),'CONSOLE')
-            if action in ('S2ReleaseReview','S2PersonalReleaseReview'):
+            if action in ('S2ReleaseReview','S2PersonalReleaseReview','S2ResidualReleaseReview'):
                 desk.review_release()
-            elif action in ('S2Issue','S2PersonalIssue'):
+            elif action in ('S2Issue','S2PersonalIssue','S2ResidualIssue'):
                 out['valid_until'] = operations.expiry(desk.issue().expires)
-            elif action in ('S2ManagedRun','S2PersonalRun'):
+            elif action in ('S2ManagedRun','S2PersonalRun','S2ResidualRun'):
                 # On interruption, never claim zero requests or zero incurred cost.
                 out.update(actual_api_requests=None,actual_cost_usd=None)
                 try:
@@ -117,13 +130,16 @@ def managed(root,args,out,ctx,offline,prior,unchanged,db,summary):
         try:
             state = independent.status()
             summary['personal'] = operator_desk.status()
+            summary['residual'] = residual_desk.status()
         except (Stop,ValueError,OSError,TypeError):
             if action not in ('S2Reconcile','ExportS2Report'):
                 raise
             state = dict(active=False,blockers=['EVIDENCE_INVALID'],release_eligible=False)
-            summary['personal'] = state
+            summary['personal'] = summary['residual'] = state
     summary['managed'] = state
     summary['personal']['strict_reason'] = 'BOUND_UNVERIFIED'
+    if action=='S2ResidualCheck':
+        out['residual_check'] = summary['residual']['review']
     if action=='S2AccountCheck':
         out['account_check'] = summary['personal']['evidence']
     summary['blockers'] = sorted(set(summary['strict_blockers']+state['blockers']))

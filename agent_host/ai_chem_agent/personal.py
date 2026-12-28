@@ -209,17 +209,22 @@ def interview(desk,store=False):
           and not desk.exists('revoked'),'ACCOUNT_LOCKED')
     end = now+p['observation_seconds']
     window = f"직접 확인 · {expiry(now)['kst']} 관측 시작 · 최대 {expiry(end)['kst']}까지"
+    if desk.residual:
+        window += (' · 가격표·계정 조건에 요율 차이, 추가 요금 또는 반증이 있으면 중단(!). '
+                   '월 한도 집행 지연 가능. 확인 불가 항목은 ?')
     values = {k:parse(k,prompt(desk.io,k,window)) for k in QUESTIONS}
     for k in LIMITS:
         if values[k] and values[k]['end'] and values[k]['end']>now:
             end = min(end,values[k]['end'])
     record = dict(observed=now,expires=end,release=digest(release),values=values,
                   price=digest(pricing(now)))
-    _,preview = assess(record,release,desk.now(),desk.terms(),draft=True)
+    _,preview = desk.assess(record,release,desk.now(),desk.terms(),draft=True)
     if not store:
         return preview
     check(not b.blockers and preview['record']=='DRAFT' and preview['account_eligible']
           and all(preview['fields'][k]['eligible'] for k in ('region','plan')),'ACCOUNT_UNVERIFIED')
+    if desk.residual:
+        check(not preview['conflicts'],'PRICE_SCOPE_UNVERIFIED')
     prior = current(desk)
     token = 'RECORD '+digest(record)[:16]
     check(desk.io.ask(f"{WARNING}\n계정 관측만 기록합니다. 승인 효력 없음. {expiry(end)['kst']} 만료\n"

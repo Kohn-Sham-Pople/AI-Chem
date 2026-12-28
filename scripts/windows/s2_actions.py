@@ -14,6 +14,7 @@ from ai_chem_agent.smoke_secret import S2Channel
 from ai_chem_agent.smoke_store import Journal
 from ai_chem_agent.smoke_wire import Replica
 from ai_chem_input.provenance import canonical
+from ai_chem_input.config import loads
 from smoke_actions import load_grant
 
 WIN = os.name=='nt'
@@ -21,6 +22,27 @@ ROOT = 'AI-Chem-B3-C-1'
 B4 = 'AI-Chem-B4-A'
 C1 = '45a7bde09ed963610c913ec351476ebc013f8eab'
 BASE = 'd58e5f0d08de72a23d8676c6f7898421ae78714d'
+
+
+B2_REPORT = 's2-8aebca55a441ed1ba3bb6014.json'
+
+
+def prior_report(path,previous,examples,dry,live,normal,over):
+    verify(path.parent,directory=True,root=True)
+    verify(path)
+    check(path.name==B2_REPORT and path.stat().st_size<=2**21,'PRIOR_CHANGED')
+    raw = path.read_bytes()
+    report = loads(raw)
+    check(raw==canonical(report) and path.name=='s2-'+digest(report)[:24]+'.json'
+          and report['installation_receipts']=='PASS' and report['live_dispatch']=='HOLD'
+          and not report['budget_nusd'] and not report['approval_verified']
+          and report['boundary']==examples and report['synthetic']==s2.review(dry)
+          and report['live']==s2.review(live)
+          and report['risk']['examples']=={'risk-offline':risk.summary(normal),
+                                            'overspend-offline':risk.summary(over)}
+          and report['personal']['decisions']==0 and report['personal']['evidence']['record']=='MISSING'
+          and report['personal']['active'] is False,'PRIOR_CHANGED')
+    return digest([previous,digest(report)])
 
 
 def history(root):
@@ -104,8 +126,32 @@ def history(root):
     for db in examples:
         check(operations.read_record(db.root/'check-seal')==boundary_check.summarize(db),
               'PRIOR_CHANGED')
-    return dict(s1=s1,release=operations.PARENT,evidence_digest=digest(
-        [previous,marker,receipts,[j.read().tip for j in journals]]))
+    previous = digest([previous,marker,receipts,[j.read().tip for j in journals]])
+    old = root.with_name('AI-Chem-B4-B2')
+    persistence.native_locations(old)
+    seal = old/'state'/'s2-prior.json'
+    verify(seal)
+    check(seal.read_bytes()==canonical(previous),'PRIOR_CHANGED')
+    ctx = scope(operations.B3_PARENT)
+    ctx.update(policy='ei-c2-b4-b2-1',code='0dc34abff52be7343f54c2595a3d9501d29ae3cc957c7985c706d225ff081ec1')
+    check(digest(ctx)=='cf93f092edb6d3c7f18246dc37cce3b68c061414bbdc3b5b056f6df3d74284c5','PRIOR_RELEASE')
+    lanes += operations.PERSONAL_LANES
+    marker = persistence.marker(old,ctx,lanes,readonly=True)
+    receipts = persistence.continuity(old,marker,'PersistenceStatus')
+    journals = [Journal(old/k,ctx,readonly=True) for k in lanes]
+    dry,live,fixture,normal,over,*examples = journals
+    check(receipts[0]=='PASS' and reconcile(dry)['full_replay'] and not live.read().steps
+          and not any(os.path.lexists(old/'state'/('s2-'+name)) for name in
+                      ('issue','consumed','release','approval.json','decision-1','revoked','observation-1'))
+          and s2.review(fixture)['disposition']=='COMPLETE'
+          and risk.summary(normal)['disposition']=='COMPLETE'
+          and risk.summary(over)['incident']=='OVER_LIMIT','PRIOR_INCOMPLETE')
+    replay = {db.root.name:boundary_check.summarize(db) for db in examples}
+    check(all(operations.read_record(db.root/'check-seal')==replay[db.root.name]
+              for db in examples),'PRIOR_CHANGED')
+    previous = digest([previous,marker,receipts,[j.read().tip for j in journals]])
+    evidence = prior_report(old/'reports'/'b2'/B2_REPORT,previous,replay,fixture,live,normal,over)
+    return dict(s1=s1,release=operations.B3_PARENT,report=B2_REPORT,evidence_digest=evidence)
 
 
 def operator():

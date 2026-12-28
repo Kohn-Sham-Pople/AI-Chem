@@ -13,7 +13,7 @@ from ai_chem_agent.readiness import observe_offline, publish
 from ai_chem_agent.security import create_private, verify, write_new
 from ai_chem_agent.smoke import Stage
 from ai_chem_agent.smoke_policy import (Grant, CountGrant, COUNT_MATRIX, COUNT_TTL, COUNT_URL,
-                                        digest, rehearsal_grant, schedule, scope, LIVE_OPERATIONS, RISK_LANES, CHECK_LANES, PERSONAL_LANES)
+                                        digest, rehearsal_grant, schedule, scope, LIVE_OPERATIONS, RISK_LANES, CHECK_LANES, PERSONAL_LANES, RESIDUAL_LANES)
 from ai_chem_agent.smoke_report import documents, plan, reconcile
 from ai_chem_agent.smoke_secret import WindowsChannel
 from ai_chem_agent.smoke_store import Journal
@@ -28,12 +28,14 @@ def setup(root,head,create,out):
     extra = ()
     if root.name=='AI-Chem-B3-C-1':
         extra = ('s2-offline',)
-    if root.name in ('AI-Chem-B4-A','AI-Chem-B4-B1','AI-Chem-B4-B2'):
+    if root.name in ('AI-Chem-B4-A','AI-Chem-B4-B1','AI-Chem-B4-B2','AI-Chem-B4-B3'):
         extra = ('s2-offline',*RISK_LANES)
-    if root.name in ('AI-Chem-B4-B1','AI-Chem-B4-B2'):
+    if root.name in ('AI-Chem-B4-B1','AI-Chem-B4-B2','AI-Chem-B4-B3'):
         extra += CHECK_LANES
-    if root.name=='AI-Chem-B4-B2':
+    if root.name in ('AI-Chem-B4-B2','AI-Chem-B4-B3'):
         extra += PERSONAL_LANES
+    if root.name=='AI-Chem-B4-B3':
+        extra += RESIDUAL_LANES
     folders.extend(root/lane for lane in extra)
     for folder in folders:
         if create and not os.path.lexists(folder):
@@ -123,7 +125,7 @@ def preflight(root,ctx,out,offline):
             blockers.append(name)
     grant = None
     try:
-        check(root.name not in ('AI-Chem-B4-A','AI-Chem-B4-B1','AI-Chem-B4-B2'),'APPROVAL_REQUIRED')
+        check(root.name not in ('AI-Chem-B4-A','AI-Chem-B4-B1','AI-Chem-B4-B2','AI-Chem-B4-B3'),'APPROVAL_REQUIRED')
         grant = read_grant(root,ctx)
     except Stop as exc:
         blockers.append(str(exc))
@@ -313,7 +315,7 @@ def count_actions(root,args,out,ctx,offline,unchanged):
     plan = count_only.plan(ctx)
     if action=='CountOnlyPlan':
         out['count_plan'] = plan
-    if not WIN or root.name in ('AI-Chem-B4-A','AI-Chem-B4-B1','AI-Chem-B4-B2'):
+    if not WIN or root.name in ('AI-Chem-B4-A','AI-Chem-B4-B1','AI-Chem-B4-B2','AI-Chem-B4-B3'):
         check(not active and action not in ('CountOnlyReconcile','ExportCountReport'),
               'WINDOWS_REQUIRED')
         return

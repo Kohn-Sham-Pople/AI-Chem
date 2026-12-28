@@ -7,11 +7,16 @@ from uuid import uuid4
 from ai_chem_input.config import loads
 from ai_chem_input.early_integration import scripted
 from ai_chem_input.provenance import sha256
-from . import account, check, fixtures, operations, personal, persistence, s2, Stop, transport
+from . import account, check, fixtures, operations, personal, persistence, residual, risk, s2, Stop, transport
 from .profiles import MODELS, PRICE_VERSION
-from .smoke_policy import CHECK_LANES, PERSONAL_LANES, ENDPOINTS, S2_MATRIX, digest
+from .smoke_policy import CHECK_LANES, PERSONAL_LANES, RESIDUAL_LANES, ENDPOINTS, S2_MATRIX, digest
 from .smoke_store import Journal
 from .smoke_wire import wire
+
+
+LANES = CHECK_LANES+PERSONAL_LANES+RESIDUAL_LANES
+OVER = (CHECK_LANES[1],PERSONAL_LANES[1],RESIDUAL_LANES[1])
+UNKNOWN = (PERSONAL_LANES[2],RESIDUAL_LANES[2])
 
 
 class Connection:
@@ -30,7 +35,7 @@ class Connection:
 
     def request(self,method,path,body,headers):
         required = {'Content-Type':'application/json','Authorization':'Bearer '+self.io.token}
-        if self.io.lane in PERSONAL_LANES:
+        if self.io.lane in PERSONAL_LANES+RESIDUAL_LANES:
             required.update({'OpenAI-Organization':'org-offline','OpenAI-Project':'proj_isolated'})
         check(method=='POST' and headers==required,'CREDENTIAL_SCOPE')
         expected = self.io.plan[len(self.io.sent)]
@@ -83,19 +88,22 @@ class IsolatedIO:
 
     def __init__(self,db,installation,tree):
         self.lane = db.root.name
-        check(self.lane in CHECK_LANES+PERSONAL_LANES,'OFFLINE_ONLY')
+        check(self.lane in LANES,'OFFLINE_ONLY')
         self.plan = s2.s2_plan()
         self.sent,self.prompts,self.reads = [],[],0
         self.token = 'synthetic_'+uuid4().hex
         self.release = 'REVIEW '+db.context['commit']+' '+tree
         self.epoch = account.MIN_TIME+86400
         now = self.epoch
-        if self.lane in PERSONAL_LANES:
+        if self.lane in PERSONAL_LANES+RESIDUAL_LANES:
             self.answers = dict(organization='org-offline',project='proj_isolated',key_label='연구용1',
                 project_scope='EXCLUSIVE_PROJECT_KEY',history='UNUSED_NEW_PROJECT',
                 access='ALL_FOUR_AND_BOTH',region='GLOBAL',plan='STANDARD_PUBLIC',
                 organization_limit='ALERT 202612010900 202701010900 5.00',
                 project_limit='ENFORCED 202612010900 202701010900 0.50',key_limit='NO_LIMIT')
+            if self.lane in RESIDUAL_LANES:
+                self.terms = ()
+                return
             # Hypothetical provider statement for this test project only. No Windows equivalent.
             target = digest([digest([k,v]) for k,v in zip(personal.TARGET,
                              ('org-offline','proj_isolated','연구용1'))])
@@ -145,19 +153,19 @@ class IsolatedIO:
             return 200,wire(dict(object='response.input_tokens',input_tokens=2048))
         reply = fixtures.Fixture(scripted.TAPES['G4']).send(body,20,lambda:False)
         data = loads(reply.raw)
-        n = 30000 if self.lane in (CHECK_LANES[1],PERSONAL_LANES[1]) and data['model']==MODELS[1] else 2048
+        n = 30000 if self.lane in OVER and data['model']==MODELS[1] else 2048
         data['usage'].update(input_tokens=n,total_tokens=n+128)
-        if self.lane==PERSONAL_LANES[2]:
+        if self.lane in UNKNOWN:
             del data['usage']
         return 200,wire(data)
 
 
 def summarize(db):
-    check(db.root.name in CHECK_LANES+PERSONAL_LANES,'OFFLINE_ONLY')
+    check(db.root.name in LANES,'OFFLINE_ONLY')
     result = s2.review(db)
     t = result['totals']
-    fault = db.root.name in (CHECK_LANES[1],PERSONAL_LANES[1])
-    unknown = db.root.name==PERSONAL_LANES[2]
+    fault = db.root.name in OVER
+    unknown = db.root.name in UNKNOWN
     check(t['total_provider_requests']==(2 if unknown else 4 if fault else 8)
           and t['generation_requests']==t['token_count_requests']
           and all(row['dispatch']=='REPLIED' for row in result['requests']),'TRANSPORT')
@@ -175,6 +183,26 @@ def summarize(db):
               and t['settled_nusd']==29836800 and not t['unresolved'],'RECONCILE')
     info = dict(hypothetical_terms=True,account_source=personal.ATTESTED,
                 key_attribution='UNKNOWN') if db.root.name in PERSONAL_LANES else {}
+    if db.root.name in RESIDUAL_LANES:
+        h = db.read()
+        records = [operations.read_record(db.root/('s2-'+k)) for k in
+                   ('release','observation-1','issue','consumed',*('decision-'+str(i) for i in range(1,7)))]
+        release,observation,ticket,consumed,*decisions = records
+        binding = release['binding']
+        check(h.plan['policy_id']==residual.ID and binding['realm']=='ISOLATED'
+              and binding['residual']==residual.PIN and binding['lane']==db.root.name
+              and observation['record']['release']==digest(binding)
+              and ticket['release']==h.plan['release_digest']==digest(release)
+              and ticket['evidence']==h.plan['account_review']
+              and consumed==dict(run=digest(dict(h.plan,approval_id=ticket['id'])))
+              and digest(decisions[4])==h.plan['decisions_digest']
+              and decisions[1]['choices']==residual.choices(list(residual.RISKS),digest(decisions[0]))
+              and all(row['previous']==digest(prev) and row['action']==label for row,prev,label in
+                      zip(decisions,[ticket,*decisions],risk.DECISIONS)),'AUDIT_CHANGED')
+        info = dict(hypothetical_terms=False,account_source=personal.ATTESTED,
+                    key_attribution='UNKNOWN',provider_bound='UNVERIFIED',
+                    unknown=['cache','failure','extras'],choices=list(residual.RISKS),
+                    evidence=digest(records))
     return dict(**info,transport='MEMORY_ONLY',actual_api_requests=0,totals=t,
                 disposition=result['disposition'],tip=result['audit_tip'],
                 last_difference=result['requests'][-1]['settlement_difference'])
@@ -197,21 +225,28 @@ def exercise(db,installation,tree,verify_installation):
                                   () if pair[0]=='PASS' else ('INSTALLATION_RECEIPTS',))
 
     operator = io.lane in PERSONAL_LANES
-    desk = operations.Desk(db,local,io,operator=operator)
-    if operator:
+    b3 = io.lane in RESIDUAL_LANES
+    desk = operations.Desk(db,local,io,operator=operator,residual=b3)
+    if operator or b3:
         facts = personal.interview(desk,store=True)
-        check(facts['eligible'] and facts['hypothetical'],'ACCOUNT_UNVERIFIED')
+        check(facts['hypothetical'],'OFFLINE_ONLY')
+        if b3:
+            check(facts['reviewable'] and not facts['eligible'] and not io.terms
+                  and facts['required_choices']==list(residual.RISKS),'RISK_CHOICES')
+        else:
+            check(facts['eligible'],'ACCOUNT_UNVERIFIED')
     desk.review_release()
     desk.issue()
     try:
-        operations.Desk(db,local,io,operator=operator).run()
+        operations.Desk(db,local,io,operator=operator,residual=b3).run()
     except Stop as exc:
-        expected = {CHECK_LANES[1]:'COUNT_DIFFERENCE',PERSONAL_LANES[1]:'COUNT_DIFFERENCE',
-                    PERSONAL_LANES[2]:'USAGE_UNKNOWN'}
+        expected = {**dict.fromkeys(OVER,'COUNT_DIFFERENCE'),**dict.fromkeys(UNKNOWN,'USAGE_UNKNOWN')}
         if str(exc)!=expected.get(io.lane):
             raise
     report = summarize(db)
-    expected = 7 + (len(personal.QUESTIONS)+1+len(personal.TARGET) if operator else 0)
+    expected = 7 + (len(personal.QUESTIONS)+1+len(personal.TARGET) if operator or b3 else 0)
+    if b3:
+        expected += len(residual.RISKS)-1
     check(len(io.prompts)==expected and io.reads==1
           and len(io.sent)==report['totals']['total_provider_requests'],'TRANSPORT')
     operations.save(root/'check-seal',report)
@@ -236,7 +271,7 @@ def no_external_io():
 
 def checks(root,ctx,installation,tree,verify_installation,execute):
     result = {}
-    for lane in CHECK_LANES+PERSONAL_LANES:
+    for lane in LANES:
         db = Journal(root/lane,ctx)
         seal = db.root/'check-seal'
         if os.path.lexists(seal):
