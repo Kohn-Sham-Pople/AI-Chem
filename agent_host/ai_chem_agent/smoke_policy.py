@@ -10,7 +10,7 @@ from .bounds import Ceiling
 from .profiles import MODELS, PRICE_VERSION, PIN, Usage, INPUT, OUTPUT, maximum, prices, profile, validate
 from .transport import COUNT, HOST, PATH
 
-VERSION = 'ei-c2-b4-a-1'
+VERSION = 'ei-c2-b4-b1-1'
 # SHA-256 of the four reviewed B2.1 rows, including canonical and wire digests.
 COUNT_MATRIX = '1cecb60b5750206436d936ea8f7aaeb2be35fb51226ccc118b4aa1f1cc8cdbb4'
 COUNT_URL = 'https://api.openai.com/v1/responses/input_tokens'
@@ -179,6 +179,7 @@ class Grant:
         check(self.mode == ('OFFLINE_TRANSPORT' if simulated else 'API_SYNTHETIC')
               and self.campaign == ('fixture-b2' if simulated else
                                     'count-b3' if type(self) is CountGrant else
+                                    'managed-g4' if type(self) is ManagedGrant else
                                     'paid-s2' if type(self) is S2Grant else 'smoke-b2')
               and type(self.approval_id) is str and re.fullmatch('[0-9a-f]{32}',self.approval_id)
               and (self.operation in ('COUNT_ONLY','GENERATION','IDENTIFY')
@@ -217,11 +218,11 @@ class Grant:
                   'REHEARSAL_SCOPE')
         rows = [tariff(m,now,simulated,count_only=self.operation=='COUNT_ONLY') for m in self.models]
         if not simulated:
-            if self.operation!='COUNT_ONLY':
+            if self.operation!='COUNT_ONLY' and type(self) is not ManagedGrant:
                 for row in rows:
                     generation_ceiling(row,1,False,now)
-            check(type(self) is CountGrant or type(self) is S2Grant or self.operation in LIVE_OPERATIONS,'LIVE_DISABLED')
-        if type(self) in (S2Grant,RiskFixture):
+            check(type(self) in (CountGrant,S2Grant,ManagedGrant) or self.operation in LIVE_OPERATIONS,'LIVE_DISABLED')
+        if type(self) in (S2Grant,RiskFixture,ManagedGrant):
             self.check_release(context,now,simulated,rows)
         return rows
 
@@ -355,7 +356,11 @@ class S2Grant(Grant):
               and integer(self.stage_limit,1,10**14),'PILOT_SCOPE')
         s2_plan()
         check(self.tariffs_digest==digest([asdict(r) for r in rows]),'PRICE_EVIDENCE')
-        if simulated:
+        if type(self) is ManagedGrant:
+            from .operations import check_managed
+            check_managed(self, simulated, rows)
+            caps = [8192]*4
+        elif simulated:
             check(self.account_review=='FIXTURE','OFFLINE_ONLY')
             caps = [8192 if type(self) is RiskFixture else 2048]*4  # Replica's first-turn contract, never used for a real request.
         else:
@@ -367,7 +372,7 @@ class S2Grant(Grant):
                   'ACCOUNT_UNVERIFIED')
             caps = [generation_ceiling(r,1,False,now) for r in rows]
         # No free count until all four paid requests fit independently.
-        costs = [generation_reserve(m,c,1024,simulated) for m,c in zip(MODELS,caps)]
+        costs = [reservation_amount(self,m,c,1024,simulated) for m,c in zip(MODELS,caps)]
         check(all(v<=min(self.request_limit,m) for v,m in zip(costs,self.model_limits))
               and sum(costs)<=min(self.stage_limit,self.total_limit,self.daily_limit),'BUDGET')
 
@@ -402,7 +407,30 @@ class RiskFixture(S2Grant):
         return rows
 
 
+CHECK_LANES = ('boundary-check','boundary-over')
+
+
+@dataclass(frozen=True)
+class ManagedGrant(S2Grant):
+    """Only the six-decision controller can pair this with a managed S2Channel."""
+    lane: str
+    release_digest: str
+    decisions_digest: str
+    policy_id: str
+
+
+def reservation_amount(grant, model, cap, output, simulated):
+    if type(grant) is ManagedGrant:
+        check(not simulated and cap==8192 and output==1024,'PILOT_SCOPE')
+        return maximum(model,cap,output)
+    return generation_reserve(model,cap,output,simulated)
+
+
 def reservation_basis(grant,row,measured,simulated,now):
+    if type(grant) is ManagedGrant:
+        check(not simulated and row==tariff(row.model,now,False)
+              and integer(measured,1,8192),'INPUT_LIMIT')
+        return 'MANAGED_G_ESTIMATE',8192
     ceiling = generation_ceiling(row,measured,simulated,now)
     if type(grant) is RiskFixture:
         check(simulated and grant.mode=='OFFLINE_TRANSPORT' and 1<=measured<=8192,

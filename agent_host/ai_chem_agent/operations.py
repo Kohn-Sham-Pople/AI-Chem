@@ -1,0 +1,342 @@
+"""Local, single-use G4 authority. No callbacks for policy decisions or cost validation."""
+from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta, timezone
+import hmac
+import os
+import re
+import sys
+import time
+from uuid import uuid4
+
+from ai_chem_input.config import loads
+from ai_chem_input.provenance import canonical, sha256
+from . import Stop, account, check, risk
+from .profiles import MODELS
+from .security import verify, write_new
+from .smoke_policy import (CHECK_LANES, ENDPOINTS, S2_MATRIX, S2Grant, ManagedGrant, digest,
+                           integer, scope, tariff)
+
+ROOT = 'AI-Chem-B4-B1'
+BASE = '2511e7e0192e7531d2d88a5f1fcc96932ca9f85c'
+ACTIONS = ('S2ReleaseReview','S2Issue','S2ManagedRun','S2Revoke')
+REQUIRED = ('ADDENDUM_NOT_EFFECTIVE','RESIDUAL_RISK_NOT_ACCEPTED','ACCOUNT_UNVERIFIED',
+            'NO_VERIFIED_BUDGET','APPROVAL_REQUIRED','FINAL_CONFIRMATION_REQUIRED')
+MIN_SEND = 31   # leave a complete 30 second exchange and epoch rounding margin
+
+
+def check_managed(g, simulated, rows):
+    policy = risk.policy()
+    b = policy['candidate_nusd']
+    check(not simulated and g.lane in ('live',*CHECK_LANES)
+          and all(account.pin(v) for v in (g.release_digest,g.decisions_digest,g.account_review))
+          and g.policy_id==policy['id'] and 0<g.duration<=policy['approval_seconds']
+          and all(r.bound_evidence is None and r.billable_input_ceiling is None for r in rows)
+          and (g.total_limit,g.stage_limit,g.daily_limit,g.request_limit,g.model_limits)==
+              (b['campaign'],b['stage'],b['daily'],b['request'],tuple(b['models'])),
+          'MANAGED_SCOPE')
+
+
+def verify_local(g, db, installation, owner, receipts, now):
+    check(type(g) in (S2Grant,ManagedGrant) and
+          g.campaign==('managed-g4' if type(g) is ManagedGrant else 'paid-s2')
+          and g.mode=='API_SYNTHETIC' and not db.simulated,'APPROVAL_SCOPE')
+    h = db.read()
+    check(g.installation==installation and g.journal_id==h.installation and
+          g.operator==owner and g.receipts==receipts,'INSTALLATION_CHANGED')
+    if not h.steps:
+        check(g.initial_tip==h.tip,'AUDIT_CHANGED')
+    else:
+        check(all(c['approval']==g.fingerprint for c in h.claims),'APPROVAL_CHANGED')
+    g.verify(db.context,now,False)
+
+
+def expiry(epoch):
+    return dict(utc_epoch=epoch,kst=datetime.fromtimestamp(
+        epoch,timezone(timedelta(hours=9))).isoformat())
+
+
+def screen(index, challenge, expires, account_id):
+    p = risk.policy()
+    return '\n'.join([risk.DECISIONS[index],p['id']+' '+risk.PIN,
+        'G4 Standard medium · 모델당 무료 count 1회, 유료 생성 1회 · 최대 HTTP 8회',
+        '입력 8192, 출력 1024 이하 · 실패 과금은 같은 단가 또는 무료, 추가 요금 없음 조건',
+        '계정·가격 검토 지문 '+account_id,
+        *[f'{m} 예약 {v} nUSD' for m,v in zip(MODELS,risk.ESTIMATE)],
+        '내부 추정 USD 0.28416 · 전체 후보 USD 5 안에 S2 USD 0.50 포함',
+        '후보 한도 nUSD '+canonical(p['candidate_nusd']).decode(),
+        risk.WARNING,'공급자 상한 미검증 · 초과·미확정·조건 변경·평가 실패 시 중단, 재시도 없음',
+        '만료 '+canonical(expiry(expires)).decode(),
+        '동의하려면 마지막 줄을 정확히 입력하세요. 다른 입력은 중단합니다.', challenge])
+
+
+class LocalIO:
+    """No selectable transport, credential source, account registry or clock on the CLI."""
+    wall = staticmethod(time.time)
+    monotonic = staticmethod(time.monotonic)
+    realm = 'WINDOWS'
+
+    def evidence(self,state):
+        return account.private_form(state),account.REVIEWED_SOURCES
+
+    def ask(self,message):
+        check(os.name=='nt' and sys.stdin.isatty() and sys.stderr.isatty(),'CONSOLE')
+        print(message,file=sys.stderr,flush=True)
+        return input()
+
+
+@dataclass(frozen=True)
+class Binding:
+    tree: str
+    installation: str
+    owner: str
+    receipts: str
+    blockers: tuple
+
+
+def revoke(state):
+    verify(state,directory=True,root=True)
+    write_new(state/'s2-revoked',b'STOP\n')
+
+
+def read_record(path):
+    verify(path)
+    check(path.stat().st_size<=16384,'APPROVAL_CHANGED')
+    raw = path.read_bytes()
+    envelope = loads(raw)
+    check(type(envelope) is dict and set(envelope)=={'body','seal'}
+          and type(envelope['body']) is dict and canonical(envelope)==raw
+          and envelope['seal']==digest(envelope['body']),'APPROVAL_CHANGED')
+    return envelope['body']
+
+
+def save(path,body):
+    write_new(path,canonical(dict(body=body,seal=digest(body))))
+    check(read_record(path)==body,'APPROVAL_CHANGED')
+
+
+class Desk:
+    """A permanent issue claim, chained decisions, and an exclusive dispatch fence."""
+    def __init__(self,db,local,io):
+        from .boundary_check import IsolatedIO
+        self.db,self.local,self.io = db,local,io
+        self.isolated = type(io) is IsolatedIO
+        check(not db.simulated and db.root.parent.name==ROOT and
+              ((self.isolated and db.root.name in CHECK_LANES and io.lane==db.root.name)
+               or (type(io) is LocalIO and db.root.name=='live' and os.name=='nt')),
+              'MANAGED_SCOPE')
+        self.state = db.root if self.isolated else db.root.parent/'state'
+        self.last = 0
+        self.first = None
+        self.start = io.monotonic()
+        self.active = None
+
+    def now(self):
+        now = int(self.io.wall())
+        check(integer(now,max(account.MIN_TIME,self.last),2**40),'CLOCK')
+        if self.first is None:
+            self.first,self.start = now,self.io.monotonic()
+        check(now-self.first+1>=self.io.monotonic()-self.start,'CLOCK')
+        self.last = now
+        return now
+
+    def path(self,key):
+        return self.state/('s2-'+key)
+
+    def exists(self,key):
+        return os.path.lexists(self.path(key))
+
+    def load(self,key):
+        return read_record(self.path(key))
+
+    def revoke(self):
+        # Even a malformed approval, changed price, or expired grant must be stoppable.
+        revoke(self.state)
+
+    def context(self):
+        verify(self.state,directory=True,root=True)
+        b = self.local()
+        ctx = self.db.context
+        h = self.db.read()
+        now = self.now()
+        check(type(b) is Binding and account.pin(b.installation) and account.pin(b.owner)
+              and account.pin(b.receipts) and re.fullmatch('[a-f0-9]{40}',b.tree)
+              and ctx==scope(ctx['commit']) and ctx['commit']!=BASE,'INSTALLATION_CHANGED')
+        check(h.last_time<=now,'CLOCK')
+        p = risk.policy()
+        release = dict(commit=ctx['commit'],tree=b.tree,code=ctx['code'],scope=digest(ctx),
+                       realm=self.io.realm,lane=self.db.root.name,operator=b.owner,
+                       receipts=b.receipts,installation=b.installation,journal=h.installation,
+                       initial=h.sentinel,contract=ctx['contract'],policy=risk.PIN,text=risk.TEXT,
+                       matrix=S2_MATRIX)
+        return b,h,release,p,now
+
+    def review_release(self):
+        b,h,release,_,now = self.context()
+        check(not b.blockers and not h.steps and not self.exists('revoked')
+              and not self.exists('issue') and not self.exists('consumed'),'OFFLINE_RELEASE')
+        message = ('독립 검토한 B4-B1 릴리스의 커밋과 트리를 입력하세요. 운영 승인은 별도입니다.\n'
+                   'REVIEW <commit> <tree>')
+        check(self.io.ask(message)=='REVIEW '+release['commit']+' '+release['tree'],'OFFLINE_RELEASE')
+        current,ledger,bound,_,_ = self.context()
+        check(current==b and bound==release and not ledger.steps
+              and not self.exists('revoked'),'INSTALLATION_CHANGED')
+        save(self.path('release'),dict(binding=release,at=self.now()))
+
+    def conditions(self):
+        b,h,release,p,now = self.context()
+        blockers = list(b.blockers)
+        if not self.exists('release'):
+            blockers.append('OFFLINE_RELEASE')
+        else:
+            r = self.load('release')
+            check(set(r)=={'binding','at'} and integer(r['at'],account.MIN_TIME,now),'CLOCK')
+            if r['binding']!=release:
+                blockers.append('OFFLINE_RELEASE')
+        form,sources = self.io.evidence(self.state)
+        facts = account.inspect(form,sources,self.io.realm,b.installation,h.installation,now)
+        if facts['account']!='VERIFIED':
+            blockers.append('ACCOUNT_UNVERIFIED')
+        if facts['price']!='VERIFIED':
+            blockers.append('PRICE_SCOPE_UNVERIFIED')
+        if self.exists('revoked'):
+            blockers.append('REVOKED')
+        return blockers,b,h,release,p,form,facts,now
+
+    def _required(self):
+        blockers,*values = self.conditions()
+        if blockers:
+            raise Stop(blockers[0])
+        return values
+
+    def issue(self):
+        b,h,release,p,form,facts,now = self._required()
+        check(not h.steps and not self.exists('consumed'),'RUN_CONSUMED')
+        end = min(now+p['approval_seconds'],facts['expires'])
+        check(end-now>=MIN_SEND,'EXPIRED')
+        check(not self.exists('issue') and not any(self.exists('decision-'+str(i))
+              for i in range(1,7)),'RUN_CONSUMED')
+        ticket = dict(id=uuid4().hex,start=now,end=end,release=digest(self.load('release')),
+                      evidence=digest(form),policy=digest(p),realm=self.io.realm)
+        save(self.path('issue'),ticket)
+        try:
+            for i in range(5):
+                grant,last = self.read(i)
+                self._decide(i,grant,last)
+            grant,_ = self.read(5)
+            return grant
+        except BaseException:
+            if not self.exists('revoked'):
+                self.revoke()
+            raise
+
+    def _decide(self,index,g,last):
+        challenge = f'S2 {index+1} {last[:16]}'
+        check(self.io.ask(screen(index,challenge,g.expires,g.account_review))==challenge,'CANCELLED')
+        check(self.read(index)==(g,last),'APPROVAL_CHANGED')
+        save(self.path('decision-'+str(index+1)),
+             dict(index=index+1,action=risk.DECISIONS[index],previous=last,at=self.now()))
+
+    def read(self,count):
+        b,h,release,p,form,facts,now = self._required()
+        check(self.exists('issue'),'APPROVAL_REQUIRED')
+        ticket = self.load('issue')
+        check(set(ticket)=={'id','start','end','release','evidence','policy','realm'}
+              and type(ticket['id']) is str and re.fullmatch('[a-f0-9]{32}',ticket['id'])
+              and ticket['release']==digest(self.load('release')) and ticket['realm']==self.io.realm
+              and ticket['evidence']==digest(form) and ticket['policy']==digest(p),'APPROVAL_CHANGED')
+        start,end = ticket['start'],ticket['end']
+        check(integer(start,self.load('release')['at'],now)
+              and integer(end,start+MIN_SEND,min(start+900,facts['expires'])) and now<end
+              and self.io.monotonic()-self.start<end-start,'EXPIRED')
+        previous,at = digest(ticket),start
+        fingerprint = previous
+        for i in range(1,count+1):
+            check(self.exists('decision-'+str(i)),REQUIRED[i-1])
+            d = self.load('decision-'+str(i))
+            check(set(d)=={'index','action','previous','at'} and integer(d['index'],i,i)
+                  and d['action']==risk.DECISIONS[i-1] and d['previous']==previous
+                  and integer(d['at'],at,now),'APPROVAL_CHANGED')
+            previous,at = digest(d),d['at']
+            if i<=5:
+                fingerprint = previous
+        caps = p['candidate_nusd']
+        ctx = self.db.context
+        g = ManagedGrant(approval_id=ticket['id'],campaign='managed-g4',operation='GENERATION',
+            mode='API_SYNTHETIC',scope_digest=digest(ctx),models=MODELS,stages=('S2',),
+            not_before=start,expires=end,duration=end-start,total_limit=caps['campaign'],
+            daily_limit=caps['daily'],stage_limit=caps['stage'],request_limit=caps['request'],
+            model_limits=tuple(caps['models']),max_requests=8,max_counts=4,max_generations=4,
+            input_limit=8192,output_limit=1024,commit=ctx['commit'],installation=b.installation,
+            journal_id=h.installation,initial_tip=h.sentinel,contract=ctx['contract'],
+            operator=b.owner,receipts=b.receipts,plan_digest=S2_MATRIX,endpoints=ENDPOINTS,
+            tier='default',tariffs_digest=digest([asdict(tariff(m,now,False)) for m in MODELS]),
+            account_review=ticket['evidence'],lane=self.db.root.name,release_digest=ticket['release'],
+            decisions_digest=fingerprint,policy_id=p['id'])
+        verify_local(g,self.db,b.installation,b.owner,b.receipts,now)
+        return g,previous
+
+    def status(self):
+        blockers,b,h,release,p,form,facts,now = self.conditions()
+        consumed = bool(h.steps or self.exists('consumed'))
+        done = 0
+        valid_until = None
+        if not blockers and self.exists('issue'):
+            for i in range(1,6):
+                if not self.exists('decision-'+str(i)):
+                    break
+                done = i
+            try:
+                g,_ = self.read(done)
+                valid_until = expiry(g.expires)
+            except Stop as exc:
+                done = 0
+                blockers.append(str(exc))
+        if consumed:
+            blockers.append('RUN_CONSUMED')
+        if done<5:
+            blockers.extend(REQUIRED[done:5])
+            if done<3:
+                blockers.append('PRICE_SCOPE_UNVERIFIED')
+        if not consumed or not self.exists('decision-6'):
+            blockers.append('FINAL_CONFIRMATION_REQUIRED')
+        elif done==5:
+            g,_ = self.read(6)
+            check(self.load('consumed')==dict(run=g.fingerprint),'APPROVAL_CHANGED')
+            done = 6
+        return dict(implementation='CONNECTED',default='STRICT',provider_bound_status='UNVERIFIED',
+                    strict_reason='BOUND_UNVERIFIED',managed_basis='G_ESTIMATE_REQUIRES_SEPARATE_REVIEW',
+                    release_eligible='OFFLINE_RELEASE' not in blockers and not b.blockers,
+                    evidence=facts,decisions=done,expires=valid_until,active=False,
+                    user_authority='CONSUMED' if consumed else
+                    'AWAITING_FINAL' if done==5 else 'BLOCKED',
+                    blockers=sorted(set(blockers)),actual_result='SEE_LEDGER' if h.steps else 'NOT_RUN')
+
+    def confirm(self):
+        g,last = self.read(6)
+        check(self.active==(g,last) and self.load('consumed')==dict(run=g.fingerprint),
+              'RUN_CONSUMED')
+        check(g.expires-self.now()>=MIN_SEND,'EXPIRED')
+        check(not self.exists('revoked'),'REVOKED')
+
+    def check_key(self,key):
+        form,_ = self.io.evidence(self.state)
+        check(self.active and digest(form)==self.active[0].account_review
+              and hmac.compare_digest(sha256(key.encode()),form['account']['credential_binding']),
+              'CREDENTIAL_SCOPE')
+
+    def run(self,checkpoint=lambda _:None):
+        from . import s2
+        from .smoke_secret import S2Channel
+        check(not self.exists('consumed') and not self.exists('decision-6')
+              and not self.db.read().steps,'RUN_CONSUMED')
+        g,last = self.read(5)
+        # A crash or refusal during the final prompt is terminal too.
+        save(self.path('consumed'),dict(run=g.fingerprint))
+        self._decide(5,g,last)
+        self.active = self.read(6)
+        try:
+            self.confirm()
+            client = S2Channel(g,self.db,self.confirm,desk=self)
+            return s2.execute(self.db,g.installation,g,client,wall=self.io.wall,checkpoint=checkpoint)
+        finally:
+            self.active = None

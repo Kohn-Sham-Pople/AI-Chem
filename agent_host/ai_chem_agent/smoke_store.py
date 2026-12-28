@@ -10,12 +10,13 @@ from ai_chem_input.provenance import canonical, sha256
 from . import check
 from .profiles import PRICE_VERSION, Usage
 from .security import verify, write_new
-from .smoke_policy import (CountGrant, RehearsalGrant, RiskFixture, RISK_LANES, S2Grant, s2_plan, STAGES, digest, reservation_basis,
-                           generation_reserve, integer, schedule)
+from .smoke_policy import (CountGrant, RehearsalGrant, RiskFixture, RISK_LANES, S2Grant, ManagedGrant, CHECK_LANES, s2_plan, STAGES, digest, reservation_basis,
+                           reservation_amount, integer, schedule)
 
 DDL = 'CREATE TABLE events(seq INTEGER PRIMARY KEY, body BLOB NOT NULL, seal TEXT NOT NULL)'
 APPS = {'offline':0x42424658, 'live':0x42424C56, 's2-offline':0x53324658,
-        RISK_LANES[0]:0x42344131, RISK_LANES[1]:0x42344132}
+        RISK_LANES[0]:0x42344131, RISK_LANES[1]:0x42344132,
+        CHECK_LANES[0]:0x42344231, CHECK_LANES[1]:0x42344232}
 
 
 def day(epoch):
@@ -130,7 +131,7 @@ class History:
             carry = (grant.prior_nusd, grant.prior_daily_nusd if day(now)==grant.prior_day else 0,
                      grant.prior_models[grant.models.index(model)])
             checks = tuple((cap-used,rows) for (cap,rows),used in zip(checks,carry))
-        if type(grant) in (S2Grant,RiskFixture):
+        if type(grant) in (S2Grant,RiskFixture,ManagedGrant):
             checks += ((grant.stage_limit,self.calls),)
         if type(grant) is RehearsalGrant:
             stage = self.steps[-1]['stage']
@@ -249,8 +250,8 @@ class Journal:
                 return prior
             if grant is not None:
                 tariffs = grant.verify(self.context,now,self.simulated)
-                if type(grant) in (S2Grant,RiskFixture):
-                    lane = grant.lane if type(grant) is RiskFixture else ('s2-offline' if self.simulated else 'live')
+                if type(grant) in (S2Grant,RiskFixture,ManagedGrant):
+                    lane = grant.lane if type(grant) in (RiskFixture,ManagedGrant) else ('s2-offline' if self.simulated else 'live')
                     check(self.root.name==lane,'PILOT_SCOPE')
                     if not h.steps:
                         check(h.tip==grant.initial_tip,'AUDIT_CHANGED')
@@ -260,8 +261,8 @@ class Journal:
                     elif event=='PASS':
                         check(len(h.calls)==2*len(h.steps) and not h.tools,'ORDER')
                 else:
-                    check(self.root.name not in ('s2-offline',*RISK_LANES),'PILOT_SCOPE')
-                if type(grant) in (CountGrant,RehearsalGrant,S2Grant,RiskFixture):
+                    check(self.root.name not in ('s2-offline',*RISK_LANES,*CHECK_LANES),'PILOT_SCOPE')
+                if type(grant) in (CountGrant,RehearsalGrant,S2Grant,RiskFixture,ManagedGrant):
                     check(grant.journal_id==h.installation, 'INSTALLATION_CHANGED')
                 manifest = digest([asdict(grant),[asdict(t) for t in tariffs]])
                 check(now>=h.last_time and (not h.steps or
@@ -279,7 +280,7 @@ class Journal:
                     if event=='RESERVE':
                         current = h.steps[-1]
                         grant.permits(values['category'],current['stage'])
-                        if type(grant) in (S2Grant,RiskFixture):
+                        if type(grant) in (S2Grant,RiskFixture,ManagedGrant):
                             check(len(h.calls)<8,'REQUEST_LIMIT')
                             expected_request = s2_plan()[len(h.calls)]
                             check(current['stage']=='S2' and expected_request['model']==current['model']
@@ -305,7 +306,7 @@ class Journal:
                             check(bound['basis']==basis
                                   and cap==bound['input_ceiling'] and grant.output_limit==bound['output_ceiling'],
                                   'BOUND_UNVERIFIED')
-                            expected = generation_reserve(current['model'],cap,grant.output_limit,self.simulated)
+                            expected = reservation_amount(grant,current['model'],cap,grant.output_limit,self.simulated)
                         check(integer(values['reserved_maximum_cost'],expected,expected)
                               and bound['maximum']==expected,'COST')
                         h.budget(grant,h.steps[-1]['model'],values['category'],
@@ -313,7 +314,7 @@ class Journal:
                         if values['category']=='generation':
                             check(h.calls and h.calls[-1]['category']=='count','COUNT_BINDING')
                             prev = h.calls[-1]
-                            if type(grant) in (S2Grant,RiskFixture):
+                            if type(grant) in (S2Grant,RiskFixture,ManagedGrant):
                                 verify_s2_count(prev)
                             check(prev['input_count_source']==('SYNTHETIC' if self.simulated else
                                                                'RESPONSE_INPUT_TOKENS')
@@ -326,7 +327,7 @@ class Journal:
                     if event=='SENDING':
                         grant.permits(h.calls[-1]['category'],h.steps[-1]['stage'])
                         check(day(h.calls[-1]['at'])==day(now),'DAY_CHANGED')
-                        if type(grant) in (S2Grant,RiskFixture) and h.calls[-1]['category']=='generation':
+                        if type(grant) in (S2Grant,RiskFixture,ManagedGrant) and h.calls[-1]['category']=='generation':
                             verify_s2_count(h.calls[-2])
             else:
                 check(event in ('RESULT','TOOL','STOP'), 'APPROVAL_REQUIRED')

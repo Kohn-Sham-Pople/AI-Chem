@@ -9,10 +9,11 @@ param(
                  'CountOnlyPlan','CountOnlyStatus','CountOnlyApprove','CountOnlyRun',
                  'CountOnlyReconcile','ExportCountReport',
                  'PriorS1Review','GenerationReview','GenerationRehearsal','ExportGenerationReview',
+                 'S2BoundaryCheck','S2Evidence','S2ReleaseReview','S2Issue','S2ManagedRun','S2Revoke',
                  'S2History','S2Plan','S2Preflight','S2Rehearsal','S2Run','S2Reconcile','ExportS2Report')]
     [string]$Action = 'Test',
     [string]$PythonExecutable,
-    [string]$Runtime = (Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-A'),
+    [string]$Runtime = (Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-B1'),
     [string]$ExpectedCommit,
     [ValidateSet('gpt-6-luna','gpt-6.1-terra','gpt-6.2-sol','gpt-6.3-astra')]
     [string]$Model,
@@ -82,7 +83,7 @@ try {
     if (($Wheel -and $DownloadTzdata) -or (($Wheel -or $DownloadTzdata) -and $Action -notin @('Initialize','InitializePersistent'))) {
         throw 'OPTIONS'
     }
-    if ($Action -eq 'S2Run') {
+    if ($Action -in @('S2Run','S2ReleaseReview','S2Issue','S2ManagedRun','S2Revoke')) {
         if ($Lane -ne 'live' -or !$ExpectedCommit -or $PythonExecutable -or $Model -or $Stage) {
             throw 'OPTIONS'
         }
@@ -95,7 +96,7 @@ try {
         !([IO.Path]::GetFullPath($Runtime).StartsWith($local+'\',[StringComparison]::OrdinalIgnoreCase))) {
         throw 'LOCAL_ONLY'
     }
-    if ([IO.Path]::GetFullPath($Runtime) -ne (Join-Path $local 'AI-Chem-B4-A')) {
+    if ([IO.Path]::GetFullPath($Runtime) -ne (Join-Path $local 'AI-Chem-B4-B1')) {
         throw 'LOCAL_ONLY'
     }
     $exe = Find-AgentPython

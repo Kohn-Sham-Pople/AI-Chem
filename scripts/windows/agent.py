@@ -13,6 +13,8 @@ import sys
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 BASE = '45a7bde09ed963610c913ec351476ebc013f8eab'
+B1_BASE = '2511e7e0192e7531d2d88a5f1fcc96932ca9f85c'
+MANAGED = ('S2ReleaseReview','S2Issue','S2ManagedRun','S2Revoke')
 WIN = os.name == 'nt'
 MARKER = b'AI-Chem EI-C2-B1 private offline runtime\n'
 
@@ -23,6 +25,7 @@ ACTIONS = ('EnvironmentCheck','InitializePersistent','OfflineValidate','TokenCou
            'CountOnlyPlan','CountOnlyStatus','CountOnlyApprove','CountOnlyRun',
            'CountOnlyReconcile','ExportCountReport',
            'PriorS1Review','GenerationReview','GenerationRehearsal','ExportGenerationReview',
+           'S2BoundaryCheck','S2Evidence','S2ReleaseReview','S2Issue','S2ManagedRun','S2Revoke',
            'S2History','S2Plan','S2Preflight','S2Rehearsal','S2Run','S2Reconcile','ExportS2Report')
 CONTRACT = REPO/'src/ai_chem_input/early_integration/AI_Chem_Phase_2_Early_Integration_Contracts_v1.0.json'
 
@@ -47,6 +50,8 @@ def source(expected):
             or git('status','--porcelain','--untracked-files=all')):
         raise ValueError
     git('merge-base','--is-ancestor',BASE,head)
+    if git('show','-s','--format=%P',head)!=B1_BASE:
+        raise ValueError
     version = git('--version')
     if not re.fullmatch(r'git version [\w.+-]+',version):
         raise ValueError
@@ -152,8 +157,8 @@ def main(args, out):
     action = args.action
     if action.startswith('S2') or action=='ExportS2Report':
         check(not args.model and not args.stage and args.expected
-              and args.lane==('live' if action=='S2Run' else 'offline'),'EXPLICIT_SCOPE')
-        if action=='S2Run':
+              and args.lane==('live' if action in ('S2Run',*MANAGED) else 'offline'),'EXPLICIT_SCOPE')
+        if action in ('S2Run',*MANAGED):
             check(WIN and args.host_pid,'WINDOWS_REQUIRED')
     if action=='SmokeRun':
         check(args.expected and args.stage and args.model and args.lane=='live','EXPLICIT_SCOPE')
@@ -171,7 +176,7 @@ def main(args, out):
     if WIN:
         from ai_chem_agent import persistence
         # Keep the old source, state, databases and all B3-A receipts untouched.
-        check(root.name=='AI-Chem-B4-A', 'VERSIONED_ROOT')
+        check(root.name=='AI-Chem-B4-B1', 'VERSIONED_ROOT')
         persistence.native_locations(root, creating=create or test)
         states['WINDOWS_BOOTSTRAP']='FAIL'
     confined(root)
@@ -199,7 +204,7 @@ def main(args, out):
         out['prior_s1'] = prior_s1(old)
         check(source(head)==(head,git_version),'SOURCE_CHANGED')
         return
-    if action=='S2Run':
+    if action in ('S2Run',*MANAGED):
         check(sys.stdin.isatty() and sys.stderr.isatty(),'CONSOLE')
     if exists or not test:
         if WIN:
@@ -229,6 +234,11 @@ def main(args, out):
         from smoke_actions import setup, commands
         reports = reports/'b2'
         setup(root,head,create,out)
+        if action=='S2Revoke':
+            from ai_chem_agent.operations import revoke
+            revoke(root/'state')
+            out['revoked']=True
+            return
     if create:
         db = Ledger(folder,TEST_CAPS) if folder.exists() else Ledger.create(folder,TEST_CAPS)
         Campaign(db,create=True)

@@ -14,7 +14,7 @@ from .fixtures import Fixture
 from .grading import grade
 from .profiles import MODELS, OUTPUT
 from .provider import provider_error
-from .smoke_policy import (COUNT_MATRIX, STAGES, digest, reservation_basis, generation_reserve, integer,
+from .smoke_policy import (COUNT_MATRIX, STAGES, digest, reservation_basis, reservation_amount, integer,
                            tariff as reviewed_tariff)
 from .transport import COUNT, PATH, ENVELOPE, Reply
 
@@ -176,7 +176,7 @@ def generation_bound(pair, receipt, grant, tariff, simulated, now=0):
     basis,ceiling = reservation_basis(grant,tariff,measured,simulated,now)
     return dict(basis=basis,receipt=digest(receipt),
                 input_ceiling=ceiling,output_ceiling=grant.output_limit,
-                maximum=generation_reserve(tariff.model,ceiling,grant.output_limit,simulated))
+                maximum=reservation_amount(grant,tariff.model,ceiling,grant.output_limit,simulated))
 
 
 class Replica:

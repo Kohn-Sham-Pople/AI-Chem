@@ -6,7 +6,7 @@ from . import Stop, check
 from .generation_review import report
 from .profiles import MODELS, maximum
 from .smoke import Stage
-from .smoke_policy import (ENDPOINTS, S2_MATRIX, RISK_LANES, RiskFixture, S2Grant, digest, generation_ceiling,
+from .smoke_policy import (ENDPOINTS, S2_MATRIX, RISK_LANES, RiskFixture, ManagedGrant, S2Grant, digest, generation_ceiling,
                            generation_reserve, s2_plan, s2_terms, tariff)
 from .smoke_report import reconcile
 from .smoke_secret import S2Channel
@@ -108,7 +108,23 @@ def review(db):
     result.update(next_in_scope=None,requests=rows,scope='G4_S2',matrix=S2_MATRIX,
                   settlement='FIXTURE_SETTLEMENT' if db.simulated else 'PROVIDER_USAGE',
                   usage_scope='OBSERVED_ONLY')
+    if h.plan and h.plan.get('campaign')=='managed-g4':
+        result.update(reservation_basis='ESTIMATED',provider_bound_status='UNVERIFIED',
+                      evaluation={step['model']:grade_summary(step) for step in h.steps})
+        if db.root.name!='live':
+            result.update(settlement='ISOLATED_HTTP',actual_api_requests=0,actual_cost_usd=0)
     return result
+
+
+def grade_summary(step):
+    # PASS requires Question.accept -> grade. A stop before grading is not an incorrect answer.
+    reason = step.get('reason')
+    passed = step['status']=='PASS'
+    def verdict(*codes):
+        return 'PASS' if passed else 'FAIL' if reason in codes else 'UNVERIFIED'
+    return dict(schema=verdict('ANSWER_SCHEMA','SCHEMA'),grounding=verdict('EVIDENCE'),
+                instruction=verdict('INTENT','SAFETY','TOOL_CHOICE'),correctness=verdict('CLAIMS'),
+                refusal=reason=='REFUSAL',incomplete=reason=='INCOMPLETE',failure=reason)
 
 
 def execute(db, installation, grant, client, *, wall=time.time, checkpoint=lambda _:None,
@@ -120,7 +136,7 @@ def execute(db, installation, grant, client, *, wall=time.time, checkpoint=lambd
               and db.root.name==grant.lane and isinstance(client,Replica),'OFFLINE_ONLY')
         session.consume(grant,installation,int(wall()))
     else:
-        check(type(grant) is S2Grant and session is None,'APPROVAL_REQUIRED')
+        check(type(grant) in (S2Grant,ManagedGrant) and session is None,'APPROVAL_REQUIRED')
     check(risk or (db.simulated and db.root.name=='s2-offline' and isinstance(client,Replica))
           or (not db.simulated and type(client) is S2Channel and
               client.grant is grant and client.journal is db),'PILOT_SCOPE')
@@ -131,6 +147,8 @@ def execute(db, installation, grant, client, *, wall=time.time, checkpoint=lambd
               and grant.initial_tip==h.tip,'INSTALLATION_CHANGED')
         grant.verify(db.context,int(wall()),db.simulated)
         for model in MODELS:
+            if type(grant) is ManagedGrant:
+                client.confirm()
             check(not cancelled(),'CANCELLED')
             Stage(db,grant,client,wall=wall,checkpoint=checkpoint,cancelled=cancelled,
                   session=session).run(model,'S2')

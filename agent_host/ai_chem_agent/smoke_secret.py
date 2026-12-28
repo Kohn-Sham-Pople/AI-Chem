@@ -3,6 +3,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from . import Stop, check
@@ -122,26 +123,46 @@ class WindowsChannel:
 
 class S2Channel(WindowsChannel):
     """Independent permit for each side of one reserved G4 pair."""
-    def __init__(self, grant, journal, confirm):
-        from .smoke_policy import S2Grant
-        check(os.name=='nt' and type(grant) is S2Grant and not journal.simulated
-              and journal.root.name=='live' and journal.root.parent.name=='AI-Chem-B3-C-1'
-              and grant.mode=='API_SYNTHETIC','LIVE_DISABLED')
+    def __init__(self, grant, journal, confirm, *, desk=None):
+        from .smoke_policy import ManagedGrant, S2Grant
+        self.desk = desk
+        self.wall = time.time
+        if type(grant) is ManagedGrant:
+            from .operations import Desk
+            check(type(desk) is Desk and desk.db is journal and confirm==desk.confirm
+                  and desk.active and desk.active[0]==grant
+                  and grant.lane==journal.root.name,'LIVE_DISABLED')
+            self.wall = desk.io.wall
+        else:
+            check(desk is None and os.name=='nt' and type(grant) is S2Grant
+                  and journal.root.name=='live' and journal.root.parent.name=='AI-Chem-B3-C-1',
+                  'LIVE_DISABLED')
+        check(not journal.simulated and grant.mode=='API_SYNTHETIC','LIVE_DISABLED')
         self.grant,self.journal,self.confirm = grant,journal,confirm
         self.http = IsolatedHTTP()
         self._issued = set()
         self._key = self._permit = None
 
+    def authorize(self):
+        if self.desk is None:
+            return super().authorize()
+        self.confirm()
+        if self._key is None:
+            reader = self.desk.io.credential if self.desk.isolated else _console
+            key = inject(reader)
+            self.desk.check_key(key)
+            self.confirm()
+            self._key = key
+
     def _match(self,attempt,seq,path,body):
-        import time
         from dataclasses import asdict
         from .smoke_store import day, verify_s2_count
-        from .smoke_policy import digest, s2_plan, generation_ceiling, generation_reserve
+        from .smoke_policy import digest, s2_plan, reservation_basis, reservation_amount
         h = self.journal.read()
         check(1<=seq==len(h.calls)<=8,'ORDER')
         req = s2_plan()[seq-1]
         row = h.calls[-1]
-        now = int(time.time())
+        now = int(self.wall())
         tariffs = self.grant.verify(self.journal.context,now,False)
         self.grant.permits(req['category'],'S2')
         check(h.installation==self.grant.journal_id and
@@ -164,8 +185,9 @@ class S2Channel(WindowsChannel):
                   and prev['binding']==row['binding'] and prev['tariff']==row['tariff']
                   and prev['count_receipt']==row['bound']['receipt']
                   and prev['verified_input_tokens']==row['counted_input_tokens'],'COUNT_BINDING')
-            cap = generation_ceiling(tariff,row['counted_input_tokens'],False,now)
-            maximum = generation_reserve(row['model'],cap,1024,False)
+            basis,cap = reservation_basis(self.grant,tariff,row['counted_input_tokens'],False,now)
+            check(row['bound']['basis']==basis and row['bound']['input_ceiling']==cap,'COST')
+            maximum = reservation_amount(self.grant,row['model'],cap,1024,False)
         check(maximum==row['reserved_maximum_cost'],'COST')
         # Check remaining headroom excluding this very reservation.
         h.calls.pop()
@@ -178,7 +200,6 @@ class S2Channel(WindowsChannel):
         self._permit = (attempt,seq,path,sha256(body))
 
     def send(self,path,body,seconds,cancelled):
-        import time
         check(self._key is not None and self._permit is not None,'CREDENTIAL')
         attempt,seq,endpoint,wire = self._permit
         self._permit = None
@@ -186,5 +207,14 @@ class S2Channel(WindowsChannel):
         started = time.monotonic()
         self.confirm()
         self._match(attempt,seq,path,body)
-        left = min(seconds-(time.monotonic()-started),self.grant.expires-time.time())
+        left = min(seconds-(time.monotonic()-started),self.grant.expires-self.wall())
+        if self.desk is not None:
+            from .operations import MIN_SEND
+            self.desk.check_key(self._key)
+            check(self.grant.expires-self.desk.now()>=MIN_SEND,'EXPIRED')
+            check(not self.desk.exists('revoked'),'REVOKED')
+            if self.desk.isolated:
+                return self.http._exchange(body,left,cancelled,
+                    lambda:self.desk.io.pipe(path,left,self._key))
+            check(self.journal.root.name=='live' and os.name=='nt','LIVE_DISABLED')
         return self.http._exchange(body,left,cancelled,lambda:_pipe(path,left,self._key))

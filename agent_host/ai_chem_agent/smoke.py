@@ -8,7 +8,7 @@ from ai_chem_input.provenance import sha256
 from . import Stop, check
 from .adapter import billing_identity, decode, envelope, normalize
 from .profiles import PRICE_VERSION, Usage
-from .smoke_policy import STAGES, CountGrant, Grant, RehearsalGrant, RiskFixture, S2Grant, s2_plan, digest, scope
+from .smoke_policy import STAGES, CountGrant, Grant, RehearsalGrant, RiskFixture, ManagedGrant, S2Grant, s2_plan, digest, scope
 from .smoke_secret import WindowsChannel, S2Channel
 from .smoke_wire import Question, Replica, count_receipt, generation_bound, reviewed_binding
 from .transport import COUNT, PATH, ENVELOPE, Reply
@@ -29,11 +29,11 @@ def reason(exc):
 class Stage:
     def __init__(self, journal, grant, client, *, clock=time.monotonic, wall=time.time,
                  cancelled=lambda:False, checkpoint=lambda _:None, session=None):
-        check(type(grant) in (Grant,CountGrant,RehearsalGrant,S2Grant,RiskFixture),'APPROVAL_REQUIRED')
+        check(type(grant) in (Grant,CountGrant,RehearsalGrant,S2Grant,RiskFixture,ManagedGrant),'APPROVAL_REQUIRED')
         if journal.simulated:
             check(isinstance(client,Replica),'OFFLINE_ONLY')
         else:
-            check(type(client) is (S2Channel if type(grant) is S2Grant else WindowsChannel) and client.journal is journal
+            check(type(client) is (S2Channel if type(grant) in (S2Grant,ManagedGrant) else WindowsChannel) and client.journal is journal
                   and client.grant is grant,'LIVE_DISABLED')
         if type(grant) is RiskFixture:
             from .risk import Session
@@ -79,7 +79,7 @@ class Stage:
             raise Stop(code) from None
         finally:
             # S1 and S2 each own a single console session across their batch.
-            if not self.simulated and type(g) not in (CountGrant,S2Grant):
+            if not self.simulated and type(g) not in (CountGrant,S2Grant,ManagedGrant):
                 self.client.close()
 
     def question(self,key):
@@ -99,7 +99,7 @@ class Stage:
                 self.check_time()
                 if self.grant.operation=='IDENTIFY':
                     return  # Even an exact match cannot drive a tool in this mode.
-                if type(self.grant) in (S2Grant,RiskFixture):
+                if type(self.grant) in (S2Grant,RiskFixture,ManagedGrant):
                     check(item['type']=='message','TOOL_CHOICE')
                 done = q.accept(data,item)
                 if done:
@@ -115,11 +115,13 @@ class Stage:
 
     def exchange(self,q,pair,turn,receipt=None):
         gen = receipt is not None
+        if gen and type(self.grant) is ManagedGrant:
+            self.client.confirm()
         path,raw = (PATH,pair.create) if gen else (COUNT,pair.count)
         kind = 'generation' if gen else 'count'
         self.grant.permits(kind,self.stage)
         release = type(self.grant) is CountGrant
-        pilot = type(self.grant) in (S2Grant,RiskFixture)
+        pilot = type(self.grant) in (S2Grant,RiskFixture,ManagedGrant)
         if pilot:
             fixed = s2_plan()[2*self.grant.models.index(self.model)+int(gen)]
             check(self.stage=='S2' and q.key=='G4' and turn==1 and
@@ -158,7 +160,9 @@ class Stage:
             self.checkpoint('RECEIVED')
             elapsed = self.clock()-start
             check(0<=elapsed<seconds,'TIMEOUT')
-            self.check_time()
+            # An attributable reply must still be accounted for after revocation.
+            if type(self.grant) is not ManagedGrant:
+                self.check_time()
             check(type(reply) is Reply and type(reply.status) is int
                   and 100<=reply.status<600 and type(reply.raw) is bytes
                   and type(reply.request_id) is str, 'TRANSPORT')
