@@ -212,22 +212,42 @@ def interview(desk,store=False):
     if desk.residual:
         window += (' · 가격표·계정 조건에 요율 차이, 추가 요금 또는 반증이 있으면 중단(!). '
                    '월 한도 집행 지연 가능. 확인 불가 항목은 ?')
-    values = {k:parse(k,prompt(desk.io,k,window)) for k in QUESTIONS}
+    prior = current(desk)
+    if desk.key:
+        from . import key_limit
+        now,values = key_limit.collect(desk.io,prior[2],release,now,window)
+        end = now+p['observation_seconds']
+        if prior[2] and prior[2]['observed']==now:
+            end = min(end,prior[2]['expires'])
+        key_limit.check_history(desk,prior[0],values)
+    else:
+        values = {k:parse(k,prompt(desk.io,k,window)) for k in QUESTIONS}
     for k in LIMITS:
-        if values[k] and values[k]['end'] and values[k]['end']>now:
+        if values[k] and values[k].get('end') and values[k]['end']>now:
             end = min(end,values[k]['end'])
     record = dict(observed=now,expires=end,release=digest(release),values=values,
                   price=digest(pricing(now)))
     _,preview = desk.assess(record,release,desk.now(),desk.terms(),draft=True)
     if not store:
         return preview
-    check(not b.blockers and preview['record']=='DRAFT' and preview['account_eligible']
-          and all(preview['fields'][k]['eligible'] for k in ('region','plan')),'ACCOUNT_UNVERIFIED')
+    check(not b.blockers and preview['record']=='DRAFT','ACCOUNT_UNVERIFIED')
+    notice = WARNING
+    if desk.key:
+        # An explicitly incomplete observation has no approval effect. Reuse
+        # known fields on the next interview, without renewing their lifetime.
+        check(all(values[k] is None or preview['fields'][k]['reason']=='NEED_UNUSED_HISTORY'
+                  for k in preview['missing_fields']),'ACCOUNT_UNVERIFIED')
+        notice = key_limit.summary(preview)
+        if record==prior[2]:
+            check(prior==current(desk),'ACCOUNT_CHANGED')
+            return desk.conditions()[6]
+    else:
+        check(preview['account_eligible'] and all(preview['fields'][k]['eligible']
+              for k in ('region','plan')),'ACCOUNT_UNVERIFIED')
     if desk.residual:
         check(not preview['conflicts'],'PRICE_SCOPE_UNVERIFIED')
-    prior = current(desk)
     token = 'RECORD '+digest(record)[:16]
-    check(desk.io.ask(f"{WARNING}\n계정 관측만 기록합니다. 승인 효력 없음. {expiry(end)['kst']} 만료\n"
+    check(desk.io.ask(f"{notice}\n계정 관측만 기록합니다. 승인 효력 없음. {expiry(end)['kst']} 만료\n"
                       +token)==token,'CANCELLED')
     new,ledger,bound,_,at = desk.context()
     check(new==b and bound==release and not ledger.steps and at<end and not desk.exists('issue')

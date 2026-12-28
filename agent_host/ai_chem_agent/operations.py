@@ -10,26 +10,30 @@ from uuid import uuid4
 
 from ai_chem_input.config import loads
 from ai_chem_input.provenance import canonical, sha256
-from . import Stop, account, check, personal, residual as b3, risk
+from . import Stop, account, check, key_limit, personal, residual as b3, risk
 from .profiles import MODELS
 from .security import verify, write_new
-from .smoke_policy import (CHECK_LANES, PERSONAL_LANES, RESIDUAL_LANES, ENDPOINTS, S2_MATRIX, S2Grant, ManagedGrant, digest,
+from .smoke_policy import (CHECK_LANES, PERSONAL_LANES, RESIDUAL_LANES, KEY_LANES, ENDPOINTS, S2_MATRIX, S2Grant, ManagedGrant, digest,
                            integer, scope, tariff)
 
-ROOT = 'AI-Chem-B4-B3'
+ROOT = 'AI-Chem-B4-B3-1'
+B31_PARENT = '5d0915bf2f13e5f80d0a9eaf292528a434a1d5bc'
+KEY_ACTIONS = ('S2KeyReleaseReview','S2KeyIssue','S2KeyRun')
 B3_PARENT = '08285bf535c7a7b49deb7afcffdae7744b9d9920'
 RESIDUAL_ACTIONS = ('S2ResidualReleaseReview','S2ResidualIssue','S2ResidualRun')
 PARENT = 'b8d71080ed717a046945ae937042196c2c0cc01d'
 BASE = '2511e7e0192e7531d2d88a5f1fcc96932ca9f85c'
 PERSONAL_ACTIONS = ('S2PersonalReleaseReview','S2PersonalIssue','S2PersonalRun')
-ACTIONS = ('S2ReleaseReview','S2Issue','S2ManagedRun','S2Revoke',*PERSONAL_ACTIONS,*RESIDUAL_ACTIONS)
+ACTIONS = ('S2ReleaseReview','S2Issue','S2ManagedRun','S2Revoke',*PERSONAL_ACTIONS,*RESIDUAL_ACTIONS,*KEY_ACTIONS)
 REQUIRED = ('ADDENDUM_NOT_EFFECTIVE','RESIDUAL_RISK_NOT_ACCEPTED','ACCOUNT_UNVERIFIED',
             'NO_VERIFIED_BUDGET','APPROVAL_REQUIRED','FINAL_CONFIRMATION_REQUIRED')
 MIN_SEND = 31   # leave a complete 30 second exchange and epoch rounding margin
 
 
 def check_managed(g, simulated, rows):
-    if g.policy_id==b3.ID:
+    if g.policy_id==key_limit.ID:
+        policy,lanes = key_limit.policy(),KEY_LANES
+    elif g.policy_id==b3.ID:
         policy,lanes = b3.policy(),RESIDUAL_LANES
     elif g.policy_id==personal.ID:
         policy,lanes = personal.policy(),PERSONAL_LANES
@@ -56,9 +60,10 @@ def verify_local(g, db, installation, owner, receipts, now, *, desk=None):
         check(g.initial_tip==h.tip,'AUDIT_CHANGED')
     else:
         check(all(c['approval']==g.fingerprint for c in h.claims),'APPROVAL_CHANGED')
-    if type(g) is ManagedGrant and g.policy_id in (personal.ID,b3.ID):
+    if type(g) is ManagedGrant and g.policy_id in (personal.ID,b3.ID,key_limit.ID):
         check(type(desk) is Desk and desk.personal and desk.db is db and g.lane==db.root.name
-              and desk.residual==(g.policy_id==b3.ID),'MANAGED_SCOPE')
+              and desk.key==(g.policy_id==key_limit.ID)
+              and desk.residual==(g.policy_id!=personal.ID),'MANAGED_SCOPE')
         _,_,_,p,form,facts,_ = desk._required()
         check(g.account_review==digest(form) and g.release_digest==digest(desk.load('release'))
               and g.expires<=facts['expires'] and g.policy_id==p['id'],'APPROVAL_CHANGED')
@@ -75,11 +80,14 @@ def screen(index, challenge, expires, account_id, operator=False, review=None):
     pin = personal.PIN if operator else risk.PIN
     conditions = '실패 과금은 같은 단가 또는 무료, 추가 요금 없음 조건'
     if review is not None:
-        p,pin = b3.policy(),b3.PIN
+        module = key_limit if review['policy']==key_limit.ID else b3
+        p,pin = module.policy(),module.PIN
         conditions = ('공개 요율과 실제 청구는 다를 수 있습니다. 미확인 위험 개별 선택 필요.\n'
                       '대상 지문 '+review['target_digest']+' · 위험 '+', '.join(review['required_choices'])+
                       '\n기본 30분, 할인 없는 G 예약. 장문 스트레스 J는 USD 26.022748로 한도 초과. '
                       '월 한도 집행 지연 가능. 반증·요율 차이가 있으면 거절하세요.')
+        if module is key_limit:
+            conditions += '\n'+key_limit.summary(review)
         if index==2:
             conditions += '\n표준 글로벌 단가 USD/백만 토큰 (입력, 출력, 읽기, 30분 쓰기, 12시간 쓰기)'
             for m,row in review['public_rates'].items():
@@ -145,15 +153,18 @@ def save(path,body):
 
 class Desk:
     """A permanent issue claim, chained decisions, and an exclusive dispatch fence."""
-    def __init__(self,db,local,io,*,operator=False,residual=False):
+    def __init__(self,db,local,io,*,operator=False,residual=False,key=False):
         from .boundary_check import IsolatedIO
         self.db,self.local,self.io = db,local,io
         self.isolated = type(io) is IsolatedIO
-        check(type(residual) is bool and not (residual and operator),'MANAGED_SCOPE')
-        self.residual = residual
-        self.personal = operator or residual
+        check(all(type(x) is bool for x in (operator,residual,key)) and
+              sum((operator,residual,key))<=1,'MANAGED_SCOPE')
+        self.key = key
+        self.residual = residual or key
+        self.personal = operator or self.residual
+        self.choice_policy = key_limit if key else b3
         self.route = self.session = None
-        lanes = RESIDUAL_LANES if residual else PERSONAL_LANES if operator else CHECK_LANES
+        lanes = KEY_LANES if key else RESIDUAL_LANES if residual else PERSONAL_LANES if operator else CHECK_LANES
         check(not db.simulated and db.root.parent.name==ROOT and
               ((self.isolated and db.root.name in lanes and io.lane==db.root.name)
                or (type(io) is LocalIO and db.root.name=='live' and os.name=='nt')),
@@ -194,9 +205,9 @@ class Desk:
         now = self.now()
         check(type(b) is Binding and account.pin(b.installation) and account.pin(b.owner)
               and account.pin(b.receipts) and re.fullmatch('[a-f0-9]{40}',b.tree)
-              and ctx==scope(ctx['commit']) and ctx['commit'] not in (BASE,PARENT,B3_PARENT),'INSTALLATION_CHANGED')
+              and ctx==scope(ctx['commit']) and ctx['commit'] not in (BASE,PARENT,B3_PARENT,B31_PARENT),'INSTALLATION_CHANGED')
         check(h.last_time<=now,'CLOCK')
-        p = b3.policy() if self.residual else personal.policy() if self.personal else risk.policy()
+        p = self.choice_policy.policy() if self.residual else personal.policy() if self.personal else risk.policy()
         release = dict(commit=ctx['commit'],tree=b.tree,code=ctx['code'],scope=digest(ctx),
                        realm=self.io.realm,lane=self.db.root.name,operator=b.owner,
                        receipts=b.receipts,installation=b.installation,journal=h.installation,
@@ -207,10 +218,12 @@ class Desk:
             release.update(personal=personal.PIN,personal_text=personal.TEXT)
         if self.residual:
             release.update(residual=b3.PIN,residual_text=b3.TEXT)
+        if self.key:
+            release.update(key_policy=key_limit.PIN,key_text=key_limit.TEXT)
         return b,h,release,p,now
 
     def assess(self,record,release,now,terms,*,draft=False):
-        evaluate = b3.assess if self.residual else personal.assess
+        evaluate = self.choice_policy.assess if self.residual else personal.assess
         return evaluate(record,release,now,terms,draft=draft)
 
     def terms(self):
@@ -220,10 +233,10 @@ class Desk:
         b,h,release,_,now = self.context()
         check(not b.blockers and not h.steps and not self.exists('revoked')
               and not self.exists('issue') and not self.exists('consumed'),'OFFLINE_RELEASE')
-        message = ('독립 검토한 B4-B3 릴리스의 커밋과 트리를 입력하세요. 운영 승인은 별도입니다.\n'
+        message = ('독립 검토한 B4-B3.1 릴리스의 커밋과 트리를 입력하세요. 운영 승인은 별도입니다.\n'
                    'REVIEW <commit> <tree>')
         if self.personal:
-            message = (b3.ID if self.residual else personal.ID)+' 개인용 경로\n'+message
+            message = (self.choice_policy.ID if self.residual else personal.ID)+' 개인용 경로\n'+message
         check(self.io.ask(message)=='REVIEW '+release['commit']+' '+release['tree'],'OFFLINE_RELEASE')
         current,ledger,bound,_,_ = self.context()
         check(current==b and bound==release and not ledger.steps
@@ -241,8 +254,10 @@ class Desk:
             if r['binding']!=release:
                 blockers.append('OFFLINE_RELEASE')
         if self.personal:
-            _,revision,record = personal.current(self)
+            count,revision,record = personal.current(self)
             form,facts = self.assess(record,release,now,self.terms())
+            if self.key and facts['record']=='RECORDED':
+                key_limit.check_history(self,count,record['values'])
             form['revision'] = revision
             good_account = facts['account_eligible']
             # Reviewability permits entering the decision desk only. It never
@@ -303,7 +318,8 @@ class Desk:
             _,_,_,_,form,review,_ = self._required()
             check(digest(form)==g.account_review,'APPROVAL_CHANGED')
         if self.residual and index==1:
-            extra['choices'] = b3.ask(self.io,review['required_choices'],last)
+            extra['choices'] = b3.ask(self.io,review['required_choices'],last,
+                                      policy_id=g.policy_id,risks=self.choice_policy.RISKS)
         else:
             message = screen(index,challenge,g.expires,g.account_review,self.personal,review)
             check(self.io.ask(message)==challenge,'CANCELLED')
@@ -331,7 +347,8 @@ class Desk:
             keys = {'index','action','previous','at'}
             if self.residual and i==2:
                 keys.add('choices')
-                check(d.get('choices')==b3.choices(form['required'],previous),'RISK_CHOICES')
+                check(d.get('choices')==b3.choices(form['required'],previous,policy_id=p['id'],
+                      risks=self.choice_policy.RISKS),'RISK_CHOICES')
             check(set(d)==keys and integer(d['index'],i,i)
                   and d['action']==risk.DECISIONS[i-1] and d['previous']==previous
                   and integer(d['at'],at,now),'APPROVAL_CHANGED')

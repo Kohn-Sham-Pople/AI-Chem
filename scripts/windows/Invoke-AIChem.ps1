@@ -9,13 +9,14 @@ param(
                  'CountOnlyPlan','CountOnlyStatus','CountOnlyApprove','CountOnlyRun',
                  'CountOnlyReconcile','ExportCountReport',
                  'PriorS1Review','GenerationReview','GenerationRehearsal','ExportGenerationReview',
+                 'S2KeyCheck','S2KeyPreview','S2KeyRecord','S2KeyWithdraw',
                  'S2ResidualCheck','S2ResidualPreview','S2ResidualRecord','S2ResidualWithdraw',
                  'S2AccountCheck','S2AccountPreview','S2AccountRecord','S2AccountWithdraw',
-                 'S2BoundaryCheck','S2Evidence','S2ReleaseReview','S2Issue','S2ManagedRun','S2Revoke','S2PersonalReleaseReview','S2PersonalIssue','S2PersonalRun','S2ResidualReleaseReview','S2ResidualIssue','S2ResidualRun',
+                 'S2BoundaryCheck','S2Evidence','S2ReleaseReview','S2Issue','S2ManagedRun','S2Revoke','S2PersonalReleaseReview','S2PersonalIssue','S2PersonalRun','S2ResidualReleaseReview','S2ResidualIssue','S2ResidualRun','S2KeyReleaseReview','S2KeyIssue','S2KeyRun',
                  'S2History','S2Plan','S2Preflight','S2Rehearsal','S2Run','S2Reconcile','ExportS2Report')]
     [string]$Action = 'Test',
     [string]$PythonExecutable,
-    [string]$Runtime = (Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-B3'),
+    [string]$Runtime = (Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-B3-1'),
     [string]$ExpectedCommit,
     [ValidateSet('gpt-6-luna','gpt-6.1-terra','gpt-6.2-sol','gpt-6.3-astra')]
     [string]$Model,
@@ -85,21 +86,21 @@ try {
     if (($Wheel -and $DownloadTzdata) -or (($Wheel -or $DownloadTzdata) -and $Action -notin @('Initialize','InitializePersistent'))) {
         throw 'OPTIONS'
     }
-    if ($Action -in @('S2Run','S2ReleaseReview','S2Issue','S2ManagedRun','S2Revoke','S2PersonalReleaseReview','S2PersonalIssue','S2PersonalRun','S2ResidualReleaseReview','S2ResidualIssue','S2ResidualRun')) {
+    if ($Action -in @('S2Run','S2ReleaseReview','S2Issue','S2ManagedRun','S2Revoke','S2PersonalReleaseReview','S2PersonalIssue','S2PersonalRun','S2ResidualReleaseReview','S2ResidualIssue','S2ResidualRun','S2KeyReleaseReview','S2KeyIssue','S2KeyRun')) {
         if ($Lane -ne 'live' -or !$ExpectedCommit -or $PythonExecutable -or $Model -or $Stage) {
             throw 'OPTIONS'
         }
     } elseif ($Lane -ne 'offline' -or $Action -in @('CountOnlyApprove','CountOnlyRun','SmokeRun')) {
         throw 'OPTIONS'
     }
-    if (($Action -like 'S2Account*' -or $Action -like 'S2Residual*') -and ($PythonExecutable -or !$ExpectedCommit)) { throw 'OPTIONS' }
+    if (($Action -like 'S2Account*' -or $Action -like 'S2Residual*' -or $Action -like 'S2Key*') -and ($PythonExecutable -or !$ExpectedCommit)) { throw 'OPTIONS' }
     $local = [Environment]::GetFolderPath('LocalApplicationData')
     if ($local -notmatch '^[a-zA-Z]:\\' -or $local -ne $env:LOCALAPPDATA -or
         $Runtime -notmatch '^[a-zA-Z]:\\' -or
         !([IO.Path]::GetFullPath($Runtime).StartsWith($local+'\',[StringComparison]::OrdinalIgnoreCase))) {
         throw 'LOCAL_ONLY'
     }
-    if ([IO.Path]::GetFullPath($Runtime) -ne (Join-Path $local 'AI-Chem-B4-B3')) {
+    if ([IO.Path]::GetFullPath($Runtime) -ne (Join-Path $local 'AI-Chem-B4-B3-1')) {
         throw 'LOCAL_ONLY'
     }
     $exe = Find-AgentPython

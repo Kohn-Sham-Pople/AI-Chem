@@ -16,7 +16,8 @@ BASE = '45a7bde09ed963610c913ec351476ebc013f8eab'
 B1_BASE = '2511e7e0192e7531d2d88a5f1fcc96932ca9f85c'
 B2_BASE = 'b8d71080ed717a046945ae937042196c2c0cc01d'
 B3_BASE = '08285bf535c7a7b49deb7afcffdae7744b9d9920'
-MANAGED = ('S2ReleaseReview','S2Issue','S2ManagedRun','S2Revoke','S2PersonalReleaseReview','S2PersonalIssue','S2PersonalRun','S2ResidualReleaseReview','S2ResidualIssue','S2ResidualRun')
+B31_BASE = '5d0915bf2f13e5f80d0a9eaf292528a434a1d5bc'
+MANAGED = ('S2ReleaseReview','S2Issue','S2ManagedRun','S2Revoke','S2PersonalReleaseReview','S2PersonalIssue','S2PersonalRun','S2ResidualReleaseReview','S2ResidualIssue','S2ResidualRun','S2KeyReleaseReview','S2KeyIssue','S2KeyRun')
 WIN = os.name == 'nt'
 MARKER = b'AI-Chem EI-C2-B1 private offline runtime\n'
 
@@ -27,6 +28,7 @@ ACTIONS = ('EnvironmentCheck','InitializePersistent','OfflineValidate','TokenCou
            'CountOnlyPlan','CountOnlyStatus','CountOnlyApprove','CountOnlyRun',
            'CountOnlyReconcile','ExportCountReport',
            'PriorS1Review','GenerationReview','GenerationRehearsal','ExportGenerationReview',
+           'S2KeyCheck','S2KeyPreview','S2KeyRecord','S2KeyWithdraw',
            'S2ResidualCheck','S2ResidualPreview','S2ResidualRecord','S2ResidualWithdraw',
            'S2AccountCheck','S2AccountPreview','S2AccountRecord','S2AccountWithdraw',
            'S2BoundaryCheck','S2Evidence',*MANAGED,
@@ -54,7 +56,7 @@ def source(expected):
             or git('status','--porcelain','--untracked-files=all')):
         raise ValueError
     git('merge-base','--is-ancestor',BASE,head)
-    if git('show','-s','--format=%P',head)!=B3_BASE:
+    if git('show','-s','--format=%P',head)!=B31_BASE:
         raise ValueError
     version = git('--version')
     if not re.fullmatch(r'git version [\w.+-]+',version):
@@ -180,7 +182,7 @@ def main(args, out):
     if WIN:
         from ai_chem_agent import persistence
         # Keep the old source, state, databases and all B3-A receipts untouched.
-        check(root.name=='AI-Chem-B4-B3', 'VERSIONED_ROOT')
+        check(root.name=='AI-Chem-B4-B3-1', 'VERSIONED_ROOT')
         persistence.native_locations(root, creating=create or test)
         states['WINDOWS_BOOTSTRAP']='FAIL'
     confined(root)

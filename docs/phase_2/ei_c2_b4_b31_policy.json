@@ -1,0 +1,33 @@
+{
+  "id": "EI-7.2-S2-G4-key-v1",
+  "status": "PROPOSED",
+  "active": false,
+  "default": "STRICT",
+  "inherits": "523f7cb44983baca5bf0a97e9398ef45ad8382aa3faab6ab3582afc148ee9b9d",
+  "inherits_text": "de5733bd8650d3fa30f816fee5c03468967ca78d47ee42340a1d5aa55fd1e5bd",
+  "stage": "S2",
+  "case": "G4",
+  "campaigns": 1,
+  "matrix": "266dba99803e9621e8040a76ba95799cc7dc0f849e834ba906f1186bedb57b3e",
+  "approval_seconds": 900,
+  "provider_bound": "UNVERIFIED",
+  "project": "SINGLE_ACTIVE_DEDICATED_KEY",
+  "project_limit": "NOT_VISIBLE",
+  "organization_limit": "B2_OR_NOT_VISIBLE",
+  "hidden_limit_verification": "UNKNOWN",
+  "access": "FOUR_RESTRICTED_RESPONSES_WRITE",
+  "key_mode": "ENFORCED",
+  "month": "CALENDAR_INTERSECTION_UTC_MINUS_12_TO_PLUS_14",
+  "configured_nusd": 500000000,
+  "minimum_remaining_nusd": 500000000,
+  "balance_basis": ["REMAINING", "ZERO_USAGE"],
+  "risk_order": ["provider_bound", "cache", "failure", "extras", "key_scope", "key_delay", "organization_limit", "project_limit"],
+  "withdrawal": "STOP_NO_RETRY",
+  "changes": "HOLD",
+  "termination": "ONE_USE_EXPIRY_WITHDRAWAL_OR_FIRST_ERROR",
+  "sources_utc": "2026-12-28",
+  "source_html_sha256": {
+    "projects": "4da0d8fd6f8a26c240059203ef2fdde40bf81a3d5c03c793cb46c93a4f6a79d2",
+    "spend_limits": "3b804cdd13906dedfdbb393a94f1883eca1134958ac9296209af50935a1ee248"
+  }
+}

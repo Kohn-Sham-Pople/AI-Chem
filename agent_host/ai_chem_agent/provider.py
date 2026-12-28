@@ -43,6 +43,7 @@ CODES = {
     'credit_balance_exhausted':'CREDIT_EXHAUSTED',
     'insufficient_quota':'QUOTA',
     'billing_hard_limit_reached':'BILLING_LIMIT',
+    'api_key_spend_limit_exceeded':'BILLING_LIMIT',
     'invalid_api_key':'AUTH',
     'permission_denied':'AUTH_FORBIDDEN',
     'model_not_found':'MODEL_UNAVAILABLE',

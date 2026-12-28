@@ -13,7 +13,7 @@ from ai_chem_agent.smoke_report import reconcile
 from ai_chem_agent.smoke_secret import S2Channel
 from ai_chem_agent.smoke_store import Journal
 from ai_chem_agent.smoke_wire import Replica
-from ai_chem_input.provenance import canonical
+from ai_chem_input.provenance import canonical, sha256
 from ai_chem_input.config import loads
 from smoke_actions import load_grant
 
@@ -27,10 +27,10 @@ BASE = 'd58e5f0d08de72a23d8676c6f7898421ae78714d'
 B2_REPORT = 's2-8aebca55a441ed1ba3bb6014.json'
 
 
-def prior_report(path,previous,examples,dry,live,normal,over):
+def prior_report(path,previous,examples,dry,live,normal,over,*,b3=False):
     verify(path.parent,directory=True,root=True)
     verify(path)
-    check(path.name==B2_REPORT and path.stat().st_size<=2**21,'PRIOR_CHANGED')
+    check((b3 or path.name==B2_REPORT) and path.stat().st_size<=2**21,'PRIOR_CHANGED')
     raw = path.read_bytes()
     report = loads(raw)
     check(raw==canonical(report) and path.name=='s2-'+digest(report)[:24]+'.json'
@@ -42,6 +42,13 @@ def prior_report(path,previous,examples,dry,live,normal,over):
                                             'overspend-offline':risk.summary(over)}
           and report['personal']['decisions']==0 and report['personal']['evidence']['record']=='MISSING'
           and report['personal']['active'] is False,'PRIOR_CHANGED')
+    if b3:
+        check(report['plan']['release']==operations.B31_PARENT
+              and report['plan']['matrix']==operations.S2_MATRIX
+              and not report['residual']['decisions'] and not report['residual']['active']
+              and report['residual']['evidence']['record']=='MISSING'
+              and report['residual']['evidence']['policy_digest']==operations.b3.PIN
+              and report['residual']['evidence']['policy_text']==operations.b3.TEXT,'PRIOR_CHANGED')
     return digest([previous,digest(report)])
 
 
@@ -151,7 +158,78 @@ def history(root):
               for db in examples),'PRIOR_CHANGED')
     previous = digest([previous,marker,receipts,[j.read().tip for j in journals]])
     evidence = prior_report(old/'reports'/'b2'/B2_REPORT,previous,replay,fixture,live,normal,over)
-    return dict(s1=s1,release=operations.B3_PARENT,report=B2_REPORT,evidence_digest=evidence)
+    old = root.with_name('AI-Chem-B4-B3')
+    persistence.native_locations(old)
+    seal = old/'state'/'s2-prior.json'
+    verify(seal)
+    check(seal.read_bytes()==canonical(evidence),'PRIOR_CHANGED')
+    ctx = scope(operations.B31_PARENT)
+    ctx.update(policy='ei-c2-b4-b3-1',code='97f275a0adfecb3220ae06fc35b6567ff2d5628e96e3a404fbb507051e0a0c38')
+    check(digest(ctx)=='709fe5d3dad3eb6d87887bc514c45e1cd052e955bd4e8c5b948fab3db2927dda','PRIOR_RELEASE')
+    lanes += operations.RESIDUAL_LANES
+    marker = persistence.marker(old,ctx,lanes,readonly=True)
+    receipts = persistence.continuity(old,marker,'PersistenceStatus')
+    journals = [Journal(old/k,ctx,readonly=True) for k in lanes]
+    dry,live,fixture,normal,over,*examples = journals
+    check(receipts[0]=='PASS' and reconcile(dry)['full_replay'] and not live.read().steps
+          and not any(os.path.lexists(old/'state'/('s2-'+name)) for name in
+                      ('issue','consumed','release','approval.json','decision-1','revoked','observation-1'))
+          and s2.review(fixture)['disposition']=='COMPLETE'
+          and risk.summary(normal)['disposition']=='COMPLETE'
+          and risk.summary(over)['incident']=='OVER_LIMIT','PRIOR_INCOMPLETE')
+    replay = {db.root.name:boundary_check.summarize(db) for db in examples}
+    check(all(operations.read_record(db.root/'check-seal')==replay[db.root.name]
+              for db in examples),'PRIOR_CHANGED')
+    previous = digest([evidence,marker,receipts,[j.read().tip for j in journals]])
+    reports = old/'reports'/'b2'
+    verify(reports,directory=True,root=True)
+    paths = sorted(reports.glob('s2-*.json'))
+    check(len(paths)==1,'PRIOR_REPORT')
+    evidence = prior_report(paths[0],previous,replay,fixture,live,normal,over,b3=True)
+    return dict(s1=s1,release=operations.B31_PARENT,report=paths[0].name,evidence_digest=evidence)
+
+
+def prior_snapshot(root):
+    """Pin the inputs of history() for one key command, never across invocations.
+
+    Replaying every historical campaign many times *inside* each 30 s HTTP
+    deadline can exhaust it before handoff. Check the very same files for
+    replacement, ACL changes, writes and sidecars on every subsequent gate.
+    No prior credential or authority file is opened.
+    """
+    from ai_chem_agent.smoke_store import APPS
+    rows = []
+
+    def pin(path):
+        rows.append((persistence.identity(path),sha256(path.read_bytes())))
+
+    for name in ('AI-Chem-B3-A','AI-Chem-B3-C',ROOT,B4,'AI-Chem-B4-B1','AI-Chem-B4-B2','AI-Chem-B4-B3'):
+        old = root.with_name(name)
+        persistence.native_locations(old)
+        state = old/'state'
+        rows.extend((persistence.identity(old,True),persistence.identity(state,True)))
+        pin(old/'runtime.id')
+        for file in ('b2.id','persistence-first.json','persistence-second.json'):
+            pin(state/file)
+        rows.append(sorted(p.name for p in state.iterdir() if p.name.startswith('s2-')))
+        if name not in ('AI-Chem-B3-A','AI-Chem-B3-C'):
+            pin(state/'s2-prior.json')
+        lanes = loads((state/'b2.id').read_bytes())['databases']
+        check(set(lanes)<=set(APPS),'PRIOR_CHANGED')
+        for lane in sorted(lanes):
+            folder = old/lane
+            rows.append(persistence.identity(folder,True))
+            db = folder/'b2-smoke.sqlite3'
+            pin(db)
+            check(not any(os.path.lexists(str(db)+s) for s in ('-journal','-wal','-shm')),'BUSY')
+            if lane in boundary_check.LANES:
+                pin(folder/'check-seal')
+        if name in ('AI-Chem-B4-B2','AI-Chem-B4-B3'):
+            reports = old/'reports'/'b2'
+            rows.append(persistence.identity(reports,True))
+            for path in sorted(reports.glob('s2-*.json')):
+                pin(path)
+    return digest(rows)
 
 
 def operator():

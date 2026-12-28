@@ -95,22 +95,22 @@ def assess(record,release,now,terms,*,draft=False):
     return form,f
 
 
-def choices(required,previous):
+def choices(required,previous,*,policy_id=ID,risks=RISKS):
     """Bind each affirmative answer to the evidence ticket and previous answer."""
     rows = []
     for k in required:
-        marker = digest([ID,previous,k,RISKS[k],NOTICE])
+        marker = digest([policy_id,previous,k,risks[k],NOTICE])
         rows.append(dict(item=k,answer='ACCEPT',binding=marker))
         previous = marker
     return rows
 
 
-def ask(io,required,previous):
-    rows = choices(required,previous)
+def ask(io,required,previous,*,policy_id=ID,risks=RISKS):
+    rows = choices(required,previous,policy_id=policy_id,risks=risks)
     for row in rows:
         k = row['item']
         token = 'ACCEPT '+k+' '+row['binding'][:16]
-        check(io.ask(f'위험 [{k}] {RISKS[k]}\n{NOTICE}\n{token}')==token,'CANCELLED')
+        check(io.ask(f'위험 [{k}] {risks[k]}\n{NOTICE}\n{token}')==token,'CANCELLED')
     return rows
 
 
