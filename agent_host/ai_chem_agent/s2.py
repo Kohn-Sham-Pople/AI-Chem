@@ -6,7 +6,7 @@ from . import Stop, check
 from .generation_review import report
 from .profiles import MODELS, maximum
 from .smoke import Stage
-from .smoke_policy import (ENDPOINTS, S2_MATRIX, CAPACITY_ID, CARRY_ID, RESUME_ID, resume_matrix, RISK_LANES, RiskFixture, ManagedGrant, S2Grant, digest, generation_ceiling,
+from .smoke_policy import (ENDPOINTS, S2_MATRIX, REMAINDER_ID, REMAINDER_MODELS, remainder_matrix, CAPACITY_ID, CARRY_ID, RESUME_ID, resume_matrix, RISK_LANES, RiskFixture, ManagedGrant, S2Grant, digest, generation_ceiling,
                            generation_reserve, s2_plan, s2_terms, tariff)
 from .smoke_report import reconcile
 from .smoke_secret import S2Channel
@@ -82,7 +82,13 @@ def review(db):
     result = reconcile(db)
     pin,matrix = S2_MATRIX,s2_plan()
     models = MODELS
-    if h.plan and h.plan.get('policy_id') in (RESUME_ID,CARRY_ID,CAPACITY_ID):
+    remainder = h.plan and h.plan.get('policy_id')==REMAINDER_ID
+    if remainder:
+        models = REMAINDER_MODELS
+        pin,matrix = remainder_matrix()
+        check(not db.simulated and h.plan['campaign']=='managed-g4' and
+              h.plan['max_requests']==len(matrix) and h.plan['lane']==db.root.name,'RESUME_SCOPE')
+    elif h.plan and h.plan.get('policy_id') in (RESUME_ID,CARRY_ID,CAPACITY_ID):
         models = tuple(h.plan['models'])
         pin,matrix = resume_matrix(models)
         check(not db.simulated and h.plan['campaign']=='managed-g4'
@@ -119,7 +125,25 @@ def review(db):
     if h.plan and h.plan.get('campaign')=='managed-g4':
         result.update(reservation_basis='ESTIMATED',provider_bound_status='UNVERIFIED',
                       evaluation={step['model']:grade_summary(step) for step in h.steps})
-        if pin!=S2_MATRIX:
+        if remainder:
+            result.update(selection='REMAINDER',scope_complete=result['disposition']=='COMPLETE',
+                          all_correct=result['disposition']=='COMPLETE' and
+                          all(s['status']=='GRADED_PASS' for s in h.steps))
+            for i,step in enumerate(h.steps):
+                v = step.get('verdict')
+                pair = h.calls[i*2:i*2+2]
+                reasons = v['stop_reasons'] if v else [step.get('reason') or 'INTERRUPTED']
+                if not i and not reasons and len(h.steps)==1:
+                    reasons = ['INTERRUPTED_BEFORE_NEXT']
+                result['evaluation'][step['model']] = dict(
+                    transport=[r['dispatch'] for r in pair],
+                    response_status=[r.get('response_status') for r in pair],
+                    accounting=[r['cost_status'] for r in pair],
+                    evaluation=v['evaluation'] if v else 'OPERATIONAL_STOP',
+                    continuation='STOP' if reasons else 'END' if i else 'ELIGIBLE',
+                    stop_reasons=reasons,
+                    diagnostics=v or dict(actual_kind='UNAVAILABLE',actual_question='UNAVAILABLE'))
+        elif pin!=S2_MATRIX:
             result.update(historical_luna_evaluation='UNAVAILABLE',
                           selection='B' if models==MODELS else 'A')
             if h.plan['policy_id'] in (CARRY_ID,CAPACITY_ID):

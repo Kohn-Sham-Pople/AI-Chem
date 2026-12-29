@@ -46,7 +46,7 @@ def reconcile(journal):
         slots = result.setdefault(m,{})
         check(s not in slots,'DUPLICATE')
         slots[s] = step['status']
-        if step['status']!='PASS':
+        if step['status'] not in ('PASS','GRADED_PASS','GRADED_FAIL'):
             continue
         rows = [r for r in h.calls if r['attempt']==step['attempt']]
         t = totals(rows)

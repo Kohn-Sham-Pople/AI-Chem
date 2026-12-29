@@ -58,7 +58,7 @@ def prior_report(path,previous,examples,dry,live,normal,over,*,b3=False):
 
 def history(root):
     """Read predecessor installations in place. Never import a prior authority."""
-    check(root.name in (ROOT,B4,operations.ROOT,operations.RECOVERY_ROOT,operations.RESUME_ROOT,operations.CARRY_ROOT,operations.CAPACITY_ROOT),'VERSIONED_ROOT')
+    check(root.name in (ROOT,B4,operations.ROOT,operations.RECOVERY_ROOT,operations.RESUME_ROOT,operations.CARRY_ROOT,operations.CAPACITY_ROOT,operations.REMAINDER_ROOT),'VERSIONED_ROOT')
     a,c = root.with_name('AI-Chem-B3-A'),root.with_name('AI-Chem-B3-C')
     for old in (a,c):
         persistence.native_locations(old)
@@ -190,11 +190,11 @@ def history(root):
     paths = sorted(reports.glob('s2-*.json'))
     check(len(paths)==1,'PRIOR_REPORT')
     evidence = prior_report(paths[0],previous,replay,fixture,live,normal,over,b3=True)
-    if root.name not in (operations.RECOVERY_ROOT,operations.RESUME_ROOT,operations.CARRY_ROOT,operations.CAPACITY_ROOT):
+    if root.name not in (operations.RECOVERY_ROOT,operations.RESUME_ROOT,operations.CARRY_ROOT,operations.CAPACITY_ROOT,operations.REMAINDER_ROOT):
         return dict(s1=s1,release=operations.B31_PARENT,report=paths[0].name,evidence_digest=evidence)
     try:
         lanes += operations.KEY_LANES
-        event = {} if root.name in (operations.RESUME_ROOT,operations.CARRY_ROOT,operations.CAPACITY_ROOT) else None
+        event = {} if root.name in (operations.RESUME_ROOT,operations.CARRY_ROOT,operations.CAPACITY_ROOT,operations.REMAINDER_ROOT) else None
         previous = recovery(root.with_name(operations.ROOT),s1,evidence,lanes,event=event)
         if event is None:
             return previous
@@ -225,7 +225,7 @@ def b34_context():
     return ctx
 
 
-def prior_code(source,successor=False,third=False,fourth=False):
+def prior_code(source,successor=False,third=False,fourth=False,fifth=False):
     # Never import the predecessor. Git and the original cross-platform module digest must agree.
     cmd = ['git','--no-optional-locks','-c','core.fsmonitor=false','-C',str(source)]
     def git(*args):
@@ -239,12 +239,15 @@ def prior_code(source,successor=False,third=False,fourth=False):
         wanted = [operations.B34_PARENT,operations.B33_PARENT,B33_TREE]
     if fourth:
         wanted = [operations.B35_PARENT,operations.B34_PARENT,B34_TREE]
+    if fifth:
+        from ai_chem_agent import remainder
+        wanted = [operations.B36_PARENT,operations.B35_PARENT,remainder.B35_TREE]
     check(git('show','-s','--format=%H %P %T','HEAD').decode('ascii').split()==
           wanted
           and not git('status','--porcelain','--untracked-files=all'),'PRIOR_SOURCE')
     roots = (source/'agent_host'/'ai_chem_agent',source/'src'/'ai_chem_input'/'early_integration')
     check(digest([{p.name:sha256(p.read_text(encoding='utf8').encode())
-                   for p in root.glob('*.py')} for root in roots])==(B34_CODE if fourth else B33_CODE if third else settlement.CODE if successor else incident.CODE),'PRIOR_CODE')
+                   for p in root.glob('*.py')} for root in roots])==(remainder.B35_CODE if fifth else B34_CODE if fourth else B33_CODE if third else settlement.CODE if successor else incident.CODE),'PRIOR_CODE')
 
 
 def recovery(old,s1,evidence,lanes,*,previous=None,event=None):
@@ -339,10 +342,10 @@ def prior_snapshot(root):
     def pin(path):
         rows.append((persistence.identity(path),sha256(path.read_bytes())))
 
-    extra = (operations.ROOT,operations.RECOVERY_ROOT) if root.name in (operations.RESUME_ROOT,operations.CARRY_ROOT,operations.CAPACITY_ROOT) else ()
-    if root.name in (operations.CARRY_ROOT,operations.CAPACITY_ROOT):
+    extra = (operations.ROOT,operations.RECOVERY_ROOT) if root.name in (operations.RESUME_ROOT,operations.CARRY_ROOT,operations.CAPACITY_ROOT,operations.REMAINDER_ROOT) else ()
+    if root.name in (operations.CARRY_ROOT,operations.CAPACITY_ROOT,operations.REMAINDER_ROOT):
         extra += (operations.RESUME_ROOT,)
-    if root.name==operations.CAPACITY_ROOT:
+    if root.name in (operations.CAPACITY_ROOT,operations.REMAINDER_ROOT):
         extra += (operations.CARRY_ROOT,)
     for name in ('AI-Chem-B3-A','AI-Chem-B3-C',ROOT,B4,'AI-Chem-B4-B1','AI-Chem-B4-B2','AI-Chem-B4-B3',*extra):
         old = root.with_name(name)
@@ -402,7 +405,7 @@ def prompt(g):
 def commands(root,args,out,ctx,offline,unchanged):
     action = args.action
     active = action=='S2Run'
-    check(root.name in (ROOT,B4,operations.ROOT,operations.RECOVERY_ROOT,operations.RESUME_ROOT,operations.CARRY_ROOT,operations.CAPACITY_ROOT) and args.expected==ctx['commit'] and not args.model and not args.stage
+    check(root.name in (ROOT,B4,operations.ROOT,operations.RECOVERY_ROOT,operations.RESUME_ROOT,operations.CARRY_ROOT,operations.CAPACITY_ROOT,operations.REMAINDER_ROOT) and args.expected==ctx['commit'] and not args.model and not args.stage
           and args.lane==('live' if active or action in operations.ACTIONS+operations.RESUME_ACTIONS else 'offline'),'EXPLICIT_SCOPE')
     installation = out['installation']
     dry = Journal(root/'s2-offline',ctx)
@@ -472,16 +475,16 @@ def commands(root,args,out,ctx,offline,unchanged):
                    approval_verified=bool(grant),readiness='BLOCKED' if reasons else 'READY_FOR_CONFIRMATION',
                    budget_nusd=grant.stage_limit if grant else 0,
                    installation_receipts=out.get('windows_persistence'),live_dispatch='HOLD')
-    if root.name in (operations.RECOVERY_ROOT,operations.RESUME_ROOT,operations.CARRY_ROOT,operations.CAPACITY_ROOT) and prior:
+    if root.name in (operations.RECOVERY_ROOT,operations.RESUME_ROOT,operations.CARRY_ROOT,operations.CAPACITY_ROOT,operations.REMAINDER_ROOT) and prior:
         if root.name==operations.RECOVERY_ROOT:
             check(not actual['steps'] and not os.path.lexists(fence),'RECOVERY_LIVE_CHANGED')
         summary['prior_incident'] = prior['incident']
-        if root.name in (operations.RESUME_ROOT,operations.CARRY_ROOT,operations.CAPACITY_ROOT):
+        if root.name in (operations.RESUME_ROOT,operations.CARRY_ROOT,operations.CAPACITY_ROOT,operations.REMAINDER_ROOT):
             from ai_chem_agent import resume
             summary['resume_policy'] = resume.policy()
         reasons.append('PRIOR_UNRESOLVED')
         summary['blockers'] = sorted(set(reasons))
-    if root.name in (B4,operations.ROOT,operations.RECOVERY_ROOT,operations.RESUME_ROOT,operations.CARRY_ROOT,operations.CAPACITY_ROOT):
+    if root.name in (B4,operations.ROOT,operations.RECOVERY_ROOT,operations.RESUME_ROOT,operations.CARRY_ROOT,operations.CAPACITY_ROOT,operations.REMAINDER_ROOT):
         summary['risk'] = risk.assessment(summary['plan'])
         summary['risk']['examples'] = {}
         for lane in risk.RISK_LANES:
@@ -503,7 +506,7 @@ def commands(root,args,out,ctx,offline,unchanged):
                                         else risk.REMEDY[code] for code in summary['blockers']}
         summary['readiness'] = 'BLOCKED'
     out['s2'] = summary
-    if root.name in (operations.ROOT,operations.RECOVERY_ROOT,operations.RESUME_ROOT,operations.CARRY_ROOT,operations.CAPACITY_ROOT):
+    if root.name in (operations.ROOT,operations.RECOVERY_ROOT,operations.RESUME_ROOT,operations.CARRY_ROOT,operations.CAPACITY_ROOT,operations.REMAINDER_ROOT):
         from operational_actions import managed
         managed(root,args,out,ctx,offline,prior,unchanged,db,summary)
     if WIN and root.name==operations.CAPACITY_ROOT and action in ('S2Reconcile','ExportS2Report'):
@@ -514,6 +517,14 @@ def commands(root,args,out,ctx,offline,unchanged):
             summary['capacity'] = capacity.report(book)
         except (Stop,OSError,ValueError,KeyError,TypeError):
             summary['capacity'] = dict(disposition='HOLD',adjustment_required=True,reason='REVIEW_REQUIRED')
+    if WIN and root.name==operations.REMAINDER_ROOT and action in ('S2Reconcile','ExportS2Report'):
+        from ai_chem_agent import remainder
+        try:
+            book = capacity_book(root,args,unchanged,prior=prior)
+            summary['remainder'] = remainder.summary(book)
+        except (Stop,OSError,ValueError,KeyError,TypeError) as exc:
+            summary['remainder'] = remainder.blocked(str(exc) if isinstance(exc,Stop) else 'PRIOR_CHANGED')
+        out['remainder'] = summary['remainder']
     if action=='ExportS2Report':
         name = 's2-'+digest(summary)[:24]+'.json'
         publish(root/'reports'/'b2',{name:canonical(summary)},True)
@@ -621,12 +632,36 @@ def capacity_book(root,args,unchanged,*,prior=None):
     """Reopen B34 in its original context. Never execute archived Python or migrate a DB."""
     from ai_chem_agent import carry, capacity
     from operational_actions import release_tree
-    check(WIN and root.name==operations.CAPACITY_ROOT,'WINDOWS_REQUIRED')
+    from ai_chem_agent import remainder
+    successor = root.name==operations.REMAINDER_ROOT
+    check(WIN and (successor or root.name==operations.CAPACITY_ROOT),'WINDOWS_REQUIRED')
+    archive = root.with_name(operations.CAPACITY_ROOT)
     ctx = scope(args.expected)
     tree = release_tree(args.expected)
     lanes = ('offline','live','s2-offline',*risk.RISK_LANES,*boundary_check.LANES)
     old = root.with_name(operations.CARRY_ROOT)
-    snapshot = prior_snapshot(root)
+    def snapshot_inputs():
+        history_pin = prior_snapshot(root)
+        if not successor:
+            return history_pin
+        persistence.native_locations(archive)
+        prior_code(archive.with_name(archive.name+'-src'),fifth=True)
+        state = archive/'state'
+        for directory in (archive,state,archive/'audit'):
+            verify(directory,directory=True,root=True)
+        paths = [archive/'runtime.id',state/'b2.id',state/'persistence-first.json',
+                 state/'persistence-second.json',*sorted(state.glob('s2-*'))]
+        if os.path.lexists(state/'csv-selection'):
+            paths.append(state/'csv-selection')
+        for lane in lanes:
+            folder = archive/lane
+            path = folder/'b2-smoke.sqlite3'
+            check(not any(os.path.lexists(str(path)+s) for s in ('-journal','-wal','-shm')),'BUSY')
+            paths.append(path)
+            if lane in boundary_check.LANES:
+                paths.append(folder/'check-seal')
+        return digest([history_pin,[(persistence.identity(path),sha256(path.read_bytes())) for path in paths]])
+    snapshot = snapshot_inputs()
     if prior is None:
         prior = history(root)
     check(prior['release']==operations.B35_PARENT,'PRIOR_SCOPE')
@@ -642,7 +677,7 @@ def capacity_book(root,args,unchanged,*,prior=None):
         check(receipts[0]=='PASS','PRIOR_RECEIPTS')
         dbs = {k:Journal(path/k,context,readonly=True) for k in lanes}
         tips = {k:j.read().tip for k,j in dbs.items()}
-        if path==root:
+        if path==root or (successor and path==archive):
             # The new live tip changes after each reservation. The initial sentinel,
             # journal ID, authorization and every subsequent entry are replayed separately.
             tips['live'] = dbs['live'].read().sentinel
@@ -679,7 +714,7 @@ def capacity_book(root,args,unchanged,*,prior=None):
     io = operations.LocalIO()
     old_book = carry.Case(Journal(old/'live',old_ctx,readonly=True),lambda:old_binding,io,previous)
     seal = root/'state'/'s2-prior.json'
-    live = Journal(root/'live',ctx,readonly=args.action!='S2CarryRun')
+    live = Journal(root/'live',ctx,readonly=args.action!=('S2RemainderRun' if successor else 'S2CarryRun'))
 
     def local():
         verify(seal)
@@ -689,16 +724,36 @@ def capacity_book(root,args,unchanged,*,prior=None):
     def guard():
         check(unchanged() and scope(args.expected)==ctx,'SOURCE_CHANGED')
         persistence.native_locations(root)
-        check(prior_snapshot(root)==snapshot,'PRIOR_CHANGED')
+        check(snapshot_inputs()==snapshot,'PRIOR_CHANGED')
         local()
         check(frozen()==initial,'INSTALLATION_CHANGED')
 
     guard()
+    if successor:
+        old_ctx = remainder.old_context()
+        verify(archive/'state'/'s2-prior.json')
+        check((archive/'state'/'s2-prior.json').read_bytes()==canonical(prior['evidence_digest'])
+              and (archive/'runtime.id').read_bytes()==b'AI-Chem EI-C2-B1 private offline runtime\n',
+              'PRIOR_CHANGED')
+        binding = installation(archive,old_ctx,remainder.B35_TREE)
+        prior_db = Journal(archive/'live',old_ctx,readonly=True)
+        predecessor = capacity.Book(old_book,prior_db,lambda:binding,prior['evidence_digest'],guard)
+        book = remainder.Book(predecessor,live,local,guard)
+        guard()
+        return book
     return capacity.Book(old_book,live,local,prior['evidence_digest'],guard)
 
 
 def capacity_action(root,args,out,unchanged):
     from ai_chem_agent import capacity
+    if root.name==operations.REMAINDER_ROOT:
+        # Backward-compatible *inspection* only, never a B35 refresh on this installation.
+        check(args.action=='S2CarryPreflight','POLICY_INACTIVE')
+        book = capacity_book(root,args,unchanged)
+        out.update(installation=book.local().installation,prior_digest=book.old.previous,
+                   capacity=dict(terra=book.past,claimed=True,consumed=True,live_dispatch='HOLD',
+                                 next_action='S2RemainderPreflight'))
+        return
     if args.action=='S2CarryRevoke':
         operations.revoke(root/'state')
         out['capacity'] = dict(revoked=True,next_action='S2Reconcile')
@@ -707,3 +762,19 @@ def capacity_action(root,args,out,unchanged):
     out.update(installation=book.local().installation,prior_digest=book.previous,
                policy=capacity.policy()['status'],active=False)
     capacity.dispatch(book,args.action,out)
+
+
+def remainder_action(root,args,out,unchanged):
+    from ai_chem_agent import remainder
+    if args.action=='S2RemainderRevoke':
+        operations.revoke(root/'state')
+        out['remainder'] = dict(revoked=True,next_action='S2Reconcile')
+        return
+    try:
+        book = capacity_book(root,args,unchanged)
+        out.update(installation=book.local().installation,prior_digest=book.old.previous,
+                   policy=remainder.policy()['status'],active=False)
+        remainder.dispatch(book,args.action,out)
+    except (Stop,OSError,TypeError,ValueError,KeyError,IndexError) as exc:
+        out.setdefault('remainder',remainder.blocked(str(exc) if isinstance(exc,Stop) else 'PRIOR_CHANGED'))
+        raise

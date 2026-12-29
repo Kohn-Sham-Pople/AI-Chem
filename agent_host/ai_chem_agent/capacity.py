@@ -250,7 +250,7 @@ def sequence(desk,count,release):
         check('NO' not in v['history'].values(),'OBSERVATION_CONFLICT')
         k = v['key_limit']
         if k:
-            reason = balance(release,k,record['observed'],record['expires'])['reason']
+            reason = desk.choice_policy.balance(release,k,record['observed'],record['expires'])['reason']
             check(reason in (None,'ERROR','PERIOD'),'BALANCE_CONFLICT')
         for field in ('organization_limit','project_limit'):
             if v[field]:
@@ -264,6 +264,7 @@ def idle(desk):
 
 def refresh(desk):
     idle(desk)
+    module = desk.choice_policy
     desk.book.evidence(select=True)
     b,_,release,p,now = desk.context()
     count,previous,record = personal.current(desk)
@@ -275,12 +276,12 @@ def refresh(desk):
     if record:
         prior = record['values']
         check('NO' not in prior['history'].values(),'OBSERVATION_CONFLICT')
-        check(balance(release,prior['key_limit'],record['observed'],record['expires'])['reason']
+        check(module.balance(release,prior['key_limit'],record['observed'],record['expires'])['reason']
               in ('UNKNOWN','ERROR','PERIOD',None),'BALANCE_CONFLICT')
         for k in ('organization_limit','project_limit'):
             if prior[k]:
                 check(not key.reason(k,prior,record['observed'],record['expires']),'LIMIT_CONFLICT')
-    if not valid:
+    if not valid and not desk.remainder:
         latest = desk.book.origin(b)[0]
         if (latest['at']<=now<latest['at']+p['observation_seconds'] and
                 latest['values']['exclusive']=='YES' and latest['values']['limit'] and
@@ -290,6 +291,8 @@ def refresh(desk):
     text = ('전체 공개 ID·사건 대조 계승. 과거 대조 시각 '+str(release['choice']['at'])+
             ' · 과거 전액 보류 '+str(release['held'])+' nUSD · A 예약 '+str(sum(risk.ESTIMATE[1:]))+
             ' · 현재 관측 종료 '+str(ops.expiry(end))+' · ? 미확인, ! 취소')
+    if desk.remainder:
+        text = module.guidance(release,end)
     if not desk.isolated:
         import sys
         print(text,file=sys.stderr,flush=True)
@@ -297,8 +300,8 @@ def refresh(desk):
         answer = desk.io.ask('['+k+'] '+label+' · ? 미확인, ! 취소')
         check(answer and answer!='!','CANCELLED')
         return answer
-    hist = dict(values.get('history') or dict(kind=HISTORY))
-    for k,label in CURRENT.items():
+    hist = dict(values.get('history') or dict(kind=module.HISTORY))
+    for k,label in module.CURRENT.items():
         if hist.get(k) in (None,'?'):
             hist[k] = ask(k,label+' YES / NO')
             check(hist[k] in ('YES','NO','?'),'OBSERVATION')
@@ -319,7 +322,7 @@ def refresh(desk):
         current = values['key_limit']
         check(current and (current.get('remaining_nusd') is not None or
               current.get('month','')>prior['key_limit']['month']),'BALANCE_CONFLICT')
-    _,facts = assess(updated,release,desk.now(),desk.terms(),draft=True)
+    _,facts = module.assess(updated,release,desk.now(),desk.terms(),draft=True)
     preview = dict(current={k:v for k,v in values.items() if k not in personal.TARGET},
                    funds=facts['monthly_key'],missing=facts['missing_fields'],expires=ops.expiry(end))
     token = 'SAVE '+digest(updated)[:16]
@@ -327,6 +330,8 @@ def refresh(desk):
     idle(desk)
     check(desk.context()[2]==release and personal.current(desk)==(count,previous,record) and
           desk.now()<end and not b.blockers,'EVIDENCE_CHANGED')
+    if desk.remainder:
+        desk.book.guard()
     ops.save(desk.path('observation-'+str(count+1)),dict(previous=previous,record=updated,at=desk.now()))
 
 
@@ -342,8 +347,14 @@ def release_screen(desk,release):
 
 def claim(desk,b,release,form):
     idle(desk)
+    if desk.remainder:
+        desk.choice_policy.practice(desk)
     token = 'LOCK A '+digest([release,form])[:16]
-    check(desk.io.ask('이 사건에서 잠정 A만 선택합니다. 이후 B는 영구 불가합니다. 취소·만료·오류·중단도 '
+    if desk.remainder:
+        token = 'LOCK REMAINDER '+digest([release,form])[:16]
+        check(desk.io.ask('이전 A 재발급 아님. Sol·Astra만 별도 선점, 이후 취소·오류도 재발급 불가.\n'+token)==token,'CANCELLED')
+    else:
+        check(desk.io.ask('이 사건에서 잠정 A만 선택합니다. 이후 B는 영구 불가합니다. 취소·만료·오류·중단도 '
                       '실행권을 소진합니다. 재발급 불가.\n'+token)==token,'CANCELLED')
     desk.book.guard()
     current,h,bound,p,actual,facts,now = desk._required()
@@ -351,6 +362,9 @@ def claim(desk,b,release,form):
     check(b==current and release==bound and form==actual and not h.steps,'EVIDENCE_CHANGED')
     check(day(now)==day(end-1) and end-now>=ops.MIN_SEND,'PERIOD')
     idle(desk)
+    if desk.remainder:
+        desk.choice_policy.lock(desk,release,form,now,end)
+        return now,end
     security.create_private(desk.book.state)
     ops.save(desk.book.state/'capacity',dict(policy=PIN,option='A',release=digest(desk.load('release')),
              evidence=digest(form),at=now,end=end))
@@ -481,7 +495,7 @@ def dispatch(book,action,out):
     out['capacity'] = preflight(desk)
 
 
-def terminal(desk):
+def verified_run(desk):
     """Verify the six historical decisions at decision time; never mint a grant."""
     from . import s2
     book = desk.book
@@ -513,6 +527,12 @@ def terminal(desk):
     check(desk.load('issued')==dict(run=grant.fingerprint),'ISSUE_INCOMPLETE')
     check(digest(plan)==digest(h.plan) and desk.load('consumed')==dict(run=grant.fingerprint)
           and all(c['approval']==grant.fingerprint for c in h.claims),'CLAIM_CHANGED')
+    return book,b,ticket,h,row,release,record,grant
+
+
+def terminal(desk):
+    from . import s2
+    book,b,ticket,h,row,release,_,_ = verified_run(desk)
     check(row['evidence_status']=='MANUAL_REVIEW_CANDIDATE' and not row['missing_evidence'],
           'FINALITY_REQUIRED')
     book.old.decision(row,book.old.local(),desk.now())

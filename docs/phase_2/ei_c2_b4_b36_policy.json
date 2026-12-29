@@ -1,0 +1,79 @@
+{
+  "id": "EI-7.2-S2-G4-remainder-v1",
+  "inherits": "88dde8f64f3e225003e219ae660532f0496703ecd955248ad4420a53edf493d2",
+  "inherits_text": "3c256d367e67b2f678f49cc0cc11e95ed12b2b40de615988632af7e3468e123a",
+  "status": "PROPOSED",
+  "active": false,
+  "default": "STRICT",
+  "provider_bound": "UNVERIFIED",
+  "campaigns": 1,
+  "case": "G4",
+  "stage": "S2",
+  "matrix": "266dba99803e9621e8040a76ba95799cc7dc0f849e834ba906f1186bedb57b3e",
+  "configured_nusd": 500000000,
+  "approval_seconds": 900,
+  "minimum_send_seconds": 31,
+  "candidate_nusd": {
+    "campaign": 5000000000,
+    "stage": 500000000,
+    "daily": 500000000,
+    "request": 204800000,
+    "models": [
+      5000000,
+      45000000,
+      90000000,
+      360000000
+    ]
+  },
+  "risk_order": [
+    "provider_bound",
+    "cache",
+    "failure",
+    "extras",
+    "key_scope",
+    "key_delay",
+    "organization_limit",
+    "project_limit",
+    "finality",
+    "adjustment",
+    "hold_overrun",
+    "dual_exposure",
+    "not_displayed",
+    "estimate_error",
+    "external_delay"
+  ],
+  "decisions": 6,
+  "concurrent_unsettled": 1,
+  "automatic_retry": false,
+  "options": {
+    "REMAINDER": {
+      "models": [
+        "gpt-6.2-sol",
+        "gpt-6.3-astra"
+      ],
+      "matrix": "88192adb0c8fa461110f3601c4dba6290b95a01da6d7a464f9f235b40f73f882",
+      "max_http": 4,
+      "reserve_nusd": 256000000,
+      "paid_reevaluation": false
+    }
+  },
+  "history": "LUNA_AND_TERRA_ONLY",
+  "historical_unresolved": 1,
+  "release_nusd": 0,
+  "settlement": "EXCLUDE_LEGACY_FOLLOW_UP",
+  "authorization": "NEW_ONCE_PER_CONSUMED_A",
+  "remaining": [
+    "OBSERVED_NET",
+    "NOT_DISPLAYED"
+  ],
+  "option": "REMAINDER",
+  "internal": "RESERVE_PRIOR_G_AND_NEW_G",
+  "expiry": "EARLIEST_EVIDENCE_OR_APPROVAL",
+  "exclusive_month": true,
+  "grading": "G4-clarification-v2",
+  "continue_fail": [
+    "TARGET",
+    "SUBJECT",
+    "SPINS"
+  ]
+}

@@ -10,7 +10,7 @@ from ai_chem_input.provenance import canonical, sha256
 from . import check, compatibility
 from .profiles import PRICE_VERSION, Usage
 from .security import verify, write_new
-from .smoke_policy import (CountGrant, RehearsalGrant, RiskFixture, RISK_LANES, S2Grant, ManagedGrant, CHECK_LANES, PERSONAL_LANES, RESIDUAL_LANES, KEY_LANES, authorized_plan, STAGES, digest, reservation_basis,
+from .smoke_policy import (REMAINDER_ID, CountGrant, RehearsalGrant, RiskFixture, RISK_LANES, S2Grant, ManagedGrant, CHECK_LANES, PERSONAL_LANES, RESIDUAL_LANES, KEY_LANES, authorized_plan, STAGES, digest, reservation_basis,
                            reservation_amount, integer, schedule)
 
 DDL = 'CREATE TABLE events(seq INTEGER PRIMARY KEY, body BLOB NOT NULL, seal TEXT NOT NULL)'
@@ -54,7 +54,7 @@ class History:
 
     @property
     def held(self):
-        return bool(self.steps and self.steps[-1]['status']!='PASS')
+        return bool(self.steps and self.steps[-1]['status'] not in ('PASS','GRADED_PASS','GRADED_FAIL'))
 
     def apply(self,e):
         kind = e['event']
@@ -65,6 +65,10 @@ class History:
             self.claims.append(e)
             self.manifest = e['manifest']
             self.plan = e['plan']
+            if self.plan.get('policy_id')==REMAINDER_ID:
+                from .smoke_policy import REMAINDER_MODELS
+                check(tuple(self.plan['models'])==REMAINDER_MODELS and tuple(self.plan['stages'])==('S2',)
+                      and len(self.calls)==2*len(self.steps),'RESUME_SCOPE')
             ordered = schedule(self.plan['models'],self.plan['stages'])
             check(len(self.steps)<len(ordered) and ordered[len(self.steps)]==(e['model'],e['stage']),
                   'CAMPAIGN_HELD')
@@ -121,7 +125,13 @@ class History:
                 check(e['call_id']==self.calls[-1].get('call_id'),'CALL_ID')
                 self.tools.append(e)
             else:
-                check(kind in ('STOP','PASS'), 'ORDER')
+                if self.plan.get('policy_id')==REMAINDER_ID:
+                    check(kind in ('STOP','GRADED_PASS','GRADED_FAIL'),'ORDER')
+                    if kind!='STOP' or 'verdict' in e:
+                        from .g4_review import replay
+                        self.verify_grade(step,e,replay)
+                else:
+                    check(kind in ('STOP','PASS') and 'verdict' not in e,'ORDER')
                 if kind=='PASS':
                     check(self.calls and self.calls[-1]['attempt']==e['attempt']
                           and self.calls[-1]['cost_status']=='SETTLED'
@@ -129,15 +139,32 @@ class History:
                 step.update(status=kind,reason=e.get('reason'))
         self.last_time = max(self.last_time,e['at'])
 
+    def verify_grade(self,step,event,replay):
+        check(len(self.calls)==2*len(self.steps) and not self.tools,'ORDER')
+        count,gen = self.calls[-2:]
+        verify_s2_count(count)
+        check(all(r['attempt']==step['attempt'] and r['dispatch']=='REPLIED' and
+                  r['cost_status']=='SETTLED' and not r.get('failure') and r['http']==200
+                  and r['binding']==count['binding'] for r in (count,gen)) and
+              gen['category']=='generation' and gen['response_status']=='completed'
+              and not gen.get('call_id') and not gen['input_difference'] and
+              gen['bound']['receipt']==count['count_receipt'],'UNSETTLED')
+        v = event['verdict']
+        replay(v,gen['binding'])
+        check((event['event']==v['evaluation'] and not v['stop_reasons']) or (event['event']=='STOP' and
+              v['stop_reasons'] and event['reason']==v['stop_reasons'][0]),'GRADE_CHANGED')
+        step['verdict'] = v
+
     def budget(self, grant, model, category, maximum, now):
         checks = ((grant.total_limit,self.calls),
                   (grant.daily_limit,[r for r in self.calls if day(r['reserved_at'])==day(now)]),
                   (grant.model_limits[grant.models.index(model)],[r for r in self.calls if r['model']==model]))
         from .smoke_policy import CAPACITY_ID
-        if type(grant) is ManagedGrant and grant.policy_id==CAPACITY_ID:
+        if type(grant) is ManagedGrant and grant.policy_id in (CAPACITY_ID,REMAINDER_ID):
             from .risk import ESTIMATE
             i = grant.models.index(model)
-            pending = ESTIMATE[1+i:]
+            from .profiles import MODELS
+            pending = tuple(ESTIMATE[MODELS.index(m)] for m in grant.models[i:])
             # Called before reservation and again with the current reservation popped.
             check(len(self.calls)==2*i+(category!='count') and
                   maximum==(0 if category=='count' else pending[0]) and
@@ -275,7 +302,7 @@ class Journal:
                     if event=='CLAIM':
                         check(not h.held,'CAMPAIGN_HELD')
                         check(len(h.calls)==2*len(h.steps),'ORDER')
-                    elif event=='PASS':
+                    elif event in ('PASS','GRADED_PASS','GRADED_FAIL'):
                         check(len(h.calls)==2*len(h.steps) and not h.tools,'ORDER')
                 else:
                     check(self.root.name not in ('s2-offline',*RISK_LANES,*CHECK_LANES,*PERSONAL_LANES,*RESIDUAL_LANES,*KEY_LANES),'PILOT_SCOPE')

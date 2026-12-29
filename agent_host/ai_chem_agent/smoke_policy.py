@@ -10,7 +10,7 @@ from .bounds import Ceiling
 from .profiles import MODELS, PRICE_VERSION, PIN, Usage, INPUT, OUTPUT, maximum, prices, profile, validate
 from .transport import COUNT, HOST, PATH
 
-VERSION = 'ei-c2-b4-b35-1'
+VERSION = 'ei-c2-b4-b36-1'
 # SHA-256 of the four reviewed B2.1 rows, including canonical and wire digests.
 COUNT_MATRIX = '1cecb60b5750206436d936ea8f7aaeb2be35fb51226ccc118b4aa1f1cc8cdbb4'
 COUNT_URL = 'https://api.openai.com/v1/responses/input_tokens'
@@ -293,6 +293,8 @@ def estimate(limit=8192, output=1024, count_fee=None):
 S2_MATRIX = '266dba99803e9621e8040a76ba95799cc7dc0f849e834ba906f1186bedb57b3e'
 
 
+REMAINDER_ID = 'EI-7.2-S2-G4-remainder-v1'
+REMAINDER_MODELS = ('gpt-6.2-sol','gpt-6.3-astra')
 CAPACITY_ID = 'EI-7.2-S2-G4-carry-capacity-v1'
 CARRY_ID = 'EI-7.2-S2-G4-carry-v1'
 RESUME_ID = 'EI-7.2-S2-G4-reconciled-v1'
@@ -309,7 +311,21 @@ def _selection(models,plan):
     return digest([RESUME_ID,S2_MATRIX,choice,rows]),rows
 
 
+def remainder_matrix():
+    prior,rows = resume_matrix(MODELS[1:])
+    check(prior=='db1d888608384a2f89f07b72bdb45e653da6225d86fd3adb42ca1d309ffa30b9','PLAN_CHANGED')
+    selected = [r for r in rows if r['model'] in REMAINDER_MODELS]
+    check([(r['model'],r['category']) for r in selected]==
+          [(m,k) for m in REMAINDER_MODELS for k in ('count','generation')],'RESUME_SCOPE')
+    result = [dict(r,seq=i) for i,r in enumerate(selected,1)]
+    return digest([REMAINDER_ID,prior,result]),result
+
+
 def authorized_plan(grant):
+    if type(grant) is ManagedGrant and grant.policy_id==REMAINDER_ID:
+        pin,rows = remainder_matrix()
+        check(grant.models==REMAINDER_MODELS and grant.plan_digest==pin,'RESUME_SCOPE')
+        return rows
     if type(grant) is ManagedGrant and grant.policy_id in (RESUME_ID,CARRY_ID,CAPACITY_ID):
         check(grant.policy_id!=CAPACITY_ID or grant.models==MODELS[1:],'RESUME_SCOPE')
         pin,rows = resume_matrix(grant.models)
@@ -367,7 +383,7 @@ class S2Grant(Grant):
     stage_limit: int
 
     def check_release(self, context, now, simulated, rows):
-        resume = type(self) is ManagedGrant and self.policy_id in (RESUME_ID,CARRY_ID,CAPACITY_ID)
+        resume = type(self) is ManagedGrant and self.policy_id in (RESUME_ID,CARRY_ID,CAPACITY_ID,REMAINDER_ID)
         size = len(authorized_plan(self))//2
         check((resume or self.models==MODELS) and self.stages==('S2',) and self.operation=='GENERATION'
               and self.commit==context['commit'] and self.contract==contracts.PIN

@@ -13,11 +13,11 @@ param(
                  'S2ResidualCheck','S2ResidualPreview','S2ResidualRecord','S2ResidualWithdraw',
                  'S2AccountCheck','S2AccountPreview','S2AccountRecord','S2AccountWithdraw',
                  'S2BoundaryCheck','S2Evidence','S2ReleaseReview','S2Issue','S2ManagedRun','S2Revoke','S2PersonalReleaseReview','S2PersonalIssue','S2PersonalRun','S2ResidualReleaseReview','S2ResidualIssue','S2ResidualRun','S2KeyReleaseReview','S2KeyIssue','S2KeyRun','S2ManualSettle','S2ResumeSelect','S2ResumeRecord','S2ResumeReleaseReview','S2ResumeIssue','S2ResumeRun',
-                 'S2CarryPreflight','S2CarryRefresh','S2CarryReleaseReview','S2CarryIssue','S2CarryRun','S2CarryRevoke','S2CarrySettle',
+                 'S2RemainderPreflight','S2RemainderPractice','S2RemainderRefresh','S2CarryPreflight','S2CarryRefresh','S2RemainderReleaseReview','S2RemainderIssue','S2RemainderRun','S2RemainderRevoke','S2CarryReleaseReview','S2CarryIssue','S2CarryRun','S2CarryRevoke','S2CarrySettle',
                  'S2History','S2Plan','S2Preflight','S2Rehearsal','S2Run','S2Reconcile','ExportS2Report')]
     [string]$Action = 'Test',
     [string]$PythonExecutable,
-    [string]$Runtime = (Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-B3-5'),
+    [string]$Runtime = (Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-B3-6'),
     [string]$ExpectedCommit,
     [ValidateSet('gpt-6-luna','gpt-6.1-terra','gpt-6.2-sol','gpt-6.3-astra')]
     [string]$Model,
@@ -87,21 +87,21 @@ try {
     if (($Wheel -and $DownloadTzdata) -or (($Wheel -or $DownloadTzdata) -and $Action -notin @('Initialize','InitializePersistent'))) {
         throw 'OPTIONS'
     }
-    if ($Action -in @('S2CarryReleaseReview','S2CarryIssue','S2CarryRun','S2CarryRevoke','S2CarrySettle','S2Run','S2ReleaseReview','S2Issue','S2ManagedRun','S2Revoke','S2PersonalReleaseReview','S2PersonalIssue','S2PersonalRun','S2ResidualReleaseReview','S2ResidualIssue','S2ResidualRun','S2KeyReleaseReview','S2KeyIssue','S2KeyRun','S2ManualSettle','S2ResumeSelect','S2ResumeRecord','S2ResumeReleaseReview','S2ResumeIssue','S2ResumeRun')) {
+    if ($Action -in @('S2RemainderReleaseReview','S2RemainderIssue','S2RemainderRun','S2RemainderRevoke','S2CarryReleaseReview','S2CarryIssue','S2CarryRun','S2CarryRevoke','S2CarrySettle','S2Run','S2ReleaseReview','S2Issue','S2ManagedRun','S2Revoke','S2PersonalReleaseReview','S2PersonalIssue','S2PersonalRun','S2ResidualReleaseReview','S2ResidualIssue','S2ResidualRun','S2KeyReleaseReview','S2KeyIssue','S2KeyRun','S2ManualSettle','S2ResumeSelect','S2ResumeRecord','S2ResumeReleaseReview','S2ResumeIssue','S2ResumeRun')) {
         if ($Lane -ne 'live' -or !$ExpectedCommit -or $PythonExecutable -or $Model -or $Stage) {
             throw 'OPTIONS'
         }
     } elseif ($Lane -ne 'offline' -or $Action -in @('CountOnlyApprove','CountOnlyRun','SmokeRun')) {
         throw 'OPTIONS'
     }
-    if (($Action -like 'S2Carry*' -or $Action -like 'S2Evidence*' -or $Action -like 'S2Account*' -or $Action -like 'S2Residual*' -or $Action -like 'S2Key*') -and ($PythonExecutable -or !$ExpectedCommit)) { throw 'OPTIONS' }
+    if (($Action -like 'S2Remainder*' -or $Action -like 'S2Carry*' -or $Action -like 'S2Evidence*' -or $Action -like 'S2Account*' -or $Action -like 'S2Residual*' -or $Action -like 'S2Key*') -and ($PythonExecutable -or !$ExpectedCommit)) { throw 'OPTIONS' }
     $local = [Environment]::GetFolderPath('LocalApplicationData')
     if ($local -notmatch '^[a-zA-Z]:\\' -or $local -ne $env:LOCALAPPDATA -or
         $Runtime -notmatch '^[a-zA-Z]:\\' -or
         !([IO.Path]::GetFullPath($Runtime).StartsWith($local+'\',[StringComparison]::OrdinalIgnoreCase))) {
         throw 'LOCAL_ONLY'
     }
-    if ([IO.Path]::GetFullPath($Runtime) -ne (Join-Path $local 'AI-Chem-B4-B3-5')) {
+    if ([IO.Path]::GetFullPath($Runtime) -ne (Join-Path $local 'AI-Chem-B4-B3-6')) {
         throw 'LOCAL_ONLY'
     }
     $exe = Find-AgentPython
@@ -117,8 +117,24 @@ try {
     $code = $LASTEXITCODE
     if (!$result) { throw 'EMPTY' }
     $report = ConvertFrom-Json -InputObject $result
-    if (!$Json) { Write-Host $report.summary }
-    Write-Output $result
+    if (!$Json) {
+        Write-Host $report.summary
+        if ($report.PSObject.Properties['error']) { Write-Host ('error=' + $report.error) }
+        if ($report.PSObject.Properties['valid_until']) { Write-Host ('expires_KST=' + $report.valid_until.kst) }
+    }
+    if (!$Json -and $report.PSObject.Properties['remainder']) {
+        $r = $report.remainder
+        if ($r.PSObject.Properties['models']) {
+            foreach ($p in $r.models.PSObject.Properties) {
+                $v = $p.Value
+                Write-Host "$($p.Name) requests=$($v.requests) status=$($v.status) paid_nUSD=$($v.settled_nusd) held_nUSD=$($v.unresolved_nusd) grade=$($v.grade) next=$($v.next_action)"
+            }
+        }
+        if ($r.PSObject.Properties['evidence_blockers']) {
+            Write-Host ('decisions=' + ($r.pending_decisions -join ',') + ' not_evaluated=' + ($r.not_evaluated -join ','))
+            Write-Host ('evidence=' + ($r.evidence_blockers -join ',') + ' code=' + ($r.code_blockers -join ','))
+        }
+    } else { Write-Output $result }
     exit $code
 } catch {
     $reason = $_.Exception.Message

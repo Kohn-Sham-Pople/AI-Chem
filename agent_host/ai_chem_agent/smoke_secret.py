@@ -28,7 +28,7 @@ def inject(read):
 
 
 def _console():
-    return hidden('Private API credential (no echo, Esc cancels)')
+    return hidden('실제 전용 비밀키만 입력. 표시명·공개 ID 금지. 비표시, Ctrl+U 전체 지우기, Esc 취소')
 
 
 def hidden(prompt):
@@ -36,18 +36,37 @@ def hidden(prompt):
     check(os.name=='nt' and sys.stdin.isatty() and sys.stderr.isatty(), 'CONSOLE')
     print(prompt,file=sys.stderr,flush=True)
     chars = []
-    while len(chars)<=512:
+    overflow = False
+    while True:
         c = msvcrt.getwch()
         if c in ('\x03','\x1b'):
             raise KeyboardInterrupt
         if c=='\r':
+            if msvcrt.kbhit():
+                while msvcrt.kbhit():
+                    msvcrt.getwch()
+                raise Stop('PRIVATE_INPUT')
+            check(not overflow,'CREDENTIAL')
             return ''.join(chars)
+        if c=='\x15':
+            chars.clear()
+            overflow = False
+            print('입력 없음',file=sys.stderr,flush=True)
+            continue
+        if overflow:
+            continue
         if c=='\b':
             if chars:
                 chars.pop()
+                if not chars:
+                    print('입력 없음',file=sys.stderr,flush=True)
         else:
-            chars.append(c)
-    raise Stop('CREDENTIAL')
+            if not chars:
+                print('입력 있음',file=sys.stderr,flush=True)
+            if len(chars)==512:
+                overflow = True  # Drain until reset/Enter. Never spill into a later prompt.
+            else:
+                chars.append(c)
 
 
 # Fixed imports only. A private pipe carries the single request. No proxy or

@@ -8,7 +8,7 @@ from ai_chem_input.provenance import sha256
 from . import Stop, check, compatibility
 from .adapter import billing_identity, decode, envelope, normalize
 from .profiles import PRICE_VERSION, Usage
-from .smoke_policy import STAGES, CountGrant, Grant, RehearsalGrant, RiskFixture, ManagedGrant, S2Grant, authorized_plan, digest, scope
+from .smoke_policy import REMAINDER_ID, STAGES, CountGrant, Grant, RehearsalGrant, RiskFixture, ManagedGrant, S2Grant, authorized_plan, digest, scope
 from .smoke_secret import WindowsChannel, S2Channel
 from .smoke_wire import Question, Replica, count_receipt, generation_bound, reviewed_binding
 from .transport import COUNT, PATH, ENVELOPE, Reply
@@ -71,11 +71,19 @@ class Stage:
             self.end = self.db.read().steps[0]['started']+g.duration
             self.checkpoint('CLAIMED')
             for key in STAGES[stage]:
-                self.question(key)
-            self.record('PASS')
+                verdict = self.question(key)
+            if verdict:
+                self.checkpoint('BEFORE_GRADE')
+                if verdict['stop_reasons']:
+                    self.rejected = verdict
+                    raise Stop(verdict['stop_reasons'][0])
+                self.record(verdict['evaluation'],verdict=verdict)
+            else:
+                self.record('PASS')
         except (Exception,KeyboardInterrupt) as exc:
             code = reason(exc)
-            self.record('STOP',reason=code)
+            rejected = getattr(self,'rejected',None)
+            self.record('STOP',reason=code,**({'verdict':rejected} if rejected else {}))
             raise Stop(code) from None
         finally:
             # S1 and S2 each own a single console session across their batch.
@@ -101,6 +109,11 @@ class Stage:
                     return  # Even an exact match cannot drive a tool in this mode.
                 if type(self.grant) in (S2Grant,RiskFixture,ManagedGrant):
                     check(item['type']=='message','TOOL_CHOICE')
+                if type(self.grant) is ManagedGrant and self.grant.policy_id==REMAINDER_ID:
+                    verdict = q.accept(data,item,remainder=pair.binding)
+                    self.check_time()
+                    check(type(verdict) is dict,'GRADER_REVIEW_REQUIRED')
+                    return verdict
                 done = q.accept(data,item)
                 if done:
                     self.check_time()

@@ -17,7 +17,7 @@ def release_tree(commit):
     raw = subprocess.check_output(['git','--no-optional-locks','-C',str(repo),'show','-s',
                                    '--format=%H %P %T','HEAD'],stderr=subprocess.DEVNULL,timeout=20)
     head,parent,tree = raw.decode('ascii').split()
-    check(head==commit and parent==operations.B35_PARENT,'OFFLINE_RELEASE')
+    check(head==commit and parent==operations.B36_PARENT,'OFFLINE_RELEASE')
     return tree
 
 
@@ -61,15 +61,18 @@ def managed(root,args,out,ctx,offline,prior,unchanged,db,summary):
             'OFFLINE_REQUIRED')
     results = boundary_check.checks(root,ctx,installation,tree,check_installation,exercise)
     summary['boundary'] = results
-    if exercise and root.name in (operations.RESUME_ROOT,operations.CARRY_ROOT,operations.CAPACITY_ROOT):
+    if exercise and root.name in (operations.RESUME_ROOT,operations.CARRY_ROOT,operations.CAPACITY_ROOT,operations.REMAINDER_ROOT):
         from ai_chem_agent import resume_check
         out['resume_checks'] = resume_check.exercise(root,ctx,tree)
-        if root.name in (operations.CARRY_ROOT,operations.CAPACITY_ROOT):
+        if root.name in (operations.CARRY_ROOT,operations.CAPACITY_ROOT,operations.REMAINDER_ROOT):
             from ai_chem_agent import carry_check
             out['carry_checks'] = carry_check.exercise(root,ctx,tree)
-        if root.name==operations.CAPACITY_ROOT:
+        if root.name in (operations.CAPACITY_ROOT,operations.REMAINDER_ROOT):
             from ai_chem_agent import capacity_check
             out['capacity_checks'] = capacity_check.exercise(root,ctx,tree)
+        if root.name==operations.REMAINDER_ROOT:
+            from ai_chem_agent import remainder_check
+            out['remainder_check'] = remainder_check.exercise(root,ctx,tree)
     # Retain B4-A's illustrative report separately. Its constant missing list is
     # not an assessment of the new release.
     summary['risk']['scope'] = 'B4_A_FIXTURES_ONLY'

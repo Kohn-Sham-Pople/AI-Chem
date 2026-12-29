@@ -93,7 +93,7 @@ class Question:
             body['instructions'] += ' FM, AFM1 순서로 각각 3600초, 저장량 null, 이후 REVIEW 한 건으로 계획하세요.'
         return Candidate(wire(body),wire({k:body[k] for k in COUNT_FIELDS}))
 
-    def accept(self, data, item):
+    def accept(self, data, item, *, remainder=False):
         c = self.conv
         rows = c.waiting[1]
         step = self.case['tools'][len(rows):len(rows)+1]
@@ -101,10 +101,19 @@ class Question:
             check((item['name'],)==step and item['call_id'] not in c.calls, 'TOOL_CHOICE')
         else:
             check(not step,'TOOL_CHOICE')
-        answer = c.accept(data)
+        try:
+            answer = c.accept(data)
+        except Stop as exc:
+            if remainder and str(exc) in ('ANSWER_SCHEMA','ANSWER_BINDING'):
+                from . import g4_review
+                return g4_review.invalid(self.case,item,remainder,str(exc))
+            raise
         if answer is None:
             return False
         _,rows = c.view()
+        if remainder:
+            from . import g4_review
+            return g4_review.grade(self.case,rows,answer,render(rows,answer),remainder)
         grade(self.case,rows,answer,render(rows,answer))
         if self.key=='P1':
             draft, preview = rows[-2][3],rows[-1][3]
