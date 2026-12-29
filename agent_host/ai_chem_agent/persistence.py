@@ -15,7 +15,7 @@ from .smoke_store import Journal
 ACTIONS = ('PersistenceStart','PersistenceVerify','PersistenceStatus')
 TEMP_NAME = re.compile(r'(?:tmp|temp|sandbox|(?:#!)?sandbox\.(?:\{[a-f0-9-]{32,36}\}|[a-f0-9-]{32,36}))',
                        re.IGNORECASE)
-ROOT_NAMES = ('AI-Chem','AI-Chem-B2-1','AI-Chem-B3-A','AI-Chem-B3-C','AI-Chem-B3-C-1','AI-Chem-B4-A','AI-Chem-B4-B1','AI-Chem-B4-B2','AI-Chem-B4-B3','AI-Chem-B4-B3-1','AI-Chem-B4-B3-2','AI-Chem-B4-B3-3')
+ROOT_NAMES = ('AI-Chem','AI-Chem-B2-1','AI-Chem-B3-A','AI-Chem-B3-C','AI-Chem-B3-C-1','AI-Chem-B4-A','AI-Chem-B4-B1','AI-Chem-B4-B2','AI-Chem-B4-B3','AI-Chem-B4-B3-1','AI-Chem-B4-B3-2','AI-Chem-B4-B3-3','AI-Chem-B4-B3-4')
 
 
 def check_locations(root, local, temporary, execution):

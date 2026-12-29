@@ -165,62 +165,75 @@ def corroborate(event,row,folder,now):
     """
     security.verify(folder,directory=True,root=True)
     sources = row['sources']
-    expected = dict(start=row['start'],end=row['end'])
+    basis = None
     for part in ('key','activity','billing'):
         path = folder/(part+'.json')
         if not os.path.lexists(path):
             return
-        security.verify(path)
-        raw = read(path)
-        security.verify(folder/(part+'.source'))
-        source = read(folder/(part+'.source'))
-        check(sha256(source) not in sources.values() and source.strip() and source!=raw,'INDEPENDENT_SOURCE')
-        record = loads(raw)
-        check(type(record) is dict and record.get('sha256')==sha256(source),'SOURCE_DIGEST')
-        # The optional review worksheet may refer to local public IDs directly.
-        # Replace them in memory before matching. Never include those IDs in a report.
-        for field,k in (('organization_id','organization'),('project_id','project'),
-                        ('key_label','label'),('api_key_id','key'),('request_id','request')):
-            if field in record:
-                value = record.pop(field)
-                check(k not in record and type(value) is str and value and 'sk-' not in value.lower(),
-                      'SUPPORT_ID')
-                if k=='request':
-                    record[k] = sha256(value.encode())
-                elif k=='key':
-                    record[k] = identifier('key_id',value)
-                else:
-                    record[k] = personal.parse('key_label' if k=='label' else k,value)
-        sources[part] = sha256(source)
-        sources[part+'_review'] = sha256(raw)
-        base = dict(expected,sha256=sha256(source),organization=event['target']['organization'])
-        if part=='key':
-            base.update(project=event['target']['project'],label=event['target']['key_label'],
-                        key=row['key_digest'],binding='REQUEST_KEY_CUSTODY_VERIFIED')
-            check(canonical(record)==canonical(base),'KEY_LINK')
-            row.update(key_binding='MANUALLY_LINKED',missing_evidence=['COST_SCOPE','FINALITY'])
-        elif part=='activity':
-            basis = record.get('basis')
-            check(basis in ('DIRECT_REQUEST','UNIQUE_ORGANIZATION'),'COST_SCOPE')
-            base.update(basis=basis,project=event['target']['project'],key=row['key_digest'],
-                        model=row['model'],requests=1,inputs=row['inputs'],outputs=row['outputs'],
-                        tier='default',input_rate=100,output_rate=500,cache='NONE',
-                        filter='REQUEST' if basis=='DIRECT_REQUEST' else 'ALL_PROJECTS_ALL_ENDPOINTS',
-                        other_billable_items=0)
-            if basis=='DIRECT_REQUEST':
-                check(event['request']!=sha256(b''),'REQUEST_UNAVAILABLE')
-                base.update(request=event['request'])
-            check(canonical(record)==canonical(base),'COST_SCOPE')
-            row.update(missing_evidence=['FINALITY'])
-        else:
-            final = record.get('finalized')
-            check(integer(final,row['end'],now),'FINALITY')
-            base.update(basis=basis,finalized=final,currency='usd',amount_nusd=row['reported_nusd'],
-                        adjustments_nusd=0,other_charges_nusd=0,status='FINAL_COST')
-            if basis=='DIRECT_REQUEST':
-                base.update(request=event['request'],key=row['key_digest'],project=event['target']['project'])
-            check(canonical(record)==canonical(base),'FINAL_COST')
-            row.update(cost_attribution=basis,billing='REVIEWABLE_COST',missing_evidence=[])
+        record = worksheet(folder,part,sources)
+        validate_part(event,row,part,record,now,basis)
+        if part=='activity':
+            basis = record['basis']
+
+
+def worksheet(folder,part,sources):
+    path = folder/(part+".json")
+    security.verify(path)
+    raw = read(path)
+    security.verify(folder/(part+'.source'))
+    source = read(folder/(part+'.source'))
+    check(sha256(source) not in sources.values() and source.strip() and source!=raw,'INDEPENDENT_SOURCE')
+    record = loads(raw)
+    check(type(record) is dict and record.get('sha256')==sha256(source),'SOURCE_DIGEST')
+    # The optional review worksheet may refer to local public IDs directly.
+    # Replace them in memory before matching. Never include those IDs in a report.
+    for field,k in (('organization_id','organization'),('project_id','project'),
+                    ('key_label','label'),('api_key_id','key'),('request_id','request')):
+        if field in record:
+            value = record.pop(field)
+            check(k not in record and type(value) is str and value and 'sk-' not in value.lower(),
+                  'SUPPORT_ID')
+            if k=='request':
+                record[k] = sha256(value.encode())
+            elif k=='key':
+                record[k] = identifier('key_id',value)
+            else:
+                record[k] = personal.parse('key_label' if k=='label' else k,value)
+    sources[part] = sha256(source)
+    sources[part+'_review'] = sha256(raw)
+    return record
+
+
+def validate_part(event,row,part,record,now,basis=None):
+    expected = dict(start=row['start'],end=row['end'])
+    base = dict(expected,sha256=record["sha256"],organization=event['target']['organization'])
+    if part=='key':
+        base.update(project=event['target']['project'],label=event['target']['key_label'],
+                    key=row['key_digest'],binding='REQUEST_KEY_CUSTODY_VERIFIED')
+        check(canonical(record)==canonical(base),'KEY_LINK')
+        row.update(key_binding='MANUALLY_LINKED',missing_evidence=['COST_SCOPE','FINALITY'])
+    elif part=='activity':
+        basis = record.get('basis')
+        check(basis in ('DIRECT_REQUEST','UNIQUE_ORGANIZATION'),'COST_SCOPE')
+        base.update(basis=basis,project=event['target']['project'],key=row['key_digest'],
+                    model=row['model'],requests=1,inputs=row['inputs'],outputs=row['outputs'],
+                    tier='default',input_rate=100,output_rate=500,cache='NONE',
+                    filter='REQUEST' if basis=='DIRECT_REQUEST' else 'ALL_PROJECTS_ALL_ENDPOINTS',
+                    other_billable_items=0)
+        if basis=='DIRECT_REQUEST':
+            check(event['request']!=sha256(b''),'REQUEST_UNAVAILABLE')
+            base.update(request=event['request'])
+        check(canonical(record)==canonical(base),'COST_SCOPE')
+        row.update(missing_evidence=['FINALITY'])
+    else:
+        final = record.get('finalized')
+        check(integer(final,row['end'],now),'FINALITY')
+        base.update(basis=basis,finalized=final,currency='usd',amount_nusd=row['reported_nusd'],
+                    adjustments_nusd=0,other_charges_nusd=0,status='FINAL_COST')
+        if basis=='DIRECT_REQUEST':
+            base.update(request=event['request'],key=row['key_digest'],project=event['target']['project'])
+        check(canonical(record)==canonical(base),'FINAL_COST')
+        row.update(cost_attribution=basis,billing='REVIEWABLE_COST',missing_evidence=[])
 
 
 def inspect(event,folder,now,usage=None,cost=None,support=None):

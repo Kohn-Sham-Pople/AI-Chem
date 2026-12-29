@@ -6,7 +6,7 @@ from ai_chem_input.config import loads
 from ai_chem_input.provenance import sha256
 from . import check, key_limit as key, personal, risk
 from .profiles import MODELS
-from .smoke_policy import RESUME_ID as ID, digest, integer, resume_matrix, tariff
+from .smoke_policy import RESUME_ID as ID, digest, integer, resume_matrix, _selection, s2_plan, tariff
 from .smoke_store import day
 
 BASE = risk.BASE.with_name('ei_c2_b4_b33_policy')
@@ -30,9 +30,10 @@ def policy():
           and p['history']==HISTORY and p['active'] is False and p['risk_order']==list(RISKS)
           and all(p[k]==parent[k] for k in ('default','status','matrix','candidate_nusd','provider_bound',
                   'approval_seconds','minimum_send_seconds','configured_nusd')),'POLICY_SCOPE')
+    plan = s2_plan()
     for choice,models in (('A',MODELS[1:]),('B',MODELS)):
         check(p['options'][choice]==dict(models=list(models),max_http=len(models)*2,
-              reserve_nusd=sum(risk.ESTIMATE[-len(models):]),matrix=resume_matrix(models)[0],
+              reserve_nusd=sum(risk.ESTIMATE[-len(models):]),matrix=_selection(models,plan)[0],
               paid_reevaluation=choice=='B'),'RESUME_SCOPE')
     return dict(p,observation_seconds=parent['observation_seconds'])
 
@@ -78,6 +79,10 @@ def bind(book,b,release,p):
 
 def collect(desk,prior,release,now,window):
     # Reuse only identity fingerprints from the authenticated decision chain.
+    questions = QUESTIONS
+    if 'carry' in release:
+        from .carry import HISTORY as hold
+        questions = dict(QUESTIONS,history='과거 Luna 한 건 전액 보류 및 그 외 활동 없음 확인 시 '+hold)
     values = dict(release['previous_target'])
     if (prior and prior['observed']<=now<prior['expires'] and prior['release']==digest(release)
             and prior['price']==digest(personal.pricing(now))):
@@ -88,7 +93,7 @@ def collect(desk,prior,release,now,window):
             check(change.split() and set(change.split())<=set(QUESTIONS),'CANCELLED')
             for field in set(change.split()):
                 del values[field]
-    for k,text in QUESTIONS.items():
+    for k,text in questions.items():
         if values.get(k) is None:
             answer = desk.io.ask(f'[{k}] {text}\n{window} · 비밀키 금지 · 취소 !')
             check(answer and answer!='!','CANCELLED')

@@ -61,7 +61,11 @@ class Candidate:
 class Question:
     def __init__(self, stage, key, model, output):
         check(key in STAGES[stage], 'FIXTURE')
-        self.case = next(c for c in corpus() if c['case_id']==key)
+        self._start(next(c for c in corpus() if c['case_id']==key),model,output)
+
+    def _start(self,case,model,output):
+        self.case = case
+        key = case['case_id']
         self.key, self.output = key, output
         self.audit = Audit()
         session = scripted.session(self.case['snapshot'],self.audit)
@@ -115,12 +119,22 @@ class Question:
         return True
 
 
+def _matrix_questions(stage):
+    # One validated corpus per matrix, still one independent session per model.
+    # Do not cache between checks, prompts, or sends.
+    check(STAGES[stage]==('G4',),'SCOPE')
+    case = next(c for c in corpus() if c['case_id']=='G4')
+    for model in MODELS:
+        q = Question.__new__(Question)
+        q._start(case,model,1024)
+        yield model,q
+
+
 def count_matrix():
     # Rebuild the entire approved material. No file, user text, prior response or
     # caller-provided schema can become part of an S1 transmission.
     rows = []
-    for model in MODELS:
-        q = Question('S1','G4',model,1024)
+    for model,q in _matrix_questions('S1'):
         try:
             pair = q.build()
             rows.append(dict(model=model,case='G4',stage='S1',bytes=len(pair.count),
@@ -204,8 +218,7 @@ class Replica:
 def s2_matrix():
     """Eight ordered payloads. S1 has the same G4 bytes but a different scope."""
     rows = []
-    for model in MODELS:
-        q = Question('S2','G4',model,1024)
+    for model,q in _matrix_questions('S2'):
         try:
             pair = q.build()
             check(not loads(pair.create)['tools'] and STAGES['S2']==('G4',),'SCOPE')

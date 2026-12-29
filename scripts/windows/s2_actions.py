@@ -21,6 +21,9 @@ from smoke_actions import load_grant
 WIN = os.name=='nt'
 ROOT = 'AI-Chem-B3-C-1'
 B4 = 'AI-Chem-B4-A'
+B33_CODE = '36274c9ad3a36bbdbb0704df7178f5209d13cb4d42d03a99e8b45155299bbd27'
+B33_TREE = '150450e63cdcad85a61fad69075f3f2eae808900'
+B33_REPORT = 's2-d3deaf16c9dcfb7acc0119bc.json'
 C1 = '45a7bde09ed963610c913ec351476ebc013f8eab'
 BASE = 'd58e5f0d08de72a23d8676c6f7898421ae78714d'
 
@@ -55,7 +58,7 @@ def prior_report(path,previous,examples,dry,live,normal,over,*,b3=False):
 
 def history(root):
     """Read predecessor installations in place. Never import a prior authority."""
-    check(root.name in (ROOT,B4,operations.ROOT,operations.RECOVERY_ROOT,operations.RESUME_ROOT),'VERSIONED_ROOT')
+    check(root.name in (ROOT,B4,operations.ROOT,operations.RECOVERY_ROOT,operations.RESUME_ROOT,operations.CARRY_ROOT),'VERSIONED_ROOT')
     a,c = root.with_name('AI-Chem-B3-A'),root.with_name('AI-Chem-B3-C')
     for old in (a,c):
         persistence.native_locations(old)
@@ -187,23 +190,27 @@ def history(root):
     paths = sorted(reports.glob('s2-*.json'))
     check(len(paths)==1,'PRIOR_REPORT')
     evidence = prior_report(paths[0],previous,replay,fixture,live,normal,over,b3=True)
-    if root.name not in (operations.RECOVERY_ROOT,operations.RESUME_ROOT):
+    if root.name not in (operations.RECOVERY_ROOT,operations.RESUME_ROOT,operations.CARRY_ROOT):
         return dict(s1=s1,release=operations.B31_PARENT,report=paths[0].name,evidence_digest=evidence)
     try:
         lanes += operations.KEY_LANES
-        event = {} if root.name==operations.RESUME_ROOT else None
+        event = {} if root.name in (operations.RESUME_ROOT,operations.CARRY_ROOT) else None
         previous = recovery(root.with_name(operations.ROOT),s1,evidence,lanes,event=event)
         if event is None:
             return previous
-        return recovery(root.with_name(operations.RECOVERY_ROOT),s1,previous['evidence_digest'],
+        second = recovery(root.with_name(operations.RECOVERY_ROOT),s1,previous['evidence_digest'],
                         lanes,previous=previous,event=event)
+        if root.name==operations.RESUME_ROOT:
+            return second
+        return recovery(root.with_name(operations.RESUME_ROOT),s1,second['evidence_digest'],
+                        lanes,previous=second,event=event)
     except FileNotFoundError:
         raise Stop('PRIOR_FILE_MISSING') from None
     except (KeyError,TypeError,ValueError,IndexError,AttributeError):
         raise Stop('PRIOR_RECORD_FORMAT') from None
 
 
-def prior_code(source,successor=False):
+def prior_code(source,successor=False,third=False):
     # Never import the predecessor. Git and the original cross-platform module digest must agree.
     cmd = ['git','--no-optional-locks','-c','core.fsmonitor=false','-C',str(source)]
     def git(*args):
@@ -213,20 +220,28 @@ def prior_code(source,successor=False):
             raise Stop('PRIOR_SOURCE') from None
     wanted = ([operations.B33_PARENT,operations.B32_PARENT,settlement.TREE] if successor else
               [operations.B32_PARENT,operations.B31_PARENT,incident.TREE])
+    if third:
+        wanted = [operations.B34_PARENT,operations.B33_PARENT,B33_TREE]
     check(git('show','-s','--format=%H %P %T','HEAD').decode('ascii').split()==
           wanted
           and not git('status','--porcelain','--untracked-files=all'),'PRIOR_SOURCE')
     roots = (source/'agent_host'/'ai_chem_agent',source/'src'/'ai_chem_input'/'early_integration')
     check(digest([{p.name:sha256(p.read_text(encoding='utf8').encode())
-                   for p in root.glob('*.py')} for root in roots])==(settlement.CODE if successor else incident.CODE),'PRIOR_CODE')
+                   for p in root.glob('*.py')} for root in roots])==(B33_CODE if third else settlement.CODE if successor else incident.CODE),'PRIOR_CODE')
 
 
 def recovery(old,s1,evidence,lanes,*,previous=None,event=None):
     successor = previous is not None
-    prior_code(old.with_name(old.name+'-src'),successor)
+    third = old.name==operations.RESUME_ROOT
+    prior_code(old.with_name(old.name+'-src'),successor,third)
     persistence.native_locations(old)
     ctx = settlement.context() if successor else incident.context()
     name = settlement.REPORT if successor else incident.REPORT
+    if third:
+        ctx = scope(operations.B34_PARENT)
+        ctx.update(policy='ei-c2-b4-b33-1',code=B33_CODE)
+        check(digest(ctx)=='29520c19a604bbf2de1ba706bfca4c9fcf33427557a8596fe7d3b9e3bf59cd3b','PRIOR_RELEASE')
+        name = B33_REPORT
     state = old/'state'
     verify(state,directory=True,root=True)
     for file,expected in ((old/'runtime.id',b'AI-Chem EI-C2-B1 private offline runtime\n'),
@@ -265,7 +280,12 @@ def recovery(old,s1,evidence,lanes,*,previous=None,event=None):
           and report['risk']['examples']==risks,'PRIOR_REPORT')
     link = digest([evidence,receipts,offline['audit_tip'],synthetic['audit_tip'],risks,results])
     if successor:
-        incident.attach(old,previous)
+        if third:
+            check(report['resume_policy']==operations.resume.policy(),'PRIOR_REPORT')
+        else:
+            incident.attach(old,previous)
+        check(not live.read().steps,'ADDITIONAL_REQUESTS')
+        check(not os.path.lexists(state/'s2-revoked'),'REVOKED')
         check(not live.read().steps and report['live']==s2.review(live)
               and report['prior_incident']==previous['incident'] and 'PRIOR_UNRESOLVED' in report['blockers']
               and not any(path.name.startswith('s2-') and path.name not in
@@ -273,6 +293,7 @@ def recovery(old,s1,evidence,lanes,*,previous=None,event=None):
               'RECOVERY_LIVE_CHANGED')
         return dict(s1=s1,release=ctx['commit'],report=name,incident=previous['incident'],event=event,
                     evidence_digest=digest([link,marker,digest(report),event]))
+    check(not os.path.lexists(state/'s2-revoked'),'REVOKED')
     binding = operations.Binding(incident.TREE,marker,operator(),link,())
     view = incident.replay(live,binding,state,report['live'],digest(report),details=event)
     return dict(s1=s1,release=operations.B32_PARENT,report=incident.REPORT,incident=view,
@@ -293,7 +314,9 @@ def prior_snapshot(root):
     def pin(path):
         rows.append((persistence.identity(path),sha256(path.read_bytes())))
 
-    extra = (operations.ROOT,operations.RECOVERY_ROOT) if root.name==operations.RESUME_ROOT else ()
+    extra = (operations.ROOT,operations.RECOVERY_ROOT) if root.name in (operations.RESUME_ROOT,operations.CARRY_ROOT) else ()
+    if root.name==operations.CARRY_ROOT:
+        extra += (operations.RESUME_ROOT,)
     for name in ('AI-Chem-B3-A','AI-Chem-B3-C',ROOT,B4,'AI-Chem-B4-B1','AI-Chem-B4-B2','AI-Chem-B4-B3',*extra):
         old = root.with_name(name)
         persistence.native_locations(old)
@@ -306,7 +329,7 @@ def prior_snapshot(root):
         if name not in ('AI-Chem-B3-A','AI-Chem-B3-C'):
             pin(state/'s2-prior.json')
         if name in extra:
-            prior_code(old.with_name(name+'-src'),name==operations.RECOVERY_ROOT)
+            prior_code(old.with_name(name+'-src'),name==operations.RECOVERY_ROOT,name==operations.RESUME_ROOT)
             for path in sorted(state.glob('s2-*')):
                 if path.name in ('s2-incident.json','s2-release','s2-issue','s2-consumed') or (
                         path.name.startswith(('s2-decision-','s2-observation-'))):
@@ -352,7 +375,7 @@ def prompt(g):
 def commands(root,args,out,ctx,offline,unchanged):
     action = args.action
     active = action=='S2Run'
-    check(root.name in (ROOT,B4,operations.ROOT,operations.RECOVERY_ROOT,operations.RESUME_ROOT) and args.expected==ctx['commit'] and not args.model and not args.stage
+    check(root.name in (ROOT,B4,operations.ROOT,operations.RECOVERY_ROOT,operations.RESUME_ROOT,operations.CARRY_ROOT) and args.expected==ctx['commit'] and not args.model and not args.stage
           and args.lane==('live' if active or action in operations.ACTIONS+operations.RESUME_ACTIONS else 'offline'),'EXPLICIT_SCOPE')
     installation = out['installation']
     dry = Journal(root/'s2-offline',ctx)
@@ -422,16 +445,16 @@ def commands(root,args,out,ctx,offline,unchanged):
                    approval_verified=bool(grant),readiness='BLOCKED' if reasons else 'READY_FOR_CONFIRMATION',
                    budget_nusd=grant.stage_limit if grant else 0,
                    installation_receipts=out.get('windows_persistence'),live_dispatch='HOLD')
-    if root.name in (operations.RECOVERY_ROOT,operations.RESUME_ROOT) and prior:
+    if root.name in (operations.RECOVERY_ROOT,operations.RESUME_ROOT,operations.CARRY_ROOT) and prior:
         if root.name==operations.RECOVERY_ROOT:
             check(not actual['steps'] and not os.path.lexists(fence),'RECOVERY_LIVE_CHANGED')
         summary['prior_incident'] = prior['incident']
-        if root.name==operations.RESUME_ROOT:
+        if root.name in (operations.RESUME_ROOT,operations.CARRY_ROOT):
             from ai_chem_agent import resume
             summary['resume_policy'] = resume.policy()
         reasons.append('PRIOR_UNRESOLVED')
         summary['blockers'] = sorted(set(reasons))
-    if root.name in (B4,operations.ROOT,operations.RECOVERY_ROOT,operations.RESUME_ROOT):
+    if root.name in (B4,operations.ROOT,operations.RECOVERY_ROOT,operations.RESUME_ROOT,operations.CARRY_ROOT):
         summary['risk'] = risk.assessment(summary['plan'])
         summary['risk']['examples'] = {}
         for lane in risk.RISK_LANES:
@@ -453,7 +476,7 @@ def commands(root,args,out,ctx,offline,unchanged):
                                         else risk.REMEDY[code] for code in summary['blockers']}
         summary['readiness'] = 'BLOCKED'
     out['s2'] = summary
-    if root.name in (operations.ROOT,operations.RECOVERY_ROOT,operations.RESUME_ROOT):
+    if root.name in (operations.ROOT,operations.RECOVERY_ROOT,operations.RESUME_ROOT,operations.CARRY_ROOT):
         from operational_actions import managed
         managed(root,args,out,ctx,offline,prior,unchanged,db,summary)
     if action=='ExportS2Report':
@@ -501,3 +524,59 @@ def commands(root,args,out,ctx,offline,unchanged):
         s2.execute(db,installation,grant,channel)
     finally:
         summary['live'] = s2.review(db)
+
+
+def local_evidence(root,args,out,unchanged):
+    """Bypass mutable setup, Campaign and grant handling entirely, even for prepare."""
+    from ai_chem_agent import carry, evidence, worksheet
+    from operational_actions import release_tree
+    ctx = scope(args.expected)
+    lanes = ('offline','live','s2-offline',*risk.RISK_LANES,*boundary_check.LANES)
+    policy = carry.policy()
+    try:
+        snapshot = prior_snapshot(root)
+    except FileNotFoundError:
+        raise Stop('PRIOR_FILE_MISSING') from None
+    prior = history(root)
+    check(snapshot==prior_snapshot(root),'PRIOR_CHANGED')
+    installation = persistence.marker(root,ctx,lanes,readonly=True)
+    tree = release_tree(args.expected)
+    live = Journal(root/'live',ctx,readonly=True)
+    seal = root/'state'/'s2-prior.json'
+
+    def local():
+        check(unchanged() and ctx==scope(args.expected),'SOURCE_CHANGED')
+        verify(seal)
+        check(seal.read_bytes()==canonical(prior['evidence_digest']) and prior_snapshot(root)==snapshot,
+              'PRIOR_CHANGED')
+        check(persistence.marker(root,ctx,lanes,readonly=True)==installation,'INSTALLATION_CHANGED')
+        receipts = persistence.continuity(root,installation,'PersistenceStatus')
+        check(receipts[0]=='PASS','PRIOR_RECEIPTS')
+        tips = {}
+        for lane in lanes:
+            db = Journal(root/lane,ctx,readonly=True)
+            tips[lane] = db.read().tip
+            if lane in boundary_check.LANES:
+                check(boundary_check.summarize(db)==operations.read_record(root/lane/'check-seal'),
+                      'PRIOR_BOUNDARY')
+        check(reconcile(Journal(root/'offline',ctx,readonly=True))['full_replay']
+              and s2.review(Journal(root/'s2-offline',ctx,readonly=True))['disposition']=='COMPLETE',
+              'OFFLINE_REQUIRED')
+        check(not live.read().steps,'ADDITIONAL_REQUESTS')
+        check(not os.path.lexists(root/'state'/'s2-revoked'),'REVOKED')
+        check(not any(p.name!='s2-prior.json' for p in (root/'state').glob('s2-*')),'STATE_CHANGED')
+        return operations.Binding(tree,installation,operator(),digest([receipts,tips]),())
+
+    book = carry.Case(live,local,operations.LocalIO(),prior)
+    if args.action not in ('S2EvidenceCheck','S2CSVReview'):
+        check(args.host_pid and sys.stdin.isatty() and sys.stderr.isatty(),'CONSOLE')
+        if args.action=='S2EvidencePrepare':
+            worksheet.prepare(book)
+        elif args.action=='S2EvidenceTranscribe':
+            worksheet.transcribe(book)
+        else:
+            raise Stop('EXPLICIT_SCOPE')
+    out.update(installation=installation,prior_digest=prior['evidence_digest'],evidence=evidence.report(book),
+               policy=policy['status'],active=policy['active'])
+    if args.action=='S2CSVReview':
+        out['reconciliation'] = out['evidence']['original']

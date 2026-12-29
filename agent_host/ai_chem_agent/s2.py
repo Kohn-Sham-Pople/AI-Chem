@@ -6,7 +6,7 @@ from . import Stop, check
 from .generation_review import report
 from .profiles import MODELS, maximum
 from .smoke import Stage
-from .smoke_policy import (ENDPOINTS, S2_MATRIX, RESUME_ID, resume_matrix, RISK_LANES, RiskFixture, ManagedGrant, S2Grant, digest, generation_ceiling,
+from .smoke_policy import (ENDPOINTS, S2_MATRIX, CARRY_ID, RESUME_ID, resume_matrix, RISK_LANES, RiskFixture, ManagedGrant, S2Grant, digest, generation_ceiling,
                            generation_reserve, s2_plan, s2_terms, tariff)
 from .smoke_report import reconcile
 from .smoke_secret import S2Channel
@@ -82,7 +82,7 @@ def review(db):
     result = reconcile(db)
     pin,matrix = S2_MATRIX,s2_plan()
     models = MODELS
-    if h.plan and h.plan.get('policy_id')==RESUME_ID:
+    if h.plan and h.plan.get('policy_id') in (RESUME_ID,CARRY_ID):
         models = tuple(h.plan['models'])
         pin,matrix = resume_matrix(models)
         check(not db.simulated and h.plan['campaign']=='managed-g4'
@@ -121,8 +121,22 @@ def review(db):
                       evaluation={step['model']:grade_summary(step) for step in h.steps})
         if pin!=S2_MATRIX:
             result.update(historical_luna_evaluation='UNAVAILABLE',
-                          selection='B' if models==MODELS else 'A',
-                          previous_settled_nusd=500000000-h.plan['stage_limit'])
+                          selection='B' if models==MODELS else 'A')
+            if h.plan['policy_id']==CARRY_ID:
+                from . import carry, risk
+                held = risk.ESTIMATE[0]
+                caps = carry.policy()['candidate_nusd']
+                check(models==MODELS[1:] and db.root.name!='live'
+                      and h.plan['stage_limit']==caps['stage']-held,'CARRY_SCOPE')
+                t = result['totals']
+                result.update(previous_settled_nusd=0,previous_exposure_nusd=held,
+                              historical_unresolved=1,new_unresolved=t['unresolved'],
+                              effective_unresolved=1+t['unresolved'],
+                              combined_exposure_nusd=held+t['exposure_nusd'],
+                              combined_unknown_nusd=held+t['unknown_exposure_nusd'],
+                              incident_disposition='HOLD')
+            else:
+                result['previous_settled_nusd'] = 500000000-h.plan['stage_limit']
         if db.root.name!='live':
             result.update(settlement='ISOLATED_HTTP',actual_api_requests=0,actual_cost_usd=0)
     return result

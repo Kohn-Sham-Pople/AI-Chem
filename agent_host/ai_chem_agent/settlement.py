@@ -23,10 +23,13 @@ class Book:
         from .boundary_check import IsolatedIO
         root = db.root.parent
         self.db,self.local,self.io = db,local,io
-        check(root.name==ops.RESUME_ROOT and prior['report']==REPORT and
-              prior['release']==ops.B33_PARENT and prior['incident']['diagnosis']==incident.REASON
+        old = root.name==ops.RESUME_ROOT and prior['report']==REPORT and prior['release']==ops.B33_PARENT
+        new = (root.name==ops.CARRY_ROOT and prior['report']=='s2-d3deaf16c9dcfb7acc0119bc.json'
+               and prior['release']==ops.B34_PARENT)
+        check((old or new) and prior['incident']['diagnosis']==incident.REASON
               and prior['incident']['unresolved']==1,'PRIOR_SCOPE')
         self.event = prior['event']
+        self.review = root/'luna-review'
         self.previous = prior['evidence_digest']
         self.files = isolated_files
         if type(io) is IsolatedIO:
@@ -100,6 +103,7 @@ class Book:
         return result
 
     def settle(self):
+        check(type(self) is Book and self.db.root.parent.name==ops.RESUME_ROOT,'PRIOR_SCOPE')
         b = self.local()
         check(not b.blockers and not self.db.read().steps and
               not os.path.lexists(self.db.root.parent/'state'/'s2-revoked'),'OFFLINE_RELEASE')
