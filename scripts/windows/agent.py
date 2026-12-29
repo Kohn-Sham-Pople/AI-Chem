@@ -16,6 +16,8 @@ BASE = '45a7bde09ed963610c913ec351476ebc013f8eab'
 B1_BASE = '2511e7e0192e7531d2d88a5f1fcc96932ca9f85c'
 B2_BASE = 'b8d71080ed717a046945ae937042196c2c0cc01d'
 B3_BASE = '08285bf535c7a7b49deb7afcffdae7744b9d9920'
+B33_BASE = 'e3cad95a3280e687d61460f2d86e3493e6b18329'
+RESUME = ('S2ManualSettle','S2ResumeSelect','S2ResumeRecord','S2ResumeReleaseReview','S2ResumeIssue','S2ResumeRun')
 B32_BASE = '7b7d20e3ed12ce6694ed6dac409364f5d91a289b'
 B31_BASE = '5d0915bf2f13e5f80d0a9eaf292528a434a1d5bc'
 MANAGED = ('S2ReleaseReview','S2Issue','S2ManagedRun','S2Revoke','S2PersonalReleaseReview','S2PersonalIssue','S2PersonalRun','S2ResidualReleaseReview','S2ResidualIssue','S2ResidualRun','S2KeyReleaseReview','S2KeyIssue','S2KeyRun')
@@ -33,7 +35,7 @@ ACTIONS = ('EnvironmentCheck','InitializePersistent','OfflineValidate','TokenCou
            'S2ResidualCheck','S2ResidualPreview','S2ResidualRecord','S2ResidualWithdraw',
            'S2AccountCheck','S2AccountPreview','S2AccountRecord','S2AccountWithdraw',
            'S2BoundaryCheck','S2Evidence',*MANAGED,
-           'S2History','S2Plan','S2Preflight','S2Rehearsal','S2Run','S2Reconcile','ExportS2Report')
+           'S2CSVReview',*RESUME,'S2History','S2Plan','S2Preflight','S2Rehearsal','S2Run','S2Reconcile','ExportS2Report')
 CONTRACT = REPO/'src/ai_chem_input/early_integration/AI_Chem_Phase_2_Early_Integration_Contracts_v1.0.json'
 
 
@@ -57,7 +59,7 @@ def source(expected):
             or git('status','--porcelain','--untracked-files=all')):
         raise ValueError
     git('merge-base','--is-ancestor',BASE,head)
-    if git('show','-s','--format=%P',head)!=B32_BASE:
+    if git('show','-s','--format=%P',head)!=B33_BASE:
         raise ValueError
     version = git('--version')
     if not re.fullmatch(r'git version [\w.+-]+',version):
@@ -147,6 +149,9 @@ def windows_setup(args, root):
                 command.extend(['--host-pid',str(args.host_pid)])
             # Never hide a temporary ancestor when re-entering the venv.
             env_vars.update({k:os.environ[k] for k in ('TEMP','TMP') if k in os.environ})
+            if args.action in ('S2CSVReview','S2Reconcile','ExportS2Report',*RESUME):
+                env_vars.update({k:os.environ[k] for k in ('USERPROFILE','AICHEM_EXPORT_DIR',
+                    'AICHEM_USAGE_CSV','AICHEM_COST_CSV','AICHEM_LOCAL_REVIEW') if k in os.environ})
             raise SystemExit(subprocess.call(command,cwd=REPO,env=env_vars,close_fds=True))
     return env.exists()
 
@@ -164,10 +169,10 @@ def main(args, out):
     action = args.action
     if action.startswith('S2') or action=='ExportS2Report':
         check(not args.model and not args.stage and args.expected
-              and args.lane==('live' if action in ('S2Run',*MANAGED) else 'offline'),'EXPLICIT_SCOPE')
-        if action in ('S2Run',*MANAGED):
+              and args.lane==('live' if action in ('S2Run',*MANAGED,*RESUME) else 'offline'),'EXPLICIT_SCOPE')
+        if action in ('S2Run',*MANAGED,*RESUME):
             check(WIN and args.host_pid,'WINDOWS_REQUIRED')
-            check(action=='S2Revoke','PRIOR_UNRESOLVED')
+            check(action in ('S2Revoke',*RESUME),'PRIOR_UNRESOLVED')
     if action=='SmokeRun':
         check(args.expected and args.stage and args.model and args.lane=='live','EXPLICIT_SCOPE')
     if action in ('CountOnlyApprove','CountOnlyRun'):
@@ -184,7 +189,7 @@ def main(args, out):
     if WIN:
         from ai_chem_agent import persistence
         # Keep the old source, state, databases and all B3-A receipts untouched.
-        check(root.name=='AI-Chem-B4-B3-2', 'VERSIONED_ROOT')
+        check(root.name=='AI-Chem-B4-B3-3', 'VERSIONED_ROOT')
         persistence.native_locations(root, creating=create or test)
         states['WINDOWS_BOOTSTRAP']='FAIL'
     confined(root)
@@ -201,7 +206,7 @@ def main(args, out):
     if action=='S2History':
         check(WIN,'WINDOWS_REQUIRED')
         from s2_actions import history
-        out['prior'] = history(root)
+        out['prior'] = {k:v for k,v in history(root).items() if k!='event'}
         check(source(head)==(head,git_version),'SOURCE_CHANGED')
         return
     if action=='PriorS1Review':
@@ -212,7 +217,7 @@ def main(args, out):
         out['prior_s1'] = prior_s1(old)
         check(source(head)==(head,git_version),'SOURCE_CHANGED')
         return
-    if action in ('S2Run',*MANAGED):
+    if action in ('S2Run',*MANAGED,*RESUME):
         check(sys.stdin.isatty() and sys.stderr.isatty(),'CONSOLE')
     if exists or not test:
         if WIN:
@@ -320,6 +325,8 @@ if __name__=='__main__':
     except Exception as exc:
         from ai_chem_agent import Stop
         error = str(exc) if isinstance(exc,Stop) and re.fullmatch('[A-Z_]{1,48}',str(exc)) else 'CHECK_FAILED'
+        if isinstance(exc,sqlite3.OperationalError) and ('locked' in str(exc) or 'busy' in str(exc)):
+            error = 'BUSY'
         if args.action.startswith('Persistence') or error.startswith(('PERSISTENCE','INSTALLATION')):
             out.update(windows_persistence='BLOCKED',persistence_status='PERSISTENCE_BLOCKED')
         out.update(error=error,summary='검사 실패. 재전송하지 말고 차단 항목을 확인하세요.')

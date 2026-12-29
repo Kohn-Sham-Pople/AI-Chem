@@ -17,14 +17,21 @@ def release_tree(commit):
     raw = subprocess.check_output(['git','--no-optional-locks','-C',str(repo),'show','-s',
                                    '--format=%H %P %T','HEAD'],stderr=subprocess.DEVNULL,timeout=20)
     head,parent,tree = raw.decode('ascii').split()
-    check(head==commit and parent==operations.B32_PARENT,'OFFLINE_RELEASE')
+    check(head==commit and parent==operations.B33_PARENT,'OFFLINE_RELEASE')
     return tree
 
 
 def managed(root,args,out,ctx,offline,prior,unchanged,db,summary):
     from s2_actions import history, operator, prior_snapshot
     action = args.action
-    live = action in operations.ACTIONS
+    resume_action = action in operations.RESUME_ACTIONS
+    csv_review = action=='S2CSVReview' or (
+        root.name==operations.RESUME_ROOT and db is not None and
+        action in ('S2Reconcile','ExportS2Report') and
+        os.path.lexists(root.with_name('AI-Chem-Luna-settlement-v1')))
+    live = action in operations.ACTIONS or resume_action
+    if resume_action or csv_review:
+        check(root.name==operations.RESUME_ROOT and db and prior,'WINDOWS_REQUIRED')
     use_key = action.startswith('S2Key')
     use_b3 = action.startswith('S2Residual')
     interactive = action in ('S2AccountPreview','S2AccountRecord','S2AccountWithdraw',
@@ -54,6 +61,9 @@ def managed(root,args,out,ctx,offline,prior,unchanged,db,summary):
             'OFFLINE_REQUIRED')
     results = boundary_check.checks(root,ctx,installation,tree,check_installation,exercise)
     summary['boundary'] = results
+    if exercise and root.name==operations.RESUME_ROOT:
+        from ai_chem_agent import resume_check
+        out['resume_checks'] = resume_check.exercise(root,ctx,tree)
     # Retain B4-A's illustrative report separately. Its constant missing list is
     # not an assessment of the new release.
     summary['risk']['scope'] = 'B4_A_FIXTURES_ONLY'
@@ -80,13 +90,13 @@ def managed(root,args,out,ctx,offline,prior,unchanged,db,summary):
                                          ['PRICE_SCOPE_UNVERIFIED','OFFLINE_RELEASE'])))
     else:
         snapshot = None
-        if action in operations.KEY_ACTIONS:
+        if action in operations.KEY_ACTIONS or resume_action or csv_review:
             snapshot = prior_snapshot(root)
             check(history(root)==prior and prior_snapshot(root)==snapshot,'PRIOR_CHANGED')
 
         def local():
             expected = (out['windows_persistence'],out['first_receipt'],out['second_receipt'])
-            if live or action in ('S2AccountRecord','S2ResidualRecord','S2KeyRecord'):
+            if live or csv_review or action in ('S2AccountRecord','S2ResidualRecord','S2KeyRecord'):
                 check(unchanged() and scope(ctx['commit'])==ctx,'SOURCE_CHANGED')
                 verify(root/'audit',directory=True,root=True)
                 persistence.native_locations(root)
@@ -108,6 +118,37 @@ def managed(root,args,out,ctx,offline,prior,unchanged,db,summary):
                                summary['synthetic']['audit_tip'],examples,results])
             return operations.Binding(tree,installation,operator(),evidence,tuple(checks))
 
+        if resume_action or csv_review:
+            from ai_chem_agent import resume, settlement
+            io = operations.LocalIO()
+            book = settlement.Book(db,local,io,prior)
+            b = local()
+            check(not b.blockers or not resume_action,'OFFLINE_REQUIRED')
+            if resume_action:
+                check(args.host_pid and sys.stdin.isatty() and sys.stderr.isatty(),'CONSOLE')
+                if action=='S2ManualSettle':
+                    book.settle()
+                elif action=='S2ResumeSelect':
+                    resume.select(book)
+                else:
+                    book.verify(b,lock=True)
+                    desk = operations.Desk(db,local,io,key=True,book=book)
+                    if action=='S2ResumeRecord':
+                        out['observation'] = personal.interview(desk,store=True)
+                    elif action=='S2ResumeReleaseReview':
+                        desk.review_release()
+                    elif action=='S2ResumeIssue':
+                        out['valid_until'] = operations.expiry(desk.issue().expires)
+                    elif action=='S2ResumeRun':
+                        out.update(actual_api_requests=None,actual_cost_usd=None)
+                        try:
+                            desk.run()
+                        finally:
+                            summary['live'] = s2.review(db)
+            out['reconciliation'] = book.summary(local())
+            if not out['reconciliation']['effective_unresolved']:
+                summary['strict_blockers'] = [r for r in summary['strict_blockers'] if r!='PRIOR_UNRESOLVED']
+            live = False  # never fall through to a legacy operational action
         independent = operations.Desk(db,local,operations.LocalIO())
         operator_desk = operations.Desk(db,local,operations.LocalIO(),operator=True)
         residual_desk = operations.Desk(db,local,operations.LocalIO(),residual=True)
@@ -162,6 +203,13 @@ def managed(root,args,out,ctx,offline,prior,unchanged,db,summary):
     if action=='S2AccountCheck':
         out['account_check'] = summary['personal']['evidence']
     summary['blockers'] = sorted(set(summary['strict_blockers']+state['blockers']))
+    if 'reconciliation' in out:
+        # Old desks stay closed. Their historical reason isn't a second outstanding charge.
+        if not out['reconciliation']['effective_unresolved']:
+            summary['blockers'] = [x for x in summary['blockers'] if x!='PRIOR_UNRESOLVED']
+        out['reconciliation']['new_unresolved'] = summary['live']['totals']['unresolved']
+        out['reconciliation']['new_exposure_nusd'] = summary['live']['totals']['exposure_nusd']
+        summary['incident_effective'] = out['reconciliation']
     summary['required_evidence'] = {code:risk.REMEDY.get(code,'중단 후 기록 대조')
                                     for code in summary['blockers']}
     summary['strict'] = dict(provider_bound='UNVERIFIED',reason='BOUND_UNVERIFIED',

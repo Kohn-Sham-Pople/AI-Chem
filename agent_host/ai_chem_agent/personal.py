@@ -215,11 +215,16 @@ def interview(desk,store=False):
     prior = current(desk)
     if desk.key:
         from . import key_limit
-        now,values = key_limit.collect(desk.io,prior[2],release,now,window)
+        if desk.book:
+            from . import resume
+            now,values = resume.collect(desk,prior[2],release,now,window)
+        else:
+            now,values = key_limit.collect(desk.io,prior[2],release,now,window)
         end = now+p['observation_seconds']
         if prior[2] and prior[2]['observed']==now:
             end = min(end,prior[2]['expires'])
-        key_limit.check_history(desk,prior[0],values)
+        if not desk.book:
+            key_limit.check_history(desk,prior[0],values)
     else:
         values = {k:parse(k,prompt(desk.io,k,window)) for k in QUESTIONS}
     for k in LIMITS:

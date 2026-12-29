@@ -6,7 +6,7 @@ from . import Stop, check
 from .generation_review import report
 from .profiles import MODELS, maximum
 from .smoke import Stage
-from .smoke_policy import (ENDPOINTS, S2_MATRIX, RISK_LANES, RiskFixture, ManagedGrant, S2Grant, digest, generation_ceiling,
+from .smoke_policy import (ENDPOINTS, S2_MATRIX, RESUME_ID, resume_matrix, RISK_LANES, RiskFixture, ManagedGrant, S2Grant, digest, generation_ceiling,
                            generation_reserve, s2_plan, s2_terms, tariff)
 from .smoke_report import reconcile
 from .smoke_secret import S2Channel
@@ -80,12 +80,18 @@ def review(db):
     """Local S6. Independent of the continued availability/validity of a grant."""
     h = db.read()
     result = reconcile(db)
-    matrix = s2_plan()
-    check(result['audit_tip']==h.tip and len(h.calls)<=8 and not h.tools,'AUDIT_CHANGED')
+    pin,matrix = S2_MATRIX,s2_plan()
+    models = MODELS
+    if h.plan and h.plan.get('policy_id')==RESUME_ID:
+        models = tuple(h.plan['models'])
+        pin,matrix = resume_matrix(models)
+        check(not db.simulated and h.plan['campaign']=='managed-g4'
+              and h.plan['max_requests']==len(matrix),'RESUME_SCOPE')
+    check(result['audit_tip']==h.tip and len(h.calls)<=len(matrix) and not h.tools,'AUDIT_CHANGED')
     if h.steps:
-        check(h.plan['plan_digest']==S2_MATRIX and h.plan['journal_id']==h.installation
-              and h.plan['stages']==['S2'] and h.plan['models']==list(MODELS)
-              and h.plan['operation']=='GENERATION' and len(h.steps)<=4
+        check(h.plan['plan_digest']==pin and h.plan['journal_id']==h.installation
+              and h.plan['stages']==['S2'] and h.plan['models']==list(models)
+              and h.plan['operation']=='GENERATION' and len(h.steps)<=len(models)
               and h.plan['mode']==('OFFLINE_TRANSPORT' if db.simulated else 'API_SYNTHETIC'),
               'PILOT_SCOPE')
     rows = []
@@ -103,16 +109,20 @@ def review(db):
         rows[-1]['accounting'] = ('UNKNOWN_EXPOSURE' if r['cost_status']=='USAGE_UNKNOWN'
                                   else r['cost_status'])
     if result['disposition']=='COMPLETE':
-        check(len(rows)==8 and len(h.steps)==4 and not result['totals']['unresolved'],'RECONCILE')
+        check(len(rows)==len(matrix) and len(h.steps)==len(models) and not result['totals']['unresolved'],'RECONCILE')
     # A process loss even BETWEEN successful models precludes automatic resumption.
     if h.steps and result['disposition']=='PARTIAL':
         result['disposition']='HOLD'
-    result.update(next_in_scope=None,requests=rows,scope='G4_S2',matrix=S2_MATRIX,
+    result.update(next_in_scope=None,requests=rows,scope='G4_S2',matrix=pin,
                   settlement='FIXTURE_SETTLEMENT' if db.simulated else 'PROVIDER_USAGE',
                   usage_scope='OBSERVED_ONLY')
     if h.plan and h.plan.get('campaign')=='managed-g4':
         result.update(reservation_basis='ESTIMATED',provider_bound_status='UNVERIFIED',
                       evaluation={step['model']:grade_summary(step) for step in h.steps})
+        if pin!=S2_MATRIX:
+            result.update(historical_luna_evaluation='UNAVAILABLE',
+                          selection='B' if models==MODELS else 'A',
+                          previous_settled_nusd=500000000-h.plan['stage_limit'])
         if db.root.name!='live':
             result.update(settlement='ISOLATED_HTTP',actual_api_requests=0,actual_cost_usd=0)
     return result
@@ -148,7 +158,7 @@ def execute(db, installation, grant, client, *, wall=time.time, checkpoint=lambd
         check(grant.installation==installation and grant.journal_id==h.installation
               and grant.initial_tip==h.tip,'INSTALLATION_CHANGED')
         grant.verify(db.context,int(wall()),db.simulated)
-        for model in MODELS:
+        for model in grant.models:
             if type(grant) is ManagedGrant:
                 client.confirm()
             check(not cancelled(),'CANCELLED')

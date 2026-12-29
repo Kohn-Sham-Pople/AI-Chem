@@ -10,7 +10,7 @@ from ai_chem_input.provenance import canonical, sha256
 from . import check, compatibility
 from .profiles import PRICE_VERSION, Usage
 from .security import verify, write_new
-from .smoke_policy import (CountGrant, RehearsalGrant, RiskFixture, RISK_LANES, S2Grant, ManagedGrant, CHECK_LANES, PERSONAL_LANES, RESIDUAL_LANES, KEY_LANES, s2_plan, STAGES, digest, reservation_basis,
+from .smoke_policy import (CountGrant, RehearsalGrant, RiskFixture, RISK_LANES, S2Grant, ManagedGrant, CHECK_LANES, PERSONAL_LANES, RESIDUAL_LANES, KEY_LANES, authorized_plan, STAGES, digest, reservation_basis,
                            reservation_amount, integer, schedule)
 
 DDL = 'CREATE TABLE events(seq INTEGER PRIMARY KEY, body BLOB NOT NULL, seal TEXT NOT NULL)'
@@ -287,8 +287,8 @@ class Journal:
                         current = h.steps[-1]
                         grant.permits(values['category'],current['stage'])
                         if type(grant) in (S2Grant,RiskFixture,ManagedGrant):
-                            check(len(h.calls)<8,'REQUEST_LIMIT')
-                            expected_request = s2_plan()[len(h.calls)]
+                            check(len(h.calls)<grant.max_requests,'REQUEST_LIMIT')
+                            expected_request = authorized_plan(grant)[len(h.calls)]
                             check(current['stage']=='S2' and expected_request['model']==current['model']
                                   and expected_request['case']==values['key']
                                   and expected_request['category']==values['category']

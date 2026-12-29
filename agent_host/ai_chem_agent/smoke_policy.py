@@ -10,7 +10,7 @@ from .bounds import Ceiling
 from .profiles import MODELS, PRICE_VERSION, PIN, Usage, INPUT, OUTPUT, maximum, prices, profile, validate
 from .transport import COUNT, HOST, PATH
 
-VERSION = 'ei-c2-b4-b32-1'
+VERSION = 'ei-c2-b4-b33-1'
 # SHA-256 of the four reviewed B2.1 rows, including canonical and wire digests.
 COUNT_MATRIX = '1cecb60b5750206436d936ea8f7aaeb2be35fb51226ccc118b4aa1f1cc8cdbb4'
 COUNT_URL = 'https://api.openai.com/v1/responses/input_tokens'
@@ -293,6 +293,24 @@ def estimate(limit=8192, output=1024, count_fee=None):
 S2_MATRIX = '266dba99803e9621e8040a76ba95799cc7dc0f849e834ba906f1186bedb57b3e'
 
 
+RESUME_ID = 'EI-7.2-S2-G4-reconciled-v1'
+
+
+def resume_matrix(models):
+    check(models in (MODELS[1:],MODELS),'RESUME_SCOPE')
+    rows = [dict(r,seq=i+1) for i,r in enumerate(s2_plan()[-2*len(models):])]
+    choice = 'A' if models==MODELS[1:] else 'B'
+    return digest([RESUME_ID,S2_MATRIX,choice,rows]),rows
+
+
+def authorized_plan(grant):
+    if type(grant) is ManagedGrant and grant.policy_id==RESUME_ID:
+        pin,rows = resume_matrix(grant.models)
+        check(grant.plan_digest==pin,'RESUME_SCOPE')
+        return rows
+    return s2_plan()
+
+
 def s2_plan():
     from .smoke_wire import s2_matrix
     rows = s2_matrix()
@@ -342,11 +360,13 @@ class S2Grant(Grant):
     stage_limit: int
 
     def check_release(self, context, now, simulated, rows):
-        check(self.models==MODELS and self.stages==('S2',) and self.operation=='GENERATION'
+        resume = type(self) is ManagedGrant and self.policy_id==RESUME_ID
+        size = len(authorized_plan(self))//2
+        check((resume or self.models==MODELS) and self.stages==('S2',) and self.operation=='GENERATION'
               and self.commit==context['commit'] and self.contract==contracts.PIN
-              and context==scope(self.commit) and self.plan_digest==S2_MATRIX
+              and context==scope(self.commit) and (resume or self.plan_digest==S2_MATRIX)
               and self.tier=='default' and self.endpoints==ENDPOINTS
-              and self.max_generations==self.max_counts==4 and self.max_requests==8
+              and self.max_generations==self.max_counts==size and self.max_requests==size*2
               and self.input_limit==8192 and self.output_limit==1024
               and self.duration==self.expires-self.not_before
               and (self.approval_id=='0'*32)==simulated
@@ -354,7 +374,6 @@ class S2Grant(Grant):
               and all(re.fullmatch('[a-f0-9]{64}',v) for v in
                       (self.installation,self.initial_tip,self.operator,self.receipts))
               and integer(self.stage_limit,1,10**14),'PILOT_SCOPE')
-        s2_plan()
         check(self.tariffs_digest==digest([asdict(r) for r in rows]),'PRICE_EVIDENCE')
         if type(self) is ManagedGrant:
             from .operations import check_managed
@@ -371,8 +390,8 @@ class S2Grant(Grant):
                           self.expires<=r.bound_evidence.valid_until for r in rows),
                   'ACCOUNT_UNVERIFIED')
             caps = [generation_ceiling(r,1,False,now) for r in rows]
-        # No free count until all four paid requests fit independently.
-        costs = [reservation_amount(self,m,c,1024,simulated) for m,c in zip(MODELS,caps)]
+        # No free count until all scoped paid requests fit independently.
+        costs = [reservation_amount(self,m,c,1024,simulated) for m,c in zip(self.models,caps)]
         check(all(v<=min(self.request_limit,m) for v,m in zip(costs,self.model_limits))
               and sum(costs)<=min(self.stage_limit,self.total_limit,self.daily_limit),'BUDGET')
 

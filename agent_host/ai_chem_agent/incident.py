@@ -48,7 +48,7 @@ class Archive:
         return self.cache[name]
 
 
-def consumed(db,h,b,state,realm):
+def consumed(db,h,b,state,realm,details=None):
     """Historical validity at claim time, never validity for a future send."""
     at = h.steps[0]['started']
     archive = Archive(state,realm,at)
@@ -73,6 +73,9 @@ def consumed(db,h,b,state,realm):
     rows = [asdict(tariff(model,at,False)) for model in MODELS]
     check(not archive.exists('decision-7') and h.manifest==digest([original,rows]) and h.claims[0]['approval']==digest(original)
           and archive.load('consumed')==dict(run=digest(original)),'PRIOR_CONSUMPTION')
+    if details is not None:
+        values = record['values']
+        details.update(target={k:values[k] for k in personal.TARGET},month=values['key_limit']['month'])
     return digest(archive.cache)
 
 
@@ -110,13 +113,13 @@ def verify_calls(h,report):
                 previous_requests=2,verified_input_tokens=349,automatic_retry=False)
 
 
-def replay(db,b,state,before,report_digest):
+def replay(db,b,state,before,report_digest,*,details=None):
     check(type(db) is Journal and db.readonly and db.root.name=='live'
           and db.context==context() and b.tree==TREE and state==db.root.parent/'state','PRIOR_SCOPE')
-    return _verify(db,b,state,before,report_digest,'WINDOWS')
+    return _verify(db,b,state,before,report_digest,'WINDOWS',details)
 
 
-def _verify(db,b,state,before,report_digest,realm):
+def _verify(db,b,state,before,report_digest,realm,details=None):
     check(db.readonly,'READ_ONLY')
     check((realm=='WINDOWS' and db.root.name=='live') or
           (realm=='ISOLATED' and db.root.name in ops.KEY_LANES),'PRIOR_SCOPE')
@@ -133,11 +136,16 @@ def _verify(db,b,state,before,report_digest,realm):
     report = s2.review(db)
     check(h.tip==report['audit_tip'],'AUDIT_CHANGED')
     summary = verify_calls(h,report)
-    authority = consumed(db,h,b,state,realm)
+    authority = consumed(db,h,b,state,realm,details)
     check(not any('diagnostic' in e for e in events),'PRIOR_SEQUENCE')
     check(all(integer(e['at'],h.plan['not_before'],h.plan['expires']-1)
               for e in events[1:] if e['event'] in ('CLAIM','RESERVE','SENDING'))
           and all(a['at']<=z['at'] for a,z in zip(events[1:],events[2:])), 'PRIOR_TIME')
+    if details is not None:
+        check(events[6]['seq']==events[7]['seq']==2,'PRIOR_SEQUENCE')
+        details.update(sent=events[6]['at'],reply=events[7]['at'],request=h.calls[1]['request'],
+                       inputs=summary['verified_input_tokens'],reserved=summary['exposure_nusd'],
+                       tariff=h.calls[1]['tariff'],tip=h.tip)
     return dict(summary,offline_report='VERIFIED',consumption='VERIFIED',
                 source_digest=digest([report_digest,b.receipts,h.sentinel,h.tip,authority]))
 

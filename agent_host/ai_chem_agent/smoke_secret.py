@@ -28,9 +28,13 @@ def inject(read):
 
 
 def _console():
+    return hidden('Private API credential (no echo, Esc cancels)')
+
+
+def hidden(prompt):
     import msvcrt
     check(os.name=='nt' and sys.stdin.isatty() and sys.stderr.isatty(), 'CONSOLE')
-    print('Private API credential (no echo, Esc cancels)',file=sys.stderr,flush=True)
+    print(prompt,file=sys.stderr,flush=True)
     chars = []
     while len(chars)<=512:
         c = msvcrt.getwch()
@@ -157,10 +161,10 @@ class S2Channel(WindowsChannel):
     def _match(self,attempt,seq,path,body):
         from dataclasses import asdict
         from .smoke_store import day, verify_s2_count
-        from .smoke_policy import digest, s2_plan, reservation_basis, reservation_amount
+        from .smoke_policy import digest, authorized_plan, reservation_basis, reservation_amount
         h = self.journal.read()
         check(1<=seq==len(h.calls)<=8,'ORDER')
-        req = s2_plan()[seq-1]
+        req = authorized_plan(self.grant)[seq-1]
         row = h.calls[-1]
         now = int(self.wall())
         tariffs = self.grant.verify(self.journal.context,now,False)

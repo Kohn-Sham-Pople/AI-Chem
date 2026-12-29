@@ -8,7 +8,7 @@ from ai_chem_input.provenance import sha256
 from . import Stop, check, compatibility
 from .adapter import billing_identity, decode, envelope, normalize
 from .profiles import PRICE_VERSION, Usage
-from .smoke_policy import STAGES, CountGrant, Grant, RehearsalGrant, RiskFixture, ManagedGrant, S2Grant, s2_plan, digest, scope
+from .smoke_policy import STAGES, CountGrant, Grant, RehearsalGrant, RiskFixture, ManagedGrant, S2Grant, authorized_plan, digest, scope
 from .smoke_secret import WindowsChannel, S2Channel
 from .smoke_wire import Question, Replica, count_receipt, generation_bound, reviewed_binding
 from .transport import COUNT, PATH, ENVELOPE, Reply
@@ -123,7 +123,7 @@ class Stage:
         release = type(self.grant) is CountGrant
         pilot = type(self.grant) in (S2Grant,RiskFixture,ManagedGrant)
         if pilot:
-            fixed = s2_plan()[2*self.grant.models.index(self.model)+int(gen)]
+            fixed = authorized_plan(self.grant)[2*self.grant.models.index(self.model)+int(gen)]
             check(self.stage=='S2' and q.key=='G4' and turn==1 and
                   fixed['binding']==pair.binding and path==fixed['path'],'COUNT_BINDING')
         if release:
