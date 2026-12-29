@@ -13,7 +13,7 @@ from ai_chem_input.provenance import canonical, sha256
 from . import Stop, account, check, key_limit, personal, residual as b3, risk
 from .profiles import MODELS
 from . import resume
-from .smoke_policy import CARRY_ID
+from .smoke_policy import CARRY_ID, CAPACITY_ID
 from .security import verify, write_new
 from .smoke_policy import (CHECK_LANES, PERSONAL_LANES, RESIDUAL_LANES, KEY_LANES, ENDPOINTS, S2_MATRIX, S2Grant, ManagedGrant, digest,
                            integer, scope, tariff)
@@ -21,6 +21,8 @@ from .smoke_policy import (CHECK_LANES, PERSONAL_LANES, RESIDUAL_LANES, KEY_LANE
 ROOT = 'AI-Chem-B4-B3-1'
 RECOVERY_ROOT = 'AI-Chem-B4-B3-2'
 CARRY_ROOT = 'AI-Chem-B4-B3-4'
+CAPACITY_ROOT = 'AI-Chem-B4-B3-5'
+B35_PARENT = '486c795bcdb9b8d6a0c8df55bb872223542aedee'
 B34_PARENT = 'b2055d9eab1b71883786bf8f4596d967c8a9d3b2'
 RESUME_ROOT = 'AI-Chem-B4-B3-3'
 B33_PARENT = 'e3cad95a3280e687d61460f2d86e3493e6b18329'
@@ -41,8 +43,12 @@ MIN_SEND = 31   # leave a complete 30 second exchange and epoch rounding margin
 
 
 def check_managed(g, simulated, rows):
-    if g.policy_id==CARRY_ID:
-        from . import carry
+    from . import carry
+    if g.policy_id==CAPACITY_ID:
+        from . import capacity
+        policy,lanes = capacity.policy(),KEY_LANES
+        check(g.models==MODELS[1:],'RESUME_SCOPE')
+    elif g.policy_id==CARRY_ID:
         policy,lanes = carry.policy(),KEY_LANES
         check(g.lane in lanes and g.models==MODELS[1:],'POLICY_INACTIVE')
     elif g.policy_id==resume.ID:
@@ -56,7 +62,7 @@ def check_managed(g, simulated, rows):
     else:
         policy,lanes = risk.policy(),CHECK_LANES
     b = policy['candidate_nusd']
-    if g.policy_id==CARRY_ID:
+    if g.policy_id in (CARRY_ID,CAPACITY_ID):
         from .smoke_store import day
         check(day(g.not_before)==day(g.expires-1),'PERIOD')
         check(any(all(getattr(g,k)==v for k,v in carry.scope_fields(
@@ -87,10 +93,10 @@ def verify_local(g, db, installation, owner, receipts, now, *, desk=None):
         check(g.initial_tip==h.tip,'AUDIT_CHANGED')
     else:
         check(all(c['approval']==g.fingerprint for c in h.claims),'APPROVAL_CHANGED')
-    if type(g) is ManagedGrant and g.policy_id in (personal.ID,b3.ID,key_limit.ID,resume.ID,CARRY_ID):
+    if type(g) is ManagedGrant and g.policy_id in (personal.ID,b3.ID,key_limit.ID,resume.ID,CARRY_ID,CAPACITY_ID):
         check(type(desk) is Desk and desk.personal and desk.db is db and g.lane==db.root.name
-              and desk.key==(g.policy_id in (key_limit.ID,resume.ID,CARRY_ID))
-              and (desk.book is not None)==(g.policy_id in (resume.ID,CARRY_ID))
+              and desk.key==(g.policy_id in (key_limit.ID,resume.ID,CARRY_ID,CAPACITY_ID))
+              and (desk.book is not None)==(g.policy_id in (resume.ID,CARRY_ID,CAPACITY_ID))
               and desk.residual==(g.policy_id!=personal.ID),'MANAGED_SCOPE')
         _,_,_,p,form,facts,_ = desk._required()
         if desk.book:
@@ -114,15 +120,16 @@ def screen(index, challenge, expires, account_id, operator=False, review=None):
     models = option['models'] if option else MODELS
     if review is not None:
         from . import carry
-        module = carry if review['policy']==CARRY_ID else resume if option else key_limit if review['policy']==key_limit.ID else b3
+        from . import capacity
+        module = capacity if review['policy']==CAPACITY_ID else carry if review['policy']==CARRY_ID else resume if option else key_limit if review['policy']==key_limit.ID else b3
         p,pin = module.policy(),module.PIN
         conditions = ('공개 요율과 실제 청구는 다를 수 있습니다. 미확인 위험 개별 선택 필요.\n'
                       '대상 지문 '+review['target_digest']+' · 위험 '+', '.join(review['required_choices'])+
                       '\n기본 30분, 할인 없는 G 예약. 장문 스트레스 J는 USD 26.022748로 한도 초과. '
                       '월 한도 집행 지연 가능. 반증·요율 차이가 있으면 거절하세요.')
-        if module in (key_limit,resume,carry):
+        if module in (key_limit,resume,carry,capacity):
             conditions += '\n'+key_limit.summary(review)
-        if module is carry:
+        if module in (carry,capacity):
             conditions += f"\n잠정 A · 이전 미확정 전액 보류 {review['held']} nUSD · "+option['matrix']
         elif option:
             conditions += ('\n'+('B · Luna 추가 유료 재평가 포함' if option['paid_reevaluation'] else
@@ -157,8 +164,8 @@ class LocalIO:
 
     def ask(self,message):
         check(os.name=='nt' and sys.stdin.isatty() and sys.stderr.isatty(),'CONSOLE')
-        if message.startswith(('[key_label]','[key_id]')):
-            from .smoke_secret import hidden
+        if message.startswith(('[key_label]','[key_id]','[organization]','[project]','[csv_')):
+            from .worksheet import hidden
             return hidden('비밀 API 키 입력 금지 · 비표시 입력\n'+message)
         print(message,file=sys.stderr,flush=True)
         return input()
@@ -252,7 +259,7 @@ def managed_plan(ctx,b,h,ticket,p,lane,fingerprint,now):
         tier='default',tariffs_digest=digest([asdict(tariff(m,now,False)) for m in MODELS]),
         account_review=ticket['evidence'],lane=lane,release_digest=ticket['release'],
         decisions_digest=fingerprint,policy_id=p['id'])
-    if p['id']==CARRY_ID:
+    if p['id'] in (CARRY_ID,CAPACITY_ID):
         from . import carry
         plan.update(carry.scope_fields(p,start))
     elif p['id']==resume.ID:
@@ -272,21 +279,24 @@ class Desk:
         self.residual = residual or key
         self.personal = operator or self.residual
         from . import carry
+        from . import capacity
+        self.capacity = type(book) is capacity.Book
         self.book = book
         self.carry = type(book) is carry.Case
         check(not self.carry or self.isolated,'POLICY_INACTIVE')
         if book is not None:
             from .settlement import Book
-            check(key and type(book) in (Book,carry.Case) and book.db is db and book.io is io and book.local is local,
+            check(key and type(book) in (Book,carry.Case,capacity.Book) and book.db is db and book.io is io and book.local is local,
                   'RESUME_SCOPE')
-        self.choice_policy = carry if self.carry else resume if book else key_limit if key else b3
+        self.choice_policy = capacity if self.capacity else carry if self.carry else resume if book else key_limit if key else b3
         self.route = self.session = None
         lanes = KEY_LANES if key else RESIDUAL_LANES if residual else PERSONAL_LANES if operator else CHECK_LANES
-        check(not db.simulated and db.root.parent.name in (ROOT,RECOVERY_ROOT,RESUME_ROOT,CARRY_ROOT) and
+        check(book is None or self.capacity==(db.root.parent.name==CAPACITY_ROOT),'POLICY_INACTIVE')
+        check(not db.simulated and db.root.parent.name in (ROOT,RECOVERY_ROOT,RESUME_ROOT,CARRY_ROOT,CAPACITY_ROOT) and
               ((self.isolated and db.root.name in lanes and io.lane==db.root.name)
                or (type(io) is LocalIO and db.root.name=='live' and os.name=='nt')),
               'MANAGED_SCOPE')
-        self.state = book.state if book else db.root if self.isolated else db.root.parent/'state'
+        self.state = book.prep if self.capacity else book.state if book else db.root if self.isolated else db.root.parent/'state'
         self.last = 0
         self.first = None
         self.start = io.monotonic()
@@ -302,6 +312,11 @@ class Desk:
         return now
 
     def path(self,key):
+        if self.capacity:
+            if key=='release':
+                key += '-'+str(personal.current(self)[0])
+            if key in ('issue','issued','consumed') or key.startswith('decision-'):
+                return self.book.state/('s2-'+key)
         return self.state/('s2-'+key)
 
     def exists(self,key):
@@ -351,14 +366,21 @@ class Desk:
         message = ('독립 검토한 B4-B3.1 릴리스의 커밋과 트리를 입력하세요. 운영 승인은 별도입니다.\n'
                    'REVIEW <commit> <tree>')
         if self.book:
-            message = message.replace('B4-B3.1','B4-B3.4' if self.carry else 'B4-B3.3')
+            message = message.replace('B4-B3.1','B4-B3.5' if self.capacity else 'B4-B3.4' if self.carry else 'B4-B3.3')
         if self.personal:
             message = (self.choice_policy.ID if self.residual else personal.ID)+' 개인용 경로\n'+message
+        if self.capacity:
+            message = self.choice_policy.release_screen(self,release)+message
         check(self.io.ask(message)=='REVIEW '+release['commit']+' '+release['tree'],'OFFLINE_RELEASE')
         current,ledger,bound,_,_ = self.context()
         check(current==b and bound==release and not ledger.steps
               and not self.exists('revoked'),'INSTALLATION_CHANGED')
-        save(self.path('release'),dict(binding=release,at=self.now()))
+        if self.capacity:
+            check(self.choice_policy.release_screen(self,release) in message,'EVIDENCE_CHANGED')
+        receipt = dict(binding=release,at=self.now())
+        if self.capacity:
+            receipt['observation'] = personal.current(self)[1]
+        save(self.path('release'),receipt)
 
     def conditions(self):
         b,h,release,p,now = self.context()
@@ -369,7 +391,10 @@ class Desk:
             blockers.append('OFFLINE_RELEASE')
         else:
             r = self.load('release')
-            check(set(r)=={'binding','at'} and integer(r['at'],account.MIN_TIME,now),'CLOCK')
+            fields = {'binding','at','observation'} if self.capacity else {'binding','at'}
+            check(set(r)==fields and integer(r['at'],account.MIN_TIME,now),'CLOCK')
+            if self.capacity:
+                check(r['observation']==personal.current(self)[1],'OBSERVATION_CHANGED')
             if r['binding']!=release:
                 blockers.append('OFFLINE_RELEASE')
         if self.personal:
@@ -377,6 +402,8 @@ class Desk:
             form,facts = self.assess(record,release,now,self.terms())
             if self.key and not self.book and facts['record']=='RECORDED':
                 key_limit.check_history(self,count,record['values'])
+            if self.capacity:
+                self.choice_policy.sequence(self,count,release)
             form['revision'] = revision
             good_account = facts['account_eligible']
             # Reviewability permits entering the decision desk only. It never
@@ -408,11 +435,13 @@ class Desk:
         check(not h.steps and not self.exists('consumed'),'RUN_CONSUMED')
         end = min(now+p['approval_seconds'],facts['expires'])
         check(end-now>=MIN_SEND,'EXPIRED')
-        if self.carry:
+        if self.carry or self.capacity:
             from .smoke_store import day
             check(day(now)==day(end-1),'PERIOD')
         check(not self.exists('issue') and not any(self.exists('decision-'+str(i))
               for i in range(1,7)),'RUN_CONSUMED')
+        if self.capacity:
+            now,end = self.choice_policy.claim(self,b,release,form)
         # A long dashboard review on the same desk does not consume authority time.
         self.start = self.io.monotonic()
         self.first = now
@@ -424,6 +453,10 @@ class Desk:
                 grant,last = self.read(i)
                 self._decide(i,grant,last)
             grant,_ = self.read(5)
+            if self.capacity:
+                self.book.guard()
+                check(self.read(5)[0]==grant and grant.expires-self.now()>=MIN_SEND,'EXPIRED')
+                save(self.path('issued'),dict(run=grant.fingerprint))
             return grant
         except BaseException:
             if not self.exists('revoked'):
@@ -453,6 +486,8 @@ class Desk:
         b,h,release,p,form,facts,now = self._required()
         check(self.exists('issue'),'APPROVAL_REQUIRED')
         ticket = self.load('issue')
+        if self.capacity:
+            self.choice_policy.verify_claim(self,ticket)
         previous,fingerprint = verify_chain(self,ticket,form,facts,p,count,now)
         check(self.io.monotonic()-self.start<ticket['end']-ticket['start'],'EXPIRED')
         fields = managed_plan(self.db.context,b,h,ticket,p,self.db.root.name,fingerprint,now)
@@ -476,6 +511,9 @@ class Desk:
             except Stop as exc:
                 done = 0
                 blockers.append(str(exc))
+        if self.capacity and done==5 and (not self.exists('issued') or
+                self.load('issued')!=dict(run=g.fingerprint)):
+            blockers.append('ISSUE_INCOMPLETE')
         if consumed:
             blockers.append('RUN_CONSUMED')
         elif self.residual and done<5 and self.exists('issue'):
@@ -530,7 +568,19 @@ class Desk:
         from .smoke_secret import S2Channel
         check(not self.exists('consumed') and not self.exists('decision-6')
               and not self.db.read().steps,'RUN_CONSUMED')
-        g,last = self.read(5)
+        if self.capacity:
+            check(self.exists('issued'),'ISSUE_INCOMPLETE')
+            try:
+                self.book.guard()
+                g,last = self.read(5)
+                check(self.load('issued')==dict(run=g.fingerprint),'APPROVAL_CHANGED')
+                check(g.expires-self.now()>=MIN_SEND,'EXPIRED')
+            except BaseException:
+                if not self.exists('revoked') and not self.exists('consumed'):
+                    self.revoke()
+                raise
+        else:
+            g,last = self.read(5)
         # A crash or refusal during the final prompt is terminal too.
         save(self.path('consumed'),dict(run=g.fingerprint))
         try:
@@ -538,9 +588,12 @@ class Desk:
                 self.route = personal.routing(self)
             if self.book:
                 from .reconciliation import identifier
-                current = self.io.ask('[key_id] 최종 전용 키의 공개 ID만 입력하세요. 비밀키 금지. '
-                                      '키 교체·유출 우려·귀속 또는 잔액 불확실 시 취소하세요.')
-                check(identifier('key_id',current)==self.book.evidence().get('key_digest'),'KEY_LINK')
+                warning = ('키·잔액 표시 상태·활동이나 한도 변경, 노출 우려 시 취소하세요.' if self.capacity else
+                           '키 교체·유출 우려·귀속 또는 잔액 불확실 시 취소하세요.')
+                current = self.io.ask('[key_id] 최종 전용 키의 공개 ID만 입력하세요. 비밀키 금지. '+warning)
+                from .evidence import tracking
+                pin = tracking(current) if self.capacity else identifier('key_id',current)
+                check(pin==self.book.evidence().get('key_digest'),'KEY_LINK')
             self._decide(5,g,last)
             self.active = self.read(6)
             self.confirm()

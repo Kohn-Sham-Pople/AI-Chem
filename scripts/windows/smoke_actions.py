@@ -28,15 +28,15 @@ def setup(root,head,create,out):
     extra = ()
     if root.name=='AI-Chem-B3-C-1':
         extra = ('s2-offline',)
-    if root.name in ('AI-Chem-B4-A','AI-Chem-B4-B1','AI-Chem-B4-B2','AI-Chem-B4-B3','AI-Chem-B4-B3-1','AI-Chem-B4-B3-2','AI-Chem-B4-B3-3','AI-Chem-B4-B3-4'):
+    if root.name in ('AI-Chem-B4-A','AI-Chem-B4-B1','AI-Chem-B4-B2','AI-Chem-B4-B3','AI-Chem-B4-B3-1','AI-Chem-B4-B3-2','AI-Chem-B4-B3-3','AI-Chem-B4-B3-4','AI-Chem-B4-B3-5'):
         extra = ('s2-offline',*RISK_LANES)
-    if root.name in ('AI-Chem-B4-B1','AI-Chem-B4-B2','AI-Chem-B4-B3','AI-Chem-B4-B3-1','AI-Chem-B4-B3-2','AI-Chem-B4-B3-3','AI-Chem-B4-B3-4'):
+    if root.name in ('AI-Chem-B4-B1','AI-Chem-B4-B2','AI-Chem-B4-B3','AI-Chem-B4-B3-1','AI-Chem-B4-B3-2','AI-Chem-B4-B3-3','AI-Chem-B4-B3-4','AI-Chem-B4-B3-5'):
         extra += CHECK_LANES
-    if root.name in ('AI-Chem-B4-B2','AI-Chem-B4-B3','AI-Chem-B4-B3-1','AI-Chem-B4-B3-2','AI-Chem-B4-B3-3','AI-Chem-B4-B3-4'):
+    if root.name in ('AI-Chem-B4-B2','AI-Chem-B4-B3','AI-Chem-B4-B3-1','AI-Chem-B4-B3-2','AI-Chem-B4-B3-3','AI-Chem-B4-B3-4','AI-Chem-B4-B3-5'):
         extra += PERSONAL_LANES
-    if root.name in ('AI-Chem-B4-B3','AI-Chem-B4-B3-1','AI-Chem-B4-B3-2','AI-Chem-B4-B3-3','AI-Chem-B4-B3-4'):
+    if root.name in ('AI-Chem-B4-B3','AI-Chem-B4-B3-1','AI-Chem-B4-B3-2','AI-Chem-B4-B3-3','AI-Chem-B4-B3-4','AI-Chem-B4-B3-5'):
         extra += RESIDUAL_LANES
-    if root.name in ('AI-Chem-B4-B3-1', 'AI-Chem-B4-B3-2','AI-Chem-B4-B3-3','AI-Chem-B4-B3-4'):
+    if root.name in ('AI-Chem-B4-B3-1', 'AI-Chem-B4-B3-2','AI-Chem-B4-B3-3','AI-Chem-B4-B3-4','AI-Chem-B4-B3-5'):
         extra += KEY_LANES
     folders.extend(root/lane for lane in extra)
     for folder in folders:
@@ -127,7 +127,7 @@ def preflight(root,ctx,out,offline):
             blockers.append(name)
     grant = None
     try:
-        check(root.name not in ('AI-Chem-B4-A','AI-Chem-B4-B1','AI-Chem-B4-B2','AI-Chem-B4-B3','AI-Chem-B4-B3-1','AI-Chem-B4-B3-2','AI-Chem-B4-B3-3','AI-Chem-B4-B3-4'),'APPROVAL_REQUIRED')
+        check(root.name not in ('AI-Chem-B4-A','AI-Chem-B4-B1','AI-Chem-B4-B2','AI-Chem-B4-B3','AI-Chem-B4-B3-1','AI-Chem-B4-B3-2','AI-Chem-B4-B3-3','AI-Chem-B4-B3-4','AI-Chem-B4-B3-5'),'APPROVAL_REQUIRED')
         grant = read_grant(root,ctx)
     except Stop as exc:
         blockers.append(str(exc))
@@ -317,7 +317,7 @@ def count_actions(root,args,out,ctx,offline,unchanged):
     plan = count_only.plan(ctx)
     if action=='CountOnlyPlan':
         out['count_plan'] = plan
-    if not WIN or root.name in ('AI-Chem-B4-A','AI-Chem-B4-B1','AI-Chem-B4-B2','AI-Chem-B4-B3','AI-Chem-B4-B3-1','AI-Chem-B4-B3-2','AI-Chem-B4-B3-3','AI-Chem-B4-B3-4'):
+    if not WIN or root.name in ('AI-Chem-B4-A','AI-Chem-B4-B1','AI-Chem-B4-B2','AI-Chem-B4-B3','AI-Chem-B4-B3-1','AI-Chem-B4-B3-2','AI-Chem-B4-B3-3','AI-Chem-B4-B3-4','AI-Chem-B4-B3-5'):
         check(not active and action not in ('CountOnlyReconcile','ExportCountReport'),
               'WINDOWS_REQUIRED')
         return

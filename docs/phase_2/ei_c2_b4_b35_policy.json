@@ -1,0 +1,74 @@
+{
+  "id": "EI-7.2-S2-G4-carry-capacity-v1",
+  "inherits": "aeb473a6aef8a37967cfd6dfb52ca453f40db4b79132950f6bb52343ef960efe",
+  "inherits_text": "2adbc595e2b340dffe1818d49079c68a3fb328a96a780e6b6ccd46754f62bf61",
+  "status": "PROPOSED",
+  "active": false,
+  "default": "STRICT",
+  "provider_bound": "UNVERIFIED",
+  "campaigns": 1,
+  "case": "G4",
+  "stage": "S2",
+  "matrix": "266dba99803e9621e8040a76ba95799cc7dc0f849e834ba906f1186bedb57b3e",
+  "configured_nusd": 500000000,
+  "approval_seconds": 900,
+  "minimum_send_seconds": 31,
+  "candidate_nusd": {
+    "campaign": 5000000000,
+    "stage": 500000000,
+    "daily": 500000000,
+    "request": 204800000,
+    "models": [
+      5000000,
+      45000000,
+      90000000,
+      360000000
+    ]
+  },
+  "risk_order": [
+    "provider_bound",
+    "cache",
+    "failure",
+    "extras",
+    "key_scope",
+    "key_delay",
+    "organization_limit",
+    "project_limit",
+    "finality",
+    "adjustment",
+    "hold_overrun",
+    "dual_exposure",
+    "not_displayed",
+    "estimate_error",
+    "external_delay"
+  ],
+  "decisions": 6,
+  "concurrent_unsettled": 1,
+  "automatic_retry": false,
+  "options": {
+    "A": {
+      "matrix": "db1d888608384a2f89f07b72bdb45e653da6225d86fd3adb42ca1d309ffa30b9",
+      "models": [
+        "gpt-6.1-terra",
+        "gpt-6.2-sol",
+        "gpt-6.3-astra"
+      ],
+      "max_http": 6,
+      "reserve_nusd": 281600000,
+      "paid_reevaluation": false
+    }
+  },
+  "history": "FULL_LUNA_CAPACITY",
+  "historical_unresolved": 1,
+  "release_nusd": 0,
+  "settlement": "SEPARATE_MANUAL_ONLY",
+  "authorization": "SEPARATE_ONCE_PER_INCIDENT",
+  "remaining": [
+    "OBSERVED_NET",
+    "NOT_DISPLAYED"
+  ],
+  "option": "A",
+  "internal": "MONTHLY_CAP_MINUS_SAME_MONTH_HOLD",
+  "expiry": "EARLIEST_EVIDENCE_OR_APPROVAL",
+  "exclusive_month": true
+}

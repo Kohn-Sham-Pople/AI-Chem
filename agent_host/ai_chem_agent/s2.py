@@ -6,7 +6,7 @@ from . import Stop, check
 from .generation_review import report
 from .profiles import MODELS, maximum
 from .smoke import Stage
-from .smoke_policy import (ENDPOINTS, S2_MATRIX, CARRY_ID, RESUME_ID, resume_matrix, RISK_LANES, RiskFixture, ManagedGrant, S2Grant, digest, generation_ceiling,
+from .smoke_policy import (ENDPOINTS, S2_MATRIX, CAPACITY_ID, CARRY_ID, RESUME_ID, resume_matrix, RISK_LANES, RiskFixture, ManagedGrant, S2Grant, digest, generation_ceiling,
                            generation_reserve, s2_plan, s2_terms, tariff)
 from .smoke_report import reconcile
 from .smoke_secret import S2Channel
@@ -82,7 +82,7 @@ def review(db):
     result = reconcile(db)
     pin,matrix = S2_MATRIX,s2_plan()
     models = MODELS
-    if h.plan and h.plan.get('policy_id') in (RESUME_ID,CARRY_ID):
+    if h.plan and h.plan.get('policy_id') in (RESUME_ID,CARRY_ID,CAPACITY_ID):
         models = tuple(h.plan['models'])
         pin,matrix = resume_matrix(models)
         check(not db.simulated and h.plan['campaign']=='managed-g4'
@@ -122,11 +122,13 @@ def review(db):
         if pin!=S2_MATRIX:
             result.update(historical_luna_evaluation='UNAVAILABLE',
                           selection='B' if models==MODELS else 'A')
-            if h.plan['policy_id']==CARRY_ID:
+            if h.plan['policy_id'] in (CARRY_ID,CAPACITY_ID):
                 from . import carry, risk
                 held = risk.ESTIMATE[0]
                 caps = carry.policy()['candidate_nusd']
-                check(models==MODELS[1:] and db.root.name!='live'
+                from .operations import CAPACITY_ROOT
+                live_capable = h.plan['policy_id']==CAPACITY_ID and db.root.parent.name==CAPACITY_ROOT
+                check(models==MODELS[1:] and (db.root.name!='live' or live_capable)
                       and h.plan['stage_limit']==caps['stage']-held,'CARRY_SCOPE')
                 t = result['totals']
                 result.update(previous_settled_nusd=0,previous_exposure_nusd=held,

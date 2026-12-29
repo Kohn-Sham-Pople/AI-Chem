@@ -10,7 +10,7 @@ from .bounds import Ceiling
 from .profiles import MODELS, PRICE_VERSION, PIN, Usage, INPUT, OUTPUT, maximum, prices, profile, validate
 from .transport import COUNT, HOST, PATH
 
-VERSION = 'ei-c2-b4-b34-1'
+VERSION = 'ei-c2-b4-b35-1'
 # SHA-256 of the four reviewed B2.1 rows, including canonical and wire digests.
 COUNT_MATRIX = '1cecb60b5750206436d936ea8f7aaeb2be35fb51226ccc118b4aa1f1cc8cdbb4'
 COUNT_URL = 'https://api.openai.com/v1/responses/input_tokens'
@@ -293,6 +293,7 @@ def estimate(limit=8192, output=1024, count_fee=None):
 S2_MATRIX = '266dba99803e9621e8040a76ba95799cc7dc0f849e834ba906f1186bedb57b3e'
 
 
+CAPACITY_ID = 'EI-7.2-S2-G4-carry-capacity-v1'
 CARRY_ID = 'EI-7.2-S2-G4-carry-v1'
 RESUME_ID = 'EI-7.2-S2-G4-reconciled-v1'
 
@@ -309,7 +310,8 @@ def _selection(models,plan):
 
 
 def authorized_plan(grant):
-    if type(grant) is ManagedGrant and grant.policy_id in (RESUME_ID,CARRY_ID):
+    if type(grant) is ManagedGrant and grant.policy_id in (RESUME_ID,CARRY_ID,CAPACITY_ID):
+        check(grant.policy_id!=CAPACITY_ID or grant.models==MODELS[1:],'RESUME_SCOPE')
         pin,rows = resume_matrix(grant.models)
         check(grant.plan_digest==pin,'RESUME_SCOPE')
         return rows
@@ -365,7 +367,7 @@ class S2Grant(Grant):
     stage_limit: int
 
     def check_release(self, context, now, simulated, rows):
-        resume = type(self) is ManagedGrant and self.policy_id in (RESUME_ID,CARRY_ID)
+        resume = type(self) is ManagedGrant and self.policy_id in (RESUME_ID,CARRY_ID,CAPACITY_ID)
         size = len(authorized_plan(self))//2
         check((resume or self.models==MODELS) and self.stages==('S2',) and self.operation=='GENERATION'
               and self.commit==context['commit'] and self.contract==contracts.PIN

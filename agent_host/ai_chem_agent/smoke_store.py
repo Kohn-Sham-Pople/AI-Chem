@@ -133,6 +133,17 @@ class History:
         checks = ((grant.total_limit,self.calls),
                   (grant.daily_limit,[r for r in self.calls if day(r['reserved_at'])==day(now)]),
                   (grant.model_limits[grant.models.index(model)],[r for r in self.calls if r['model']==model]))
+        from .smoke_policy import CAPACITY_ID
+        if type(grant) is ManagedGrant and grant.policy_id==CAPACITY_ID:
+            from .risk import ESTIMATE
+            i = grant.models.index(model)
+            pending = ESTIMATE[1+i:]
+            # Called before reservation and again with the current reservation popped.
+            check(len(self.calls)==2*i+(category!='count') and
+                  maximum==(0 if category=='count' else pending[0]) and
+                  all(cost<=min(cap,grant.request_limit) for cost,cap in zip(pending,grant.model_limits[i:]))
+                  and sum(map(exposure,self.calls))+sum(pending)<=min(
+                      grant.total_limit,grant.stage_limit,grant.daily_limit),'CAPACITY_BUDGET')
         if type(grant) is RiskFixture:
             carry = (grant.prior_nusd, grant.prior_daily_nusd if day(now)==grant.prior_day else 0,
                      grant.prior_models[grant.models.index(model)])

@@ -16,6 +16,9 @@ BASE = '45a7bde09ed963610c913ec351476ebc013f8eab'
 B1_BASE = '2511e7e0192e7531d2d88a5f1fcc96932ca9f85c'
 B2_BASE = 'b8d71080ed717a046945ae937042196c2c0cc01d'
 B3_BASE = '08285bf535c7a7b49deb7afcffdae7744b9d9920'
+B35_BASE = '486c795bcdb9b8d6a0c8df55bb872223542aedee'
+CARRY_LIVE = ('S2CarryReleaseReview','S2CarryIssue','S2CarryRun','S2CarryRevoke','S2CarrySettle')
+CARRY = ('S2CarryPreflight','S2CarryRefresh',*CARRY_LIVE)
 B34_BASE = 'b2055d9eab1b71883786bf8f4596d967c8a9d3b2'
 EVIDENCE = ('S2EvidenceCheck','S2EvidencePrepare','S2EvidenceTranscribe')
 B33_BASE = 'e3cad95a3280e687d61460f2d86e3493e6b18329'
@@ -37,7 +40,7 @@ ACTIONS = ('EnvironmentCheck','InitializePersistent','OfflineValidate','TokenCou
            'S2ResidualCheck','S2ResidualPreview','S2ResidualRecord','S2ResidualWithdraw',
            'S2AccountCheck','S2AccountPreview','S2AccountRecord','S2AccountWithdraw',
            'S2BoundaryCheck','S2Evidence',*MANAGED,
-           *EVIDENCE,'S2CSVReview',*RESUME,'S2History','S2Plan','S2Preflight','S2Rehearsal','S2Run','S2Reconcile','ExportS2Report')
+           *CARRY,*EVIDENCE,'S2CSVReview',*RESUME,'S2History','S2Plan','S2Preflight','S2Rehearsal','S2Run','S2Reconcile','ExportS2Report')
 CONTRACT = REPO/'src/ai_chem_input/early_integration/AI_Chem_Phase_2_Early_Integration_Contracts_v1.0.json'
 
 
@@ -61,7 +64,7 @@ def source(expected):
             or git('status','--porcelain','--untracked-files=all')):
         raise ValueError
     git('merge-base','--is-ancestor',BASE,head)
-    if git('show','-s','--format=%P',head)!=B34_BASE:
+    if git('show','-s','--format=%P',head)!=B35_BASE:
         raise ValueError
     version = git('--version')
     if not re.fullmatch(r'git version [\w.+-]+',version):
@@ -151,7 +154,7 @@ def windows_setup(args, root):
                 command.extend(['--host-pid',str(args.host_pid)])
             # Never hide a temporary ancestor when re-entering the venv.
             env_vars.update({k:os.environ[k] for k in ('TEMP','TMP') if k in os.environ})
-            if args.action in (*EVIDENCE,'S2CSVReview','S2Reconcile','ExportS2Report',*RESUME):
+            if args.action in (*CARRY,*EVIDENCE,'S2CSVReview','S2Reconcile','ExportS2Report',*RESUME):
                 env_vars.update({k:os.environ[k] for k in ('USERPROFILE','AICHEM_EXPORT_DIR',
                     'AICHEM_USAGE_CSV','AICHEM_COST_CSV','AICHEM_LOCAL_REVIEW') if k in os.environ})
             raise SystemExit(subprocess.call(command,cwd=REPO,env=env_vars,close_fds=True))
@@ -171,11 +174,11 @@ def main(args, out):
     action = args.action
     if action.startswith('S2') or action=='ExportS2Report':
         check(not args.model and not args.stage and args.expected
-              and args.lane==('live' if action in ('S2Run',*MANAGED,*RESUME) else 'offline'),'EXPLICIT_SCOPE')
-        if action in ('S2Run',*MANAGED,*RESUME):
+              and args.lane==('live' if action in ('S2Run',*MANAGED,*RESUME,*CARRY_LIVE) else 'offline'),'EXPLICIT_SCOPE')
+        if action in ('S2Run',*MANAGED,*RESUME,*CARRY_LIVE):
             check(WIN and args.host_pid,'WINDOWS_REQUIRED')
-            check(action in ('S2Revoke',*RESUME),'PRIOR_UNRESOLVED')
-    check(action not in (*RESUME,'S2AccountRecord','S2KeyRecord','S2ResidualRecord'),'POLICY_INACTIVE')
+            check(action in ('S2Revoke',*CARRY_LIVE),'PRIOR_UNRESOLVED')
+    check(action not in (*EVIDENCE,'S2CSVReview',*RESUME,'S2AccountRecord','S2KeyRecord','S2ResidualRecord'),'POLICY_INACTIVE')
     if action=='SmokeRun':
         check(args.expected and args.stage and args.model and args.lane=='live','EXPLICIT_SCOPE')
     if action in ('CountOnlyApprove','CountOnlyRun'):
@@ -192,7 +195,7 @@ def main(args, out):
     if WIN:
         from ai_chem_agent import persistence
         # Keep the old source, state, databases and all B3-A receipts untouched.
-        check(root.name=='AI-Chem-B4-B3-4', 'VERSIONED_ROOT')
+        check(root.name=='AI-Chem-B4-B3-5', 'VERSIONED_ROOT')
         persistence.native_locations(root, creating=create or test)
         states['WINDOWS_BOOTSTRAP']='FAIL'
     confined(root)
@@ -220,7 +223,7 @@ def main(args, out):
         out['prior_s1'] = prior_s1(old)
         check(source(head)==(head,git_version),'SOURCE_CHANGED')
         return
-    if action in ('S2Run',*MANAGED,*RESUME):
+    if action in ('S2Run',*MANAGED,*RESUME,*CARRY_LIVE):
         check(sys.stdin.isatty() and sys.stderr.isatty(),'CONSOLE')
     if exists or not test:
         if WIN:
@@ -241,10 +244,12 @@ def main(args, out):
             states['WINDOWS_BOOTSTRAP']='NOT_RUN'
         return
     check(out['zoneinfo'] and (not WIN or out['tzdata']), 'TIMEZONE')
-    if action in (*EVIDENCE,'S2CSVReview'):
-        from s2_actions import local_evidence
-        check(WIN and out['venv'] and args.lane=='offline','WINDOWS_REQUIRED')
-        local_evidence(root,args,out,lambda:source(head)==(head,git_version))
+    if action in CARRY:
+        from s2_actions import capacity_action
+        check(WIN and out['venv'] and args.host_pid,'WINDOWS_REQUIRED')
+        if action!='S2CarryPreflight':
+            check(sys.stdin.isatty() and sys.stderr.isatty(),'CONSOLE')
+        capacity_action(root,args,out,lambda:source(head)==(head,git_version))
         return
     local_checks(states)
     marker = root/'state'/'b2.id'
@@ -323,6 +328,8 @@ if __name__=='__main__':
         out['summary'] = ('오프라인 검증 통과.' if out.get('offline_validation')=='PASS'
                           else '사전 점검 또는 초기화 완료. 검증 결과를 확인하세요.')
         out['summary'] += ' 계산 제출은 차단 상태입니다.'
+        if args.action in CARRY:
+            out['summary'] = out['capacity']['next_action']
         if args.action in EVIDENCE:
             out['summary'] = out['evidence']['next_action']
         if args.action=='CountOnlyRun':
@@ -334,7 +341,7 @@ if __name__=='__main__':
         code = 130
     except Exception as exc:
         from ai_chem_agent import Stop
-        error = str(exc) if isinstance(exc,Stop) and re.fullmatch('[A-Z_]{1,48}',str(exc)) else 'CHECK_FAILED'
+        error = str(exc) if isinstance(exc,Stop) and re.fullmatch('[A-Z0-9_]{1,48}',str(exc)) else 'CHECK_FAILED'
         if isinstance(exc,sqlite3.OperationalError) and ('locked' in str(exc) or 'busy' in str(exc)):
             error = 'BUSY'
         if args.action.startswith('Persistence') or error.startswith(('PERSISTENCE','INSTALLATION')):

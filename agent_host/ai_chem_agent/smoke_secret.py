@@ -216,6 +216,9 @@ class S2Channel(WindowsChannel):
         left = min(seconds-(time.monotonic()-started),self.grant.expires-self.wall())
         if self.desk is not None:
             from .operations import MIN_SEND
+            if self.desk.capacity:
+                self.desk.book.guard()
+                self.confirm()
             self.desk.check_key(self._key)
             check(self.grant.expires-self.desk.now()>=MIN_SEND,'EXPIRED')
             check(not self.desk.exists('revoked'),'REVOKED')
