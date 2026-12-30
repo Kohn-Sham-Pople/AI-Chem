@@ -44,13 +44,16 @@ def revoke(anchor,identity,clock):
 
 
 class Book:
+    policy = p
+    requests = 8
+
     def __init__(self,root,binding,guard,clock):
         self.root,self.binding,self.guard,self.clock = root,binding,guard,clock
         self.prior = binding['prior']
         self.memory = binding['lane']=='memory'
         check(self.memory or (binding['lane']=='operator' and os.name=='nt' and
-              root.name==p.ROOT and self.prior['evidence']=='PROVIDER_USAGE'),'LANE')
-        self.anchor = root.parent/p.ANCHOR
+              root.name==self.policy.ROOT and self.prior['evidence']=='PROVIDER_USAGE'),'LANE')
+        self.anchor = root.parent/self.policy.ANCHOR
         self.used = self.anchor/'started'
         self.stopped = self.anchor/'revoked'
         self.prep = root/'preparation'
@@ -61,8 +64,8 @@ class Book:
     def check_install(self):
         check(self.identity==digest(self.binding) and
               persistence.identity(self.root,True)==self.binding['installation'] and
-              self.binding['policy']==p.PIN,'INSTALLATION_CHANGED')
-        p.check_files()
+              self.binding['policy']==self.policy.PIN,'INSTALLATION_CHANGED')
+        self.policy.check_files()
         self.guard()
 
     def vacant(self):
@@ -92,7 +95,7 @@ class Book:
     def refresh(self,obs):
         self.vacant()
         now = self.clock.now()
-        costs = p.budget(self.prior,obs,now)
+        costs = self.policy.budget(self.prior,obs,now)
         if not exists(self.prep):
             security.create_private(self.prep)
         seq,previous = 1,self.identity
@@ -117,7 +120,7 @@ class Book:
 
     def validate(self,row,now):
         check(row['release']==self.identity and now>=row['at'] and
-              row['costs']==p.budget(self.prior,row['obs'],now),'RELEASE_CHANGED')
+              row['costs']==self.policy.budget(self.prior,row['obs'],now),'RELEASE_CHANGED')
 
     def issue(self,confirm):
         self.vacant()
@@ -129,7 +132,7 @@ class Book:
         start = self.clock.now()
         self.validate(form,start)
         end = min(start+900,form['obs']['expires'],(day(start)+1)*86400-9*3600)
-        check(end-start>=8*31,'TIME_SHORT')
+        check(end-start>=self.requests*31,'TIME_SHORT')
         # The exclusive directory creation, even if followed by a power loss,
         # spends the sole cross-install opportunity. Never replace or resume it.
         security.create_private(self.anchor)
@@ -139,17 +142,17 @@ class Book:
         security.create_private(self.log)
         append(self.log/'claim',claim)
         choices = []
-        for name in p.required(form['obs']):
+        for name in self.policy.required(form['obs']):
             check(not exists(self.stopped) and confirm(name,digest([claim,choices])) is True,'DECLINED')
             at = self.clock.now()
-            check(start<=at<=end-8*31,'TIME_SHORT')
+            check(start<=at<=end-self.requests*31,'TIME_SHORT')
             choices.append([name,at])
         self.check_install()
         check(not exists(self.stopped) and form==self.latest()[1],'REVOKED_OR_CHANGED')
         grant = dict(claim=digest(claim),choices=choices)
         append(self.anchor/'grant',grant)
         append(self.log/'grant',grant)
-        return self.authority(True,8)
+        return self.authority(True,self.requests)
 
     def authority(self,current=False,remaining=0):
         self.check_install()
@@ -162,10 +165,10 @@ class Book:
               and form['kind']=='practice' and grant['claim']==digest(claim),'CLAIM_CHANGED')
         start,end = claim['start'],claim['end']
         check(end==min(start+900,form['obs']['expires'],(day(start)+1)*86400-9*3600)
-              and [x[0] for x in grant['choices']]==p.required(form['obs']),'DECISION')
+              and [x[0] for x in grant['choices']]==self.policy.required(form['obs']),'DECISION')
         last = start
         for _,at in grant['choices']:
-            check(integer(at,last,end-8*31),'DECISION_TIME')
+            check(integer(at,last,end-self.requests*31),'DECISION_TIME')
             last = at
         now = self.clock.now() if current else last
         self.validate(form,now)
@@ -175,7 +178,7 @@ class Book:
         return dict(id=digest(grant),end=end,issued=last)
 
     def consume(self):
-        auth = self.authority(True,8)
+        auth = self.authority(True,self.requests)
         check(not exists(self.used),'ALREADY_USED')
         # Even cancellation at the final console must not permit a second attempt.
         append(self.used,auth)

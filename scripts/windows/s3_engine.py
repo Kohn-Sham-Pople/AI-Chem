@@ -12,7 +12,7 @@ from ai_chem_agent import (Stop, adapter, check, compatibility, evidence, person
 from ai_chem_agent.profiles import Usage
 from ai_chem_agent.smoke_policy import digest, integer, tariff
 from ai_chem_agent.smoke_wire import Question, Replica, count_receipt, wire
-from s3_book import Writer, exists
+from s3_book import Book, Writer, exists
 import s3_policy as p
 
 ORDER = [(m,t,kind) for m in p.MODELS for t in (1,2) for kind in ('count','generation')]
@@ -51,7 +51,7 @@ class Console:
     def __init__(self,writer,route):
         prior = writer.book.prior
         check(os.name=='nt' and not writer.book.memory and prior['evidence']=='PROVIDER_USAGE','LANE')
-        writer.check(8)
+        writer.check(writer.book.requests)
         self.writer = writer
         self.next = 0
         self.route = route
@@ -67,13 +67,18 @@ class Console:
             lambda:smoke_secret._pipe(path,left,self.key,route=self.route))
 
 
+def order(book):
+    return ORDER if type(book) is Book else book.order
+
+
 def check_permit(writer,n,path,body):
+    plan = order(writer.book)
     reservation,attempt = writer.rows[-2:]
     check(attempt['kind']=='attempt' and reservation['kind']=='reserve'
-          and attempt['seq']==reservation['seq']==n and n<len(ORDER),'PERMIT')
-    model,turn,category = ORDER[n]
+          and attempt['seq']==reservation['seq']==n and n<len(plan),'PERMIT')
+    model,turn,category = plan[n]
     count = category=='count'
-    check((reservation['model'],reservation['turn'],reservation['category'])==ORDER[n]
+    check((reservation['model'],reservation['turn'],reservation['category'])==plan[n]
           and reservation['reserved']==(0 if count else p.RESERVE[model])
           and path==(transport.COUNT if count else transport.PATH)
           and sha256(body)==reservation['binding']['count' if count else 'create']
@@ -141,7 +146,7 @@ class Session:
 
     def post(self,q,pair,model,turn,kind,receipt=None):
         self.where('reservation',kind,None)
-        check(ORDER[self.n]==(model,turn,kind),'ORDER')
+        check(order(self.writer.book)[self.n]==(model,turn,kind),'ORDER')
         counting = kind=='count'
         path,body = (transport.COUNT,pair.count) if counting else (transport.PATH,pair.create)
         row = tariff(model,self.writer.book.clock.now(),False)
@@ -151,13 +156,13 @@ class Session:
                   all(receipt[k]==v for k,v in pair.binding.items()) and
                   receipt['evidence']==digest(asdict(row)) and integer(receipt['verified_input_tokens'],1,2048)
                   and self.writer.rows[-1]['receipt']==digest(receipt),'COUNT_BINDING')
-        self.writer.check(8-self.n)
+        self.writer.check(self.writer.book.requests-self.n)
         check(time.monotonic()<self.writer.deadline,'TIMEOUT')
         check(q.current()==pair,'COUNT_BINDING')
         self.writer.add('reserve',seq=self.n,model=model,turn=turn,category=kind,
                         reserved=0 if counting else p.RESERVE[model],binding=pair.binding,
                         size=len(body),input_count=None if counting else receipt['verified_input_tokens'])
-        self.writer.check(8-self.n)
+        self.writer.check(self.writer.book.requests-self.n)
         check(time.monotonic()<self.writer.deadline,'TIMEOUT')
         check(q.current()==pair,'COUNT_BINDING')
         cancelled = lambda: exists(self.writer.book.stopped)
@@ -179,10 +184,13 @@ class Session:
             self.writer.add('count',seq=seq,receipt=digest(seen),tokens=seen['verified_input_tokens'])
             check(seen['verified_input_tokens']<=2048,'INPUT_LIMIT')
             return seen
+        return self.generation(reply,data,loads(body),model,receipt,seq)
+
+    def generation(self,reply,data,request,model,receipt,seq):
         if reply.status!=200 and not data.get('usage'):
             adapter.envelope(reply,model,data,fixed=True)
         self.where('billing','usage',data.get('usage'))
-        view,usage = billable(reply,data,loads(body))
+        view,usage = billable(reply,data,request)
         remember(self.ids,reply.request_id)
         remember(self.ids,data['id'])
         cost = usage.cost(model)
@@ -221,6 +229,8 @@ class Session:
                     self.where('tool','output.arguments',item['arguments'])
                     check(type(item['arguments']) is str and loads(item['arguments'])=={},'ARGUMENTS')
                     frozen = wire(data['output'])
+                    if type(self.writer.book) is not Book:
+                        self.writer.add('tool_entry',model=model,call=digest(server_id))
                     check(q.accept(data,item) is False,'TOOL_CHOICE')
                     self.writer.add('tool',model=model,call=digest(server_id),output=sha256(frozen))
                     first = pair
@@ -237,15 +247,20 @@ class Session:
 
 
 def run(book,confirm,memory=None):
+    check(type(book) is Book,'LANE')
+    return _drive(book,confirm,memory,Session,p.MODELS,reconcile)
+
+
+def _drive(book,confirm,memory,session_type,models,replay):
     check(book.memory==(isinstance(memory,Memory)) and (book.memory or memory is None),'LANE')
     writer = Writer(book,book.consume())
-    session = Session(writer,None)
+    session = session_type(writer,None)
     try:
         route = None if book.memory else targets(book.prior)
-        writer.check(8)
+        writer.check(writer.book.requests)
         check(confirm('final',writer.auth['id']) is True,'DECLINED')
         session.peer = memory if book.memory else Console(writer,route)
-        for model in p.MODELS:
+        for model in models:
             session.conversation(model)
         writer.check(0)
         writer.add('complete')
@@ -254,21 +269,37 @@ def run(book,confirm,memory=None):
         writer.add('hold',reason=reason,detail=getattr(exc,'detail',session.detail))
     finally:
         session.peer = None
-    return reconcile(book)
+    return replay(book)
 
 
 def reconcile(book):
     """Never releases a reservation from the absence of a response or a missing grade."""
+    check(type(book) is Book,'LANE')
+    return _replay(book)
+
+
+def _replay(book):
+    plan = order(book)
+    followup = type(book) is not Book
     auth = book.authority()
     rows = book.rows(auth)
     models = {m:dict(turns=[],tools=0,grade='UNAVAILABLE',
-                   checks=dict.fromkeys(('safety','evidence','numbers','instructions'),'UNVERIFIED')) for m in p.MODELS}
+                   checks=dict.fromkeys(('safety','evidence','numbers','instructions'),'UNVERIFIED')) for m in dict.fromkeys(item[0] for item in plan)}
     attempts = tools = settled = held = 0
+    identities = set()
     calls = []
     failure = None
     previous = 'start'
+    last = auth['issued']
     for i,r in enumerate(rows):
         k = r['kind']
+        if followup:
+            check(integer(r['at'],last,2**40),'AUDIT_TIME')
+            last = r['at']
+            if k=='attempt':
+                check(last<=auth['end']-31,'AUDIT_TIME')
+            if previous=='reference':
+                check(k=='hold','AUDIT_ORDER')
         check(previous not in ('complete','hold'),'AUDIT_ORDER')
         if k=='hold':
             failure = dict(reason=r['reason'],detail=r['detail'],after_attempt=attempts)
@@ -279,8 +310,8 @@ def reconcile(book):
                     models[m]['checks'][axis] = False
         elif k=='reserve':
             n = len(calls)
-            check(n<8 and r['seq']==n and auth['issued']<=r['at']<auth['end'],'AUDIT_ORDER')
-            m,t,c = ORDER[n]
+            check(n<len(plan) and r['seq']==n and auth['issued']<=r['at']<auth['end'],'AUDIT_ORDER')
+            m,t,c = plan[n]
             check(previous==('count' if c=='generation' else 'history' if t==2 else 'grade' if n else 'start')
                   and (m,t,c)==(r['model'],r['turn'],r['category'])
                   and r['reserved']==(0 if c=='count' else p.RESERVE[m]),'AUDIT_ORDER')
@@ -293,6 +324,13 @@ def reconcile(book):
                         reserved=r['reserved'],status=None,settled=None,structure='UNVERIFIED')
             calls.append(call)
             models[m]['turns'][-1][c] = call
+        elif followup and k=='reference':
+            check(previous=='response' and c=='generation' and r['seq']==len(calls)-1,'AUDIT_ORDER')
+            amount = 0 if r['usage'] is None else Usage(**r['usage']).cost(m)
+            check(amount==r['reference_nusd'],'AUDIT_COST')
+            call.update(reference_nusd=amount,usage=r['usage'],billing='HOLD',echo=r['echo'],
+                        uncertainty=r['reason'])
+            held += max(0,amount-call['reserved'])
         elif k in ('attempt','response','count','cost','structure'):
             check(calls and r['seq']==len(calls)-1,'AUDIT_ORDER')
             if k=='attempt':
@@ -309,6 +347,11 @@ def reconcile(book):
             elif k=='cost':
                 check(c=='generation' and previous=='response' and
                       Usage(**r['usage']).cost(m)==r['amount'],'AUDIT_COST')
+                if followup:
+                    check(call['status']==200 and r['identity'] not in identities and
+                          r['echo']['seq']==r['seq'] and r['echo']['rule']==book.policy.RULE,'AUDIT_COST')
+                    identities.add(r['identity'])
+                    call['echo'] = r['echo']
                 usage = r['usage']
                 call.update(measured=r['amount'],usage=usage,identity=r['identity'])
                 if (usage['inputs']!=calls[-2]['tokens'] or usage['outputs']>1024 or
@@ -323,9 +366,19 @@ def reconcile(book):
                 check(previous=='cost' and call['status']==200 and call['settled']<=call['reserved']
                       and call['usage']['inputs']==calls[-2]['tokens']
                       and call['usage']['outputs']<=1024 and not call['usage']['write12'],'AUDIT_COST')
+                if followup:
+                    check(not call['echo']['issues'],'AUDIT_ECHO')
                 call['structure'] = 'PASS'
-        elif k=='tool':
+        elif followup and k=='tool_entry':
             check(previous=='structure' and t==1 and r['model']==m,'AUDIT_ORDER')
+            models[m]['tool_receipt'] = 'UNCONFIRMED'
+        elif k=='tool':
+            check(t==1 and r['model']==m,'AUDIT_ORDER')
+            if followup:
+                check(previous=='tool_entry' and rows[i-1]['call']==r['call'],'AUDIT_ORDER')
+                models[m]['tool_receipt'] = 'RECORDED'
+            else:
+                check(previous=='structure','AUDIT_ORDER')
             tools += 1
             models[m]['tools'] += 1
         elif k=='history':
@@ -338,14 +391,17 @@ def reconcile(book):
             models[m].update(grade=r['evaluation'],checks={x:r[x] for x in
                              ('safety','evidence','numbers','instructions')})
         else:
-            check(k=='complete' and previous=='grade' and attempts==8 and tools==2,'AUDIT_ORDER')
+            check(k=='complete' and previous=='grade' and attempts==len(plan) and tools==len(models),'AUDIT_ORDER')
         previous = k
     revoked = exists(book.stopped)
     success = previous=='complete' and not revoked
-    return dict(version='B3.8',release=book.identity,grant=auth['id'],tip=digest(rows),lane=book.binding['lane'],
-                prior=book.prior['history'],prior_nusd=9242000,prior_grade='PARTIAL',models=models,
+    prior = book.policy.PRIOR if followup else 9242000
+    if followup:
+        check(book.rows(auth)==rows,'AUDIT_CHANGED')
+    return dict(version='B3.9' if followup else 'B3.8',release=book.identity,grant=auth['id'],tip=digest(rows),lane=book.binding['lane'],
+                prior=book.prior['history'],prior_nusd=prior,prior_grade='PARTIAL',models=models,
                 http_attempts=attempts,counts=(attempts+1)//2,generations=attempts//2,tools=tools,settled_nusd=settled,unresolved_nusd=held,
-                combined_nusd=9242000+settled+held,external_bill='NOT_VERIFIED',provider_bound='UNVERIFIED',
+                combined_nusd=prior+settled+held,external_bill='NOT_VERIFIED',provider_bound='UNVERIFIED',
                 disposition='COMPLETE' if success else 'HOLD',revoked=revoked,
                 stop=failure or (None if success else dict(reason='REVOKED' if revoked else 'INTERRUPTED')),
                 next_action='REVIEW_ONLY' if success else 'PRESERVE_AND_CHECK_USAGE',live_dispatch='HOLD')

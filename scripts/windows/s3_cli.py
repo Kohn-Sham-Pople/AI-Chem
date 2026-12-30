@@ -168,7 +168,6 @@ def operator(book,action):
 
 def execute(action,head,tree):
     import agent
-    import s2_actions
     from ai_chem_agent.readiness import zone_ready
     check(os.name=='nt' and all(re.fullmatch('[0-9a-f]{40}',x) for x in (head,tree))
           and action in (*OFFLINE,*p.ACTIONS),'WINDOWS_REQUIRED')
@@ -191,8 +190,8 @@ def execute(action,head,tree):
     if not exists(root):
         check(action=='ArchiveCheck','OFFLINE_REQUIRED')
         security.create_private(root)
-    installation = persistence.identity(root,True)
     if action=='S3Revoke':
+        persistence.identity(root,True)
         # No expensive historical replay, account validity or unexpired grant needed to stop.
         anchor = root.parent/p.ANCHOR
         security.verify(anchor,directory=True,root=True)
@@ -201,6 +200,17 @@ def execute(action,head,tree):
         revoke(anchor,claim['release'],Clock())
         print('철회됨 · 기존 요청 보존 · 재전송 금지')
         return
+    binding,guard,ready = archive_binding(root,head,tree,previous,hot,sources)
+    if action in OFFLINE:
+        offline(root,binding,action,guard)
+        return
+    operator(Book(root,binding,ready,Clock()),action)
+
+
+def archive_binding(root,head,tree,previous,hot,sources):
+    """Reconstruct the B3.8 context without issuing, exporting or running."""
+    import s2_actions
+    installation = persistence.identity(root,True)
     policy = p.policy()
     start = old.snapshot(previous)
     report37,book36 = old.replay_inputs(previous,sources)
@@ -219,15 +229,12 @@ def execute(action,head,tree):
         check(sources() and old.snapshot(previous)==start and dict(history(),tracking=tracking)==prior and csv_pins()==pins
               and s2_actions.operator()==binding['operator'],'ARCHIVE_CHANGED')
     guard()
-    if action in OFFLINE:
-        offline(root,binding,action,guard)
-        return
     def ready():
         guard()
         verify_file(root/'verified-archive.json',dict(release=digest(binding),prior=digest(prior),policy=p.PIN))
         verify_file(root/'offline.json',dict(scope='MEMORY_ONLY',http=8,tools=2,settled_nusd=53760000,
                     real_calls=0,live_dispatch='HOLD',operational_budget=0,release=digest(binding)))
-    operator(Book(root,binding,ready,Clock()),action)
+    return binding,guard,ready
 
 
 if __name__=='__main__':

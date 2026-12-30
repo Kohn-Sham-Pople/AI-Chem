@@ -136,7 +136,7 @@ def observation(at,values,org,project,balance):
                 funds=capacity.limit(balance))
 
 
-def budget(prior,obs,now):
+def window(obs,now):
     at,end = obs['at'],obs['expires']
     check(at<=now<end==at+3600 and day(at)==day(now),'OBSERVATION_EXPIRED')
     check(obs['facts']==dict.fromkeys(FACTS,'YES'),'ACCOUNT_CHANGED')
@@ -151,6 +151,12 @@ def budget(prior,obs,now):
                     configured_nusd=key.CAP,observed_nusd=net,remaining_nusd=net,
                     basis='NOT_DISPLAYED' if net is None else 'REMAINING')
     check(digest(expected)==digest(funds),'KEY_HARD_LIMIT')
+    return start,net
+
+
+def budget(prior,obs,now):
+    start,net = window(obs,now)
+    at = obs['at']
     rows = prior['history']
     check(len(rows)==4 and max(r['sent'] for r in rows)<=at,'HISTORY_TIME')
     # Charge even a prior ambiguous rollover to this month if any timezone can place it here.
