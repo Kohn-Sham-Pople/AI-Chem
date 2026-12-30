@@ -637,7 +637,14 @@ def capacity_book(root,args,unchanged,*,prior=None):
     check(WIN and (successor or root.name==operations.CAPACITY_ROOT),'WINDOWS_REQUIRED')
     archive = root.with_name(operations.CAPACITY_ROOT)
     ctx = scope(args.expected)
-    tree = release_tree(args.expected)
+    if args.action=='S2CampaignReview':
+        # Historical, read-only composition only. No B3.7 operational release.
+        check(successor and args.expected=='43c19534d6aafbcfe3d62c6b5b04c578daa3777e'
+              and ctx['code']=='51d2581bccd6e38619902f9945938dee60a6bac4301605cb4ba6a7e24a83b76b',
+              'PRIOR_CODE')
+        tree = 'cc887acccdedc331fc22dd40982fc3ebe4af8253'
+    else:
+        tree = release_tree(args.expected)
     lanes = ('offline','live','s2-offline',*risk.RISK_LANES,*boundary_check.LANES)
     old = root.with_name(operations.CARRY_ROOT)
     def snapshot_inputs():
