@@ -70,6 +70,10 @@ def snapshot(old):
 
 
 def replay(old,unchanged):
+    return replay_inputs(old,unchanged)[0]
+
+
+def replay_inputs(old,unchanged):
     import s2_actions
     args = SimpleNamespace(expected=review.BASE,action='S2CampaignReview')
     prior = s2_actions.history(old)
@@ -86,7 +90,7 @@ def replay(old,unchanged):
     expected = risk.assessment(immutable['plan'])
     expected.update(scope='B4_A_FIXTURES_ONLY',examples={k:risk.summary(read(k)) for k in risk.RISK_LANES})
     immutable['risk'] = expected
-    return review.campaign(book,immutable,sorted((old/'reports'/'b2').glob('s2-*.json')))
+    return review.campaign(book,immutable,sorted((old/'reports'/'b2').glob('s2-*.json'))),book
 
 
 def publish(path,value,stable):

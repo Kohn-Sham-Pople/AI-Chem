@@ -1,0 +1,67 @@
+# Windows PowerShell 5.1. Two isolated read-only replays against the retained release.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{40}$')][string]$ExpectedCommit,
+    [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{40}$')][string]$ExpectedTree
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$stage = 'Source'
+$watch = [Diagnostics.Stopwatch]::StartNew()
+$reason = 'LOCAL_CHECK'
+trap {
+    Write-Host "stage=$stage reason=$reason HOLD next=verify_retained_files_and_rerun_same_block"
+    exit 4
+}
+if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) { $reason = 'PS51'; throw $reason }
+$source = Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-B3-8-src'
+$old = Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-B3-6'
+$parent = '2993f74bc381820dbd2016b7f510c8bed6022202'
+$archive = Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-B3-6-src'
+$prior = git --no-optional-locks -C $archive rev-parse HEAD
+if ($LASTEXITCODE -or $prior -cne '43c19534d6aafbcfe3d62c6b5b04c578daa3777e') { $reason = 'ARCHIVE_COMMIT'; throw $reason }
+if ($PSScriptRoot -ne (Join-Path $source 'scripts\windows')) { $reason = 'SOURCE_LOCATION'; throw $reason }
+$tip = git --no-optional-locks -C $source show -s '--format=%H %P %T' HEAD
+if ($LASTEXITCODE -or $tip -cne "$ExpectedCommit $parent $ExpectedTree") { $reason = 'COMMIT'; throw $reason }
+$dirty = git --no-optional-locks -C $source status --porcelain --untracked-files=all
+if ($LASTEXITCODE -or $dirty) { $reason = 'DIRTY'; throw $reason }
+$stage = 'B36Interpreter'
+$exe = Join-Path $old 'venv\Scripts\python.exe'
+$cfg = Join-Path $old 'venv\pyvenv.cfg'
+$sha = [Security.Cryptography.SHA256]::Create()
+try {
+    [byte[]]$bytes = [IO.File]::ReadAllBytes($exe) + [IO.File]::ReadAllBytes($cfg)
+    $pin = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','').ToLowerInvariant()
+} finally { $sha.Dispose() }
+if ($pin -cne [IO.File]::ReadAllText((Join-Path $old 'venv.sha256'))) { $reason = 'VENV_CHANGED'; throw $reason }
+$entry = Join-Path $PSScriptRoot 's3_cli.py'
+foreach ($stage in @('ArchiveCheck','MemoryAcceptance')) {
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = $exe
+    $start.WorkingDirectory = $source
+    $start.Arguments = '-I -S -B -X utf8 "' + $entry + '" ' + $stage + ' ' + $ExpectedCommit + ' ' + $ExpectedTree
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $start.EnvironmentVariables.Clear()
+    foreach ($key in @('SystemRoot','PATH','LOCALAPPDATA','USERPROFILE','TEMP','TMP','AICHEM_EXPORT_DIR','AICHEM_USAGE_CSV','AICHEM_COST_CSV','AICHEM_LOCAL_REVIEW')) {
+        $v = [Environment]::GetEnvironmentVariable($key)
+        if ($v) { $start.EnvironmentVariables[$key] = $v }
+    }
+    Write-Host "stage=$stage elapsed=$([int]$watch.Elapsed.TotalSeconds)s"
+    $proc = [Diagnostics.Process]::Start($start)
+    try {
+        $stdout = $proc.StandardOutput.ReadToEndAsync()
+        $stderr = $proc.StandardError.ReadToEndAsync()
+        while (!$proc.WaitForExit(15000)) {
+            Write-Host "stage=$stage elapsed=$([int]$watch.Elapsed.TotalSeconds)s"
+        }
+        $message = $stdout.Result.Trim()
+        if ($proc.ExitCode -ne 0 -or $stderr.Result) {
+            if ($message -cmatch '^[A-Za-z0-9_]{1,64}$') { $reason = $message }
+            throw $reason
+        }
+        if ($message) { Write-Host $message }
+    } finally { $proc.Dispose() }
+}
