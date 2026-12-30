@@ -22,7 +22,8 @@ from ai_chem_agent.smoke_policy import digest, scope
 from ai_chem_agent.smoke_store import Journal
 import campaign_review as review
 
-ROOT = 'AI-Chem-B4-B3-7'
+ROOT = 'AI-Chem-B4-B3-7-hotfix'
+PARENT = '14dc0ef9150c5387724bea2b7cf4769fdb008423'
 REPORT = 's2-campaign-b37.json'
 
 
@@ -95,7 +96,11 @@ def publish(path,value,stable):
     if not os.path.lexists(path):
         from tempfile import TemporaryDirectory
         with TemporaryDirectory(dir=path.parent) as temp:
-            stage = Path(temp)/'new'
+            # Windows temp ACLs can include OWNER RIGHTS. Keep the strict writer
+            # inside its own protected directory on the destination volume.
+            private = Path(temp)/'private'
+            security.create_private(private)
+            stage = private/'new'
             security.write_new(stage,raw)
             stable()
             try:
@@ -148,7 +153,7 @@ def execute(action,head,tree):
     previous = old.with_name(old.name+'-src')
     check(REPO==root.with_name(ROOT+'-src'),'SOURCE_LOCATION')
     def unchanged():
-        source(REPO,head,review.BASE,tree)
+        source(REPO,head,PARENT,tree)
         source(previous,review.BASE,ops.B36_PARENT,review.TREE)
         return True
     unchanged()

@@ -321,3 +321,82 @@ def test_ledger_one_nusd_even_with_matching_difference(sample,monkeypatch):
     monkeypatch.setattr(book.db,'read',lambda:view)
     with pytest.raises(Stop,match='CHARGE_CHANGED'):
         cr.historical_run(book)
+
+
+@pytest.mark.parametrize('name',['review.json',offline.REPORT,'offline-receipt.json'])
+def test_owner_rights_on_outer_temp_only(tmp_path,monkeypatch,name):
+    """Model the Windows 3.12.8 parent ACE without changing the host ACL."""
+    import tempfile
+    original = security.verify
+    create = security.create_private
+    private_dirs,verified = set(),[]
+    def protected(path):
+        create(path)
+        private_dirs.add(path)
+    def verify(path,directory=False,root=False):
+        original(path,directory=directory,root=root)
+        verified.append(path)
+        if directory and path.parent==tmp_path and path not in private_dirs:
+            security.check_acl('owner','owner',[(0,3,security.FULL,'owner'),
+                               (0,3,security.FULL,'S-1-3-4')],True,True,False)
+    monkeypatch.setattr(security,'create_private',protected)
+    monkeypatch.setattr(security,'verify',verify)
+    with tempfile.TemporaryDirectory(dir=tmp_path) as folder:
+        with pytest.raises(Stop,match='^ACL_TRUST$'):
+            security.write_new(Path(folder)/'new',b'old')
+    dest = tmp_path/name
+    def stable():
+        stage, = private_dirs
+        assert stage.parent.parent==tmp_path and not dest.exists()
+        assert (stage/'new').read_bytes()==canonical(dict(ok=True))
+    offline.publish(dest,dict(ok=True),stable)
+    assert verified[-1]==dest
+    original_id = dest.stat().st_ino
+    offline.publish(dest,dict(ok=True),lambda:pytest.fail('duplicate staging'))
+    assert dest.stat().st_ino==original_id and list(tmp_path.iterdir())==[dest]
+
+
+@pytest.mark.parametrize('fault',['write','stable','rename','race'])
+def test_windows_no_replace_and_cleanup(tmp_path,monkeypatch,fault):
+    import os
+    from types import SimpleNamespace
+    dest = tmp_path/offline.REPORT
+    def rename(stage,path):
+        assert path==dest and stage.read_bytes()==canonical({})
+        if fault=='race':
+            security.write_new(path,b'other')
+            raise FileExistsError
+        raise PermissionError
+    monkeypatch.setattr(offline,'os',SimpleNamespace(name='nt',path=os.path,rename=rename))
+    if fault=='write':
+        def partial(stage,raw):
+            stage.write_bytes(b'partial')
+            raise PermissionError
+        monkeypatch.setattr(security,'write_new',partial)
+    def stable():
+        assert not dest.exists()
+        if fault=='stable':
+            raise Stop('ARCHIVE_CHANGED')
+    if fault in ('stable','race'):
+        with pytest.raises(Stop,match='ARCHIVE_CHANGED' if fault=='stable' else 'EXPORT_CONFLICT'):
+            offline.publish(dest,{},stable)
+    else:
+        with pytest.raises(PermissionError):
+            offline.publish(dest,{},stable)
+    if fault=='race':
+        assert list(tmp_path.iterdir())==[dest] and dest.read_bytes()==b'other'
+    else:
+        assert not list(tmp_path.iterdir())
+
+
+def test_hotfix_preserves_partial_installation(tmp_path):
+    old = tmp_path/'AI-Chem-B4-B3-7'
+    root = tmp_path/offline.ROOT
+    security.create_private(old)
+    security.write_new(old/'review.json',b'previous')
+    security.create_private(root)
+    offline.acceptance(root,'S2CampaignReview',dict(commit='1'*40),lambda:None)
+    assert (old/'review.json').read_bytes()==b'previous'
+    assert (root/'review.json').read_bytes()!=b'previous'
+    ps = Path(offline.__file__).with_name('Invoke-B4B37Offline.ps1').read_text('ascii')
+    assert offline.PARENT in ps and offline.ROOT+'-src' in ps

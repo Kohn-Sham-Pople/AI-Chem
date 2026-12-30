@@ -14,9 +14,12 @@ trap {
     exit 4
 }
 if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) { $reason = 'PS51'; throw $reason }
-$source = Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-B3-7-src'
+$source = Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-B3-7-hotfix-src'
 $old = Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-B3-6'
-$parent = '43c19534d6aafbcfe3d62c6b5b04c578daa3777e'
+$parent = '14dc0ef9150c5387724bea2b7cf4769fdb008423'
+$archive = Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-B3-6-src'
+$prior = git --no-optional-locks -C $archive rev-parse HEAD
+if ($LASTEXITCODE -or $prior -cne '43c19534d6aafbcfe3d62c6b5b04c578daa3777e') { $reason = 'ARCHIVE_COMMIT'; throw $reason }
 if ($PSScriptRoot -ne (Join-Path $source 'scripts\windows')) { $reason = 'SOURCE_LOCATION'; throw $reason }
 $tip = git --no-optional-locks -C $source show -s '--format=%H %P %T' HEAD
 if ($LASTEXITCODE -or $tip -cne "$ExpectedCommit $parent $ExpectedTree") { $reason = 'COMMIT'; throw $reason }
