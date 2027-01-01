@@ -1,0 +1,41 @@
+{
+  "id": "EI-S3-SOL-B3.13-v1",
+  "parent": "ae7556a27545e16e9c34273023c975896ebc9f37",
+  "parent_tree": "c754e8259e57d36b28cc6a0cc1ac45f9ec907d9e",
+  "parent_policy": "5ab9676efd718c75c960d6d5b78e40e6b1c9fbf72fb13ebf11fbfd78d290a3b9",
+  "parent_text": "0c6ddd2dabfbef1b07d2324e3ae8e203392493bcbfcd2a58bf95c1d31023ea2e",
+  "original_rule": "U2-SOL-3",
+  "rule": "U2-SOL-4",
+  "request": {
+    "first": {
+      "create": "bb71023beb47557ca58638f3cea310639dc067564fa882b62bfcb96718872544",
+      "count": "5cac4f54474c0fc9a85beb729e5ddb95072c03a58abdb9ff7111d0db854614af",
+      "common": "334b378f324d17d57613bac76f6742bd39eca9f99d7aa7302446e30cc5918cd9"
+    },
+    "count_bytes": 3012,
+    "create_bytes": 3152,
+    "reserve_each": 20480000,
+    "tariff": "b0d026611115c47c19059ed958d2318cf718300a0812e2641daa738491482e39"
+  },
+  "model": "gpt-6.2-sol",
+  "seq": 1,
+  "equivalent": [
+    "defer_loading=false",
+    "allowed_callers=[direct]",
+    "tools[0].output_schema=null if unrequested"
+  ],
+  "scope": "OFFLINE_ONLY",
+  "default": "STRICT",
+  "active": false,
+  "retry": false,
+  "prior_settled_nusd": 6682000,
+  "prior_unresolved_nusd": 104960000,
+  "new_unresolved_nusd": 20480000,
+  "reference_only_nusd": 1272000,
+  "provider_bound": "UNVERIFIED",
+  "operational_budget": 0,
+  "authorization": false,
+  "ranking": "HOLD",
+  "s4": "HOLD",
+  "live_dispatch": "HOLD"
+}
