@@ -53,7 +53,7 @@ def observe(clock):
 def preflight(book):
     book.check_install()
     now = book.clock.now()
-    projection = p.old.projection(book.prior,now)
+    projection = p.projection(book.prior,now)
     state = dict(history='VERIFIED',week=book.prior['weekly'],technical='OFFLINE_VERIFIED',
                  authority='OWNER_DECISION_REQUIRED',adoption='PENDING',permission='NONE',
                  calendar=projection.get('reason','OPEN'),account='UNREVIEWED',balance='UNKNOWN',
@@ -108,7 +108,7 @@ def dispatch(book,action):
         return engine.run(book)
     book.vacant()
     if action=='Refresh':
-        projection = p.old.projection(book.prior,book.clock.now())
+        projection = p.projection(book.prior,book.clock.now())
         check(projection['status']=='ACCOUNT_REVIEW_REQUIRED',projection.get('reason','WINDOW'))
         return book.refresh(observe(book.clock))
     _,row = book.latest()
@@ -160,7 +160,7 @@ def execute(action,head,tree,audit_pin):
     root = local/p.ROOT
     check(REPO==local/(p.ROOT+'-src'),'SOURCE_LOCATION')
     agent.confined(root)
-    campaign_offline.source(REPO,head,p.PARENT,tree)
+    campaign_offline.source(REPO,head,p.SOURCE_PARENT,tree)
     p.check_files()
     if action=='Revoke':
         # Emergency revocation does not require a still-valid account observation.
@@ -173,7 +173,7 @@ def execute(action,head,tree,audit_pin):
     p.policy()
     def stable():
         unchanged()
-        campaign_offline.source(REPO,head,p.PARENT,tree)
+        campaign_offline.source(REPO,head,p.SOURCE_PARENT,tree)
         campaign_offline.source(archive.parent.REPO,p.PARENT,p.old.PARENT,p.TREE)
         check(owner==s2_actions.operator(),'OPERATOR_CHANGED')
         p.check_files()

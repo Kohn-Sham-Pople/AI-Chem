@@ -1,4 +1,6 @@
-# B3.12 · 단일 Sol U2 표본에 한한 개인 프로젝트 부속 개정안
+당일 자료는 잠정 집계다. Astra 응답 이후 현재까지 전용 키 활동과 조정 내역을 확인한 경우에만 심사한다. 미결 금액과 기존 약정은 전액 유지한다.
+
+# B3.12a · 단일 Sol U2 표본에 한한 개인 프로젝트 부속 개정안
 
 PROPOSED · 비활성. 아래 JSON은 고정 규범값이다. 게시·설치·연습·과거 동의는 채택이 아니다.
 개인 프로젝트의 정책 변경권 및 비용 결정권을 모두 보유한 당사자만 직접 결정한다.
@@ -20,7 +22,7 @@ OS 계정 일치는 법적 권한을 증명하지 않는다. 권한 불명, 다�
 
 ~~~json
 {
-  "id": "EI-S3-SOL-B3.12-v1",
+  "id": "EI-S3-SOL-B3.12a-v1",
   "status": "PROPOSED",
   "active": false,
   "default": "STRICT",
@@ -111,7 +113,7 @@ OS 계정 일치는 법적 권한을 증명하지 않는다. 권한 불명, 다�
     "astra",
     "issue"
   ],
-  "notice": "19e6a6d14cc42746f54349021d41942b2a9a74af40d09043c909939298d8ae4c",
+  "notice": "a61245441fa2f1fa7931cff6e4763acc7d2638b60f2505849b8d2539f6062efc",
   "amendments": [
     "B3.9:one-additional-Sol-U2",
     "B3.8:retain-three-full-holds",
@@ -119,6 +121,7 @@ OS 계정 일치는 법적 권한을 증명하지 않는다. 권한 불명, 다�
   ],
   "claim": "SHARED_SOL_SAMPLE_ONCE",
   "expiry": "FIRST_OF_OBSERVATION_GRANT_KST_DAY_STOP_COMPLETION",
+  "snapshot": "AFTER_ASTRA_REPLY_WITH_CURRENT_ACTIVITY_CHECK",
   "samples": 1,
   "release_nusd": 0,
   "ranking": false,

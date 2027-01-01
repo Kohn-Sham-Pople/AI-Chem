@@ -1,5 +1,5 @@
 {
-  "id": "EI-S3-SOL-B3.12-v1",
+  "id": "EI-S3-SOL-B3.12a-v1",
   "status": "PROPOSED",
   "active": false,
   "default": "STRICT",
@@ -90,7 +90,7 @@
     "astra",
     "issue"
   ],
-  "notice": "19e6a6d14cc42746f54349021d41942b2a9a74af40d09043c909939298d8ae4c",
+  "notice": "a61245441fa2f1fa7931cff6e4763acc7d2638b60f2505849b8d2539f6062efc",
   "amendments": [
     "B3.9:one-additional-Sol-U2",
     "B3.8:retain-three-full-holds",
@@ -98,6 +98,7 @@
   ],
   "claim": "SHARED_SOL_SAMPLE_ONCE",
   "expiry": "FIRST_OF_OBSERVATION_GRANT_KST_DAY_STOP_COMPLETION",
+  "snapshot": "AFTER_ASTRA_REPLY_WITH_CURRENT_ACTIVITY_CHECK",
   "samples": 1,
   "release_nusd": 0,
   "ranking": false,

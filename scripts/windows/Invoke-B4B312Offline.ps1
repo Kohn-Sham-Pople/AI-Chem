@@ -18,9 +18,9 @@ trap {
     exit 4
 }
 if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) { $reason = 'PS51'; throw $reason }
-$source = Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-B3-12-src'
+$source = Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-B3-12a-src'
 $old = Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-B3-6'
-$parent = 'e8b0a8d21a990ec007a293d46bb967c8fbd1912f'
+$parent = '14ffdcc268c48f359940f099c09c5b509ae886b2'
 $archive = Join-Path $env:LOCALAPPDATA 'AI-Chem-B4-B3-6-src'
 $prior = git --no-optional-locks -C $archive rev-parse HEAD
 if ($LASTEXITCODE -or $prior -cne '43c19534d6aafbcfe3d62c6b5b04c578daa3777e') { $reason = 'ARCHIVE_COMMIT'; throw $reason }

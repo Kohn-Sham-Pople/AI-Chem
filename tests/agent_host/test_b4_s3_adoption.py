@@ -295,7 +295,9 @@ def test_observation_guards(operator,fault):
     op = operator
     if fault=='open':
         op.clock.at = parent.week.DAYS[-1]+86399
-        assert op.call('Preflight')['calendar']=='OPEN_UTC_DAY'
+        assert op.call('Preflight')['projection']['snapshot']=='PROVISIONAL'
+        op.call('Refresh')
+        return
     if fault=='calendar':
         op.clock.at = p.old.base.key.month_window('202701')[1]-100
     if fault=='net':
@@ -309,7 +311,7 @@ def test_observation_guards(operator,fault):
         return
     if fault=='rollover':
         op.clock.at = (engine.day(op.clock.at)+1)*86400-9*3600-123
-    code = dict(open='OPEN_UTC_DAY',calendar='MONTH_WINDOW',net='REMAINING',
+    code = dict(calendar='MONTH_WINDOW',net='REMAINING',
                 conflict='BALANCE_CONFLICT',rollover='TIME_SHORT',stale='OBSERVATION_EXPIRED')
     with pytest.raises(Stop,match=code[fault]):
         prepare(op)
@@ -373,7 +375,7 @@ def test_history_and_private_install(operator,monkeypatch):
 
 def test_windows_script():
     script = (SCRIPTS/'Invoke-B4B312Offline.ps1').read_text('ascii')
-    for marker in ('AI-Chem-B4-B3-12-src','AI-Chem-B4-B3-6',p.PARENT,'WaitForExit(15000)',
+    for marker in ('AI-Chem-B4-B3-12a-src','AI-Chem-B4-B3-6',p.SOURCE_PARENT,'WaitForExit(15000)',
                    '-I -S -B -X utf8',"@('Audit','Verify','Preflight')",'s312_cli.py'):
         assert marker in script
     assert not any(word in script for word in ("'Issue'","'Run'","'Adopt'"))
@@ -401,7 +403,7 @@ def test_operator_entrypoint(operator,monkeypatch,capsys):
         assert (home,proof)==(local,pin)
         return audit,prior,stable
     monkeypatch.setattr(parent.cli.history,'historical',inputs)
-    refs = {cli.REPO:(head,p.PARENT,tree),parent.cli.REPO:(p.PARENT,p.old.PARENT,p.TREE)}
+    refs = {cli.REPO:(head,p.SOURCE_PARENT,tree),parent.cli.REPO:(p.PARENT,p.old.PARENT,p.TREE)}
     def git(command,**kw):
         assert command[0]=='git'
         ref = refs[Path(command[command.index('-C')+1])]
