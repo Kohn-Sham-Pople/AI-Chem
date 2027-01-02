@@ -1,0 +1,10 @@
+{
+  "scope": "B324_OFFLINE",
+  "baseline": "b1a31b252b1b53b8d048848eeb725564ec8f7a4b",
+  "result": "88ba88d854a5bebd64f1f129a41dadf636e0c00a64626fa7d1d6425674a2c378",
+  "tip": "c535379454d7f9a3662a86ac049d1a36e911c521265f514d697998af3700f9fb",
+  "selection": {"G4":["B3.6","B3.6"],"U2":["B3.14","B3.15"],"S2":["B3.20","B3.20"],"R1":["B3.21","B3.21"],"P1":["B3.23","B3.23"]},
+  "events": {"reserve":16,"attempt":16,"response":16,"count":8,"cost":8,"tool_entry":6,"tool":6,"grade":2,"complete":2},
+  "unit": "nUSD",
+  "live_dispatch": "HOLD"
+}
