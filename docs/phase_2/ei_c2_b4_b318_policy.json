@@ -1,0 +1,152 @@
+{
+  "active": false,
+  "allocations": [
+    {
+      "case": "S2",
+      "model": "gpt-6.2-sol",
+      "turns": [
+        20480000,
+        23040000,
+        25600000
+      ]
+    },
+    {
+      "case": "S2",
+      "model": "gpt-6.3-astra",
+      "turns": [
+        81920000,
+        92160000,
+        102400000
+      ]
+    },
+    {
+      "case": "R1",
+      "model": "gpt-6.2-sol",
+      "turns": [
+        20480000,
+        23040000,
+        25600000
+      ]
+    },
+    {
+      "case": "R1",
+      "model": "gpt-6.3-astra",
+      "turns": [
+        81920000,
+        92160000,
+        102400000
+      ]
+    }
+  ],
+  "amend": [
+    "owner",
+    "partial",
+    "scope",
+    "incidents",
+    "exception",
+    "month",
+    "daily",
+    "stage",
+    "sol_cap",
+    "astra_cap",
+    "duration",
+    "adopt"
+  ],
+  "anchor": "AI-Chem-S4-Sol-S2-317-once-v1",
+  "contract": "3f4c05c55543484eb856512021b856570d87043d94d8ea2859c6f1ae345d8635",
+  "decisions": [
+    "luna",
+    "provider_bound",
+    "cache",
+    "failure",
+    "extras",
+    "key_scope",
+    "key_delay",
+    "organization_limit",
+    "project_limit",
+    "finality",
+    "adjustment",
+    "hold_overrun",
+    "dual_exposure",
+    "not_displayed",
+    "estimate_error",
+    "external_delay",
+    "truncation",
+    "account",
+    "price",
+    "budget",
+    "sol",
+    "echo",
+    "astra",
+    "issue"
+  ],
+  "default": "STRICT",
+  "external_bill": "NOT_VERIFIED",
+  "facts": [
+    "custody",
+    "access",
+    "exclusive",
+    "attribution",
+    "pricing",
+    "month",
+    "since_export",
+    "unchanged",
+    "rights",
+    "funds",
+    "terms",
+    "extras"
+  ],
+  "grant_seconds": 1800,
+  "inputs": [
+    2048,
+    2560,
+    3072
+  ],
+  "live_dispatch": "HOLD",
+  "matrix": "6350048c539aace771973b73a9b006aa5d730b51a3cee7fceee53de11a5ecd02",
+  "min_issue": 1344,
+  "min_run": 1044,
+  "notice": "5e3c06c5aab170bd8c5ddb01a26c103d708911d22f3664213235723ca9ea4103",
+  "observation_seconds": 3600,
+  "operational_budget": 0,
+  "output": 1024,
+  "paid": 21718000,
+  "parent": "a216fe7fa124e52e69a06ff11eab7f1f1fe4150b",
+  "parent_policy": "c17e2b41b0a81801d99dc71fc15ade6c4b07f6a6653bf1b7e4cce1f182c8a381",
+  "parent_text": "f0d1ec0eaa12e8bf27300d753da1e87d517850b0ef48623870f7f57e8660d509",
+  "pending": 125440000,
+  "previous": {
+    "astra": 360000000,
+    "campaign": 5000000000,
+    "daily": 500000000,
+    "month": 500000000,
+    "request": 204800000,
+    "sol": 90000000,
+    "stage": 500000000
+  },
+  "proposed": {
+    "astra": 1049432000,
+    "campaign": 5000000000,
+    "daily": 1000000000,
+    "month": 2000000000,
+    "request": 204800000,
+    "sol": 262246000,
+    "stage": 691200000
+  },
+  "provider_bound": "UNVERIFIED",
+  "ranking": "HOLD",
+  "rates": {
+    "gpt-6.2-sol": "b0d026611115c47c19059ed958d2318cf718300a0812e2641daa738491482e39",
+    "gpt-6.3-astra": "d7955099b98262a85a64ad5f4a109cf70c996fca671011f55801cfb324d17411"
+  },
+  "released": 0,
+  "request_seconds": 30,
+  "reserve": 691200000,
+  "retry": false,
+  "s5": "FORECAST_ONLY",
+  "session_seconds": 90,
+  "stage": "S4",
+  "status": "PROPOSED",
+  "tree": "3a0055da979e92a09dcbb1e1fd8ada2b05a0e302",
+  "version": "B3.18"
+}
