@@ -1,0 +1,217 @@
+{
+  "authority": false,
+  "case": "P1",
+  "prompt": "5101f4435edd6c018dc83e45b54a767c6424cef44f1a1ab0eee80bb49b20ea9a",
+  "rule": " \uccab \ubaa9\ub85d\uc740 subject_ref=null, cursor=null, limit=10\uc785\ub2c8\ub2e4. \uc635\uc158 \ubbf8\uc9c0\uc815\uc740 []\uc785\ub2c8\ub2e4. REVIEW\uc5d0\ub294 \uac19\uc740 subject_ref\ub97c \uc4f0\uace0 template_ref, method_ref, spin_ref, walltime_s, storage_bytes\ub294 null\uc785\ub2c8\ub2e4. \uac80\ud1a0 \uc758\uc874\uc131\uc740 \uacc4\uc0b0 \uc21c\uc73c\ub85c VALIDATED\ub97c \uc0ac\uc6a9\ud558\uc138\uc694.",
+  "scope": {
+    "estimate": {
+      "jobs": 2,
+      "slot_seconds": 230400,
+      "storage_bytes": null
+    },
+    "mode": "STATIC_DRAFT",
+    "ranked_candidates": [],
+    "registered": false,
+    "selected_request_id": null,
+    "spins": [
+      "FM",
+      "AFM1"
+    ],
+    "states": [
+      "WAIT_INPUT",
+      "WAIT_INPUT",
+      "WAIT_PARENT"
+    ],
+    "status": "DRAFT_ONLY",
+    "walltime_s": [
+      3600,
+      3600
+    ]
+  },
+  "sessions": [
+    {
+      "case": "P1",
+      "model": "gpt-6.2-sol",
+      "original": [
+        {
+          "count_bytes": 3510,
+          "count_template": "0d35dbf818a1e2097ab1158b7ce1876da157ffb1d9f68d38dc1a2fc9b457892a",
+          "create_bytes": 3650,
+          "create_template": "c5222bc403123b8b4495ae546ef7dc85feb85699a74bd547fe5b7fdc01dd4323",
+          "first": {
+            "common": "e92d9807b38ea84890d04442ff064232d089619efce8e7439d670d7dc4c2bb3f",
+            "count": "0d35dbf818a1e2097ab1158b7ce1876da157ffb1d9f68d38dc1a2fc9b457892a",
+            "create": "c5222bc403123b8b4495ae546ef7dc85feb85699a74bd547fe5b7fdc01dd4323"
+          },
+          "tokens": 2048,
+          "turn": 1
+        },
+        {
+          "count_bytes": 6386,
+          "count_template": "3c5eda0c79be7ebec55fb35d0df49f4732bcc42d14e5135c913dcdd6f31fe2a4",
+          "create_bytes": 6526,
+          "create_template": "8431329e8a45a61a1de09f06373db179d201e62fc0214746eadec88f55240edd",
+          "tokens": 2560,
+          "turn": 2
+        },
+        {
+          "count_bytes": 8257,
+          "count_template": "0c1038b632396fbd4ba792c451e8acc86090d42ed28e6656bfb1b6b8f4ffe38f",
+          "create_bytes": 8397,
+          "create_template": "d7889493d9c708795fca1857be98562f0b19b83d5a651cf8824dbd1295e8d1fe",
+          "tokens": 3072,
+          "turn": 3
+        },
+        {
+          "count_bytes": 9413,
+          "count_template": "5f45049b9a2970a6793480c2167008f6a11918c0e31241a473db6e5181dbb640",
+          "create_bytes": 9553,
+          "create_template": "244a0fae082570f2cd2de19ad28bb17742378c93259ff6643295e2ee0c745060",
+          "tokens": 3584,
+          "turn": 4
+        }
+      ],
+      "rows": [
+        {
+          "count_bytes": 3928,
+          "count_template": "e55b9b1d238b197f8abbdf7b790a1502e412c25e00dbea8823e2cede637e9e0f",
+          "create_bytes": 4068,
+          "create_template": "63bdfa6516066b9832b957dc65f9ac33b0ffc10e73a93a3b6bec35335a2a58ed",
+          "first": {
+            "common": "83d9e61eb0ef2882e14a6f6e909fda17a9ef5c9b6075183c12fe67ea1a573e9a",
+            "count": "e55b9b1d238b197f8abbdf7b790a1502e412c25e00dbea8823e2cede637e9e0f",
+            "create": "63bdfa6516066b9832b957dc65f9ac33b0ffc10e73a93a3b6bec35335a2a58ed"
+          },
+          "tokens": 2048,
+          "turn": 1
+        },
+        {
+          "count_bytes": 6804,
+          "count_template": "8e8d10db9344cb2b42c243003794150beca2b5d7dcc4b4ba45f3d40fba6cb2e6",
+          "create_bytes": 6944,
+          "create_template": "67ed3e48a6511e1dfc87903165134ded542df3f5735399def1ff1921bce10bec",
+          "tokens": 2560,
+          "turn": 2
+        },
+        {
+          "count_bytes": 8675,
+          "count_template": "dc8b1aad72e1a5560d556136c29b56b32832dcd9676d4c3455f2c3ccd873d0e1",
+          "create_bytes": 8815,
+          "create_template": "a7f1f3ca12b755bb19c6a5d488da83aeafffd63792cc9142926036a131b6d54b",
+          "tokens": 3072,
+          "turn": 3
+        },
+        {
+          "count_bytes": 9831,
+          "count_template": "a50580d2a64de0f36acd8f852bd08a0f05323f1ef3d519b15184f7bd8d02bc07",
+          "create_bytes": 9971,
+          "create_template": "ffdd4ab181b604028e1eb9cc3deeb29433c04b453d8df42e5a1938106ec75830",
+          "tokens": 3584,
+          "turn": 4
+        }
+      ],
+      "turns": [
+        20480000,
+        23040000,
+        25600000,
+        28160000
+      ]
+    },
+    {
+      "case": "P1",
+      "model": "gpt-6.3-astra",
+      "original": [
+        {
+          "count_bytes": 3512,
+          "count_template": "42035d65c610be82e12e53d63e2ef54c723be01d0c86e449d9c0452b78baed97",
+          "create_bytes": 3652,
+          "create_template": "3d9e4c3fb717c81e79f04eac1b9b6ebc154582f7fd11fe9cdaca12d558294659",
+          "first": {
+            "common": "9004fff6600b5c912d1b84c7852e02e9b40be8dbe5824f81c1afd6a1ed179b6e",
+            "count": "42035d65c610be82e12e53d63e2ef54c723be01d0c86e449d9c0452b78baed97",
+            "create": "3d9e4c3fb717c81e79f04eac1b9b6ebc154582f7fd11fe9cdaca12d558294659"
+          },
+          "tokens": 2048,
+          "turn": 1
+        },
+        {
+          "count_bytes": 6388,
+          "count_template": "3ed29cf83c30c0d8c1c6c3ddcf2b2e2bfcce18f5979f9501d170213109fa842f",
+          "create_bytes": 6528,
+          "create_template": "cdb7e3a2cf827b7859c15423f015cfc735043704a137c710857f05bdb3b62382",
+          "tokens": 2560,
+          "turn": 2
+        },
+        {
+          "count_bytes": 8259,
+          "count_template": "8adf2910e8d4b92cf5978e054e096a3aa392ab6c3c377b01593ddb4fec6f67a7",
+          "create_bytes": 8399,
+          "create_template": "575799af52b4717afb133aab68598f6181c318cecdd018c60c9d744b5e7f0440",
+          "tokens": 3072,
+          "turn": 3
+        },
+        {
+          "count_bytes": 9415,
+          "count_template": "7b334a8d1d3ec715266bc7b7737ab66a3e6580d453f2ad137dce16b6791947dd",
+          "create_bytes": 9555,
+          "create_template": "6b117c58f982e63b1d2bb4d33a412dc9f6b3e2f9d39ec1c42986f3168ee3e157",
+          "tokens": 3584,
+          "turn": 4
+        }
+      ],
+      "rows": [
+        {
+          "count_bytes": 3930,
+          "count_template": "75136283e6eb4312d2a448782e006a5935accc67d4690dc67060a1fe665e914e",
+          "create_bytes": 4070,
+          "create_template": "e0e69f86bdf877c089849d433fceb6cf4d618c042965aef68ebef81e60abf403",
+          "first": {
+            "common": "0e925f31b74ff2e9e22510657faf091a006a99d77d82980d120f1f6216b31dfe",
+            "count": "75136283e6eb4312d2a448782e006a5935accc67d4690dc67060a1fe665e914e",
+            "create": "e0e69f86bdf877c089849d433fceb6cf4d618c042965aef68ebef81e60abf403"
+          },
+          "tokens": 2048,
+          "turn": 1
+        },
+        {
+          "count_bytes": 6806,
+          "count_template": "4114ac469b28e8f2cdddc753c0d67bc4133f73f71332f1f526d099b187dc40e3",
+          "create_bytes": 6946,
+          "create_template": "f39543af3f42a3dffa81b2eee9c10253d6c1119a5a6d9542c6194c1ac135c571",
+          "tokens": 2560,
+          "turn": 2
+        },
+        {
+          "count_bytes": 8677,
+          "count_template": "9b322c13e87a89fd7a58ffd86be34e540a15d5c51b36f0b3e8f41ae0c781f605",
+          "create_bytes": 8817,
+          "create_template": "54ecf9dcc4b3a4d30c2a5019327ffbcebaed3f799bfdf743143c616e8d7441df",
+          "tokens": 3072,
+          "turn": 3
+        },
+        {
+          "count_bytes": 9833,
+          "count_template": "9e33104efdfda23e05ffa0135b56c5b3f41e64b31192b153a4ae7125b9cccff8",
+          "create_bytes": 9973,
+          "create_template": "4a35dcf2a03930206192b2ff1c5b3998fb3aa8249765ec52aef4504919e154e9",
+          "tokens": 3584,
+          "turn": 4
+        }
+      ],
+      "turns": [
+        81920000,
+        92160000,
+        102400000,
+        112640000
+      ]
+    }
+  ],
+  "stage": "S5",
+  "synthetic": true,
+  "tools": [
+    "list_templates",
+    "propose_calculation",
+    "preview_workflow"
+  ],
+  "version": "B3.22"
+}
