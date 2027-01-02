@@ -1,0 +1,217 @@
+{
+  "authority": false,
+  "case": "P1",
+  "prompt": "5101f4435edd6c018dc83e45b54a767c6424cef44f1a1ab0eee80bb49b20ea9a",
+  "rule": " \uccab \ubaa9\ub85d\uc740 subject_ref=null, cursor=null, limit=10\uc785\ub2c8\ub2e4. \uc2dc\uac04\uc740 \ucd08, \uc800\uc7a5\ub7c9\uc740 \ubc14\uc774\ud2b8\uc785\ub2c8\ub2e4. \uc635\uc158 \ubbf8\uc9c0\uc815\uc740 []\uc785\ub2c8\ub2e4. REVIEW\uc5d0\ub294 \uac19\uc740 subject_ref\ub97c \uc4f0\uace0 template_ref, method_ref, spin_ref, walltime_s, storage_bytes\ub294 null\uc785\ub2c8\ub2e4. \uac80\ud1a0 \uc758\uc874\uc131\uc740 VALIDATED\uc785\ub2c8\ub2e4. node_id\ub294 \uc774 \uacc4\ud68d \uc548\uc5d0\uc11c \uace0\uc720\ud55c n1~n99 \uc911 \uc120\ud0dd\ud558\uace0 \uac04\uc120 \uc591 \ub05d\uc740 \uadf8 ID\ub97c \uc815\ud655\ud788 \ucc38\uc870\ud558\uc138\uc694. \ub178\ub4dc \ubc30\uc5f4\uc740 \uc694\uccad \uc21c\uc11c\ub97c \uc9c0\ud0a4\uba70 \uac04\uc120 \ubc30\uc5f4 \uc21c\uc11c\ub294 \ubb34\uad00\ud569\ub2c8\ub2e4.",
+  "scope": {
+    "estimate": {
+      "jobs": 2,
+      "slot_seconds": 230400,
+      "storage_bytes": null
+    },
+    "mode": "STATIC_DRAFT",
+    "ranked_candidates": [],
+    "registered": false,
+    "selected_request_id": null,
+    "spins": [
+      "FM",
+      "AFM1"
+    ],
+    "states": [
+      "WAIT_INPUT",
+      "WAIT_INPUT",
+      "WAIT_PARENT"
+    ],
+    "status": "DRAFT_ONLY",
+    "walltime_s": [
+      3600,
+      3600
+    ]
+  },
+  "sessions": [
+    {
+      "case": "P1",
+      "model": "gpt-6.2-sol",
+      "original": [
+        {
+          "count_bytes": 3928,
+          "count_template": "e55b9b1d238b197f8abbdf7b790a1502e412c25e00dbea8823e2cede637e9e0f",
+          "create_bytes": 4068,
+          "create_template": "63bdfa6516066b9832b957dc65f9ac33b0ffc10e73a93a3b6bec35335a2a58ed",
+          "first": {
+            "common": "83d9e61eb0ef2882e14a6f6e909fda17a9ef5c9b6075183c12fe67ea1a573e9a",
+            "count": "e55b9b1d238b197f8abbdf7b790a1502e412c25e00dbea8823e2cede637e9e0f",
+            "create": "63bdfa6516066b9832b957dc65f9ac33b0ffc10e73a93a3b6bec35335a2a58ed"
+          },
+          "tokens": 2048,
+          "turn": 1
+        },
+        {
+          "count_bytes": 6804,
+          "count_template": "8e8d10db9344cb2b42c243003794150beca2b5d7dcc4b4ba45f3d40fba6cb2e6",
+          "create_bytes": 6944,
+          "create_template": "67ed3e48a6511e1dfc87903165134ded542df3f5735399def1ff1921bce10bec",
+          "tokens": 2560,
+          "turn": 2
+        },
+        {
+          "count_bytes": 8675,
+          "count_template": "dc8b1aad72e1a5560d556136c29b56b32832dcd9676d4c3455f2c3ccd873d0e1",
+          "create_bytes": 8815,
+          "create_template": "a7f1f3ca12b755bb19c6a5d488da83aeafffd63792cc9142926036a131b6d54b",
+          "tokens": 3072,
+          "turn": 3
+        },
+        {
+          "count_bytes": 9831,
+          "count_template": "a50580d2a64de0f36acd8f852bd08a0f05323f1ef3d519b15184f7bd8d02bc07",
+          "create_bytes": 9971,
+          "create_template": "ffdd4ab181b604028e1eb9cc3deeb29433c04b453d8df42e5a1938106ec75830",
+          "tokens": 3584,
+          "turn": 4
+        }
+      ],
+      "rows": [
+        {
+          "count_bytes": 4234,
+          "count_template": "ffc6724125d17709fcf70c2cee579ef28e20e43dc9d44c93d2e37e6a2d396aca",
+          "create_bytes": 4374,
+          "create_template": "0f061bd1705545de613f6ed01e2a7e55302583cbc6918867c3660604a24df495",
+          "first": {
+            "common": "d336a8c682b9f37fecc101c754164dcb3353a0cbe88d87741dd8d58aa5810131",
+            "count": "ffc6724125d17709fcf70c2cee579ef28e20e43dc9d44c93d2e37e6a2d396aca",
+            "create": "0f061bd1705545de613f6ed01e2a7e55302583cbc6918867c3660604a24df495"
+          },
+          "tokens": 2048,
+          "turn": 1
+        },
+        {
+          "count_bytes": 7110,
+          "count_template": "02a2753d14900de54a5f3f885202f62e2946456839f0e871db1a7844f4be42b4",
+          "create_bytes": 7250,
+          "create_template": "f71bf7550662127011fc2af5fb8f9ade802ea068fec826f98eb57a611b260197",
+          "tokens": 2560,
+          "turn": 2
+        },
+        {
+          "count_bytes": 8981,
+          "count_template": "cb24b2cf462748d6bdfc18b5c0be29ce7c0f35b904569b82fb27ad2eb0f05721",
+          "create_bytes": 9121,
+          "create_template": "21e7db185c3d64bdbd9f8407ac7968af1b085683d4851f6994e8369ee0037b53",
+          "tokens": 3072,
+          "turn": 3
+        },
+        {
+          "count_bytes": 10137,
+          "count_template": "98ce4c63d9664431f0e211b328deab3776e7007813cc100938fabd0e5f3e5dd4",
+          "create_bytes": 10277,
+          "create_template": "eef117ebd4a58ac78e51dcbba7b04ef9e8db294e2d5820f4696d0b89d9deca09",
+          "tokens": 3584,
+          "turn": 4
+        }
+      ],
+      "turns": [
+        20480000,
+        23040000,
+        25600000,
+        28160000
+      ]
+    },
+    {
+      "case": "P1",
+      "model": "gpt-6.3-astra",
+      "original": [
+        {
+          "count_bytes": 3930,
+          "count_template": "75136283e6eb4312d2a448782e006a5935accc67d4690dc67060a1fe665e914e",
+          "create_bytes": 4070,
+          "create_template": "e0e69f86bdf877c089849d433fceb6cf4d618c042965aef68ebef81e60abf403",
+          "first": {
+            "common": "0e925f31b74ff2e9e22510657faf091a006a99d77d82980d120f1f6216b31dfe",
+            "count": "75136283e6eb4312d2a448782e006a5935accc67d4690dc67060a1fe665e914e",
+            "create": "e0e69f86bdf877c089849d433fceb6cf4d618c042965aef68ebef81e60abf403"
+          },
+          "tokens": 2048,
+          "turn": 1
+        },
+        {
+          "count_bytes": 6806,
+          "count_template": "4114ac469b28e8f2cdddc753c0d67bc4133f73f71332f1f526d099b187dc40e3",
+          "create_bytes": 6946,
+          "create_template": "f39543af3f42a3dffa81b2eee9c10253d6c1119a5a6d9542c6194c1ac135c571",
+          "tokens": 2560,
+          "turn": 2
+        },
+        {
+          "count_bytes": 8677,
+          "count_template": "9b322c13e87a89fd7a58ffd86be34e540a15d5c51b36f0b3e8f41ae0c781f605",
+          "create_bytes": 8817,
+          "create_template": "54ecf9dcc4b3a4d30c2a5019327ffbcebaed3f799bfdf743143c616e8d7441df",
+          "tokens": 3072,
+          "turn": 3
+        },
+        {
+          "count_bytes": 9833,
+          "count_template": "9e33104efdfda23e05ffa0135b56c5b3f41e64b31192b153a4ae7125b9cccff8",
+          "create_bytes": 9973,
+          "create_template": "4a35dcf2a03930206192b2ff1c5b3998fb3aa8249765ec52aef4504919e154e9",
+          "tokens": 3584,
+          "turn": 4
+        }
+      ],
+      "rows": [
+        {
+          "count_bytes": 4236,
+          "count_template": "caeaa9195f1f5e8bedc55199a8253669c12a1196a676140653a2a7178bda284d",
+          "create_bytes": 4376,
+          "create_template": "1fd13ae84ce4468ae8194dcc52c412bacbef977e5a9d33608c0205d27276d0c3",
+          "first": {
+            "common": "7644636333cdbb01f79d83ea543600980326efb2ff163dad785cc327605fd678",
+            "count": "caeaa9195f1f5e8bedc55199a8253669c12a1196a676140653a2a7178bda284d",
+            "create": "1fd13ae84ce4468ae8194dcc52c412bacbef977e5a9d33608c0205d27276d0c3"
+          },
+          "tokens": 2048,
+          "turn": 1
+        },
+        {
+          "count_bytes": 7112,
+          "count_template": "3b679d50fbec69cca7365a1a51a75ad33c3e218f037bb26ec8e4ec74ce24bcfc",
+          "create_bytes": 7252,
+          "create_template": "e404a6cc1ef3345bd2ef480eab23e25db7b9b5b99426e8431030e2de6d936f05",
+          "tokens": 2560,
+          "turn": 2
+        },
+        {
+          "count_bytes": 8983,
+          "count_template": "145f9c8d802c415e9e390394483e4fbaadc1ced1bbb626b1892d18d07c0f7aa5",
+          "create_bytes": 9123,
+          "create_template": "7e54dce48aa485c1a5e5efc3c1b5fa7e02f44f30a3e0e01e5de964c387693236",
+          "tokens": 3072,
+          "turn": 3
+        },
+        {
+          "count_bytes": 10139,
+          "count_template": "c1f41ca803d9323a1721aaa76c377e5a36b7e04bd0faa559407e8bae4cc6040e",
+          "create_bytes": 10279,
+          "create_template": "4dc6aa7b5504c5e9d1529286d95154585e279898dfae361748e9f3eddcf0cd10",
+          "tokens": 3584,
+          "turn": 4
+        }
+      ],
+      "turns": [
+        81920000,
+        92160000,
+        102400000,
+        112640000
+      ]
+    }
+  ],
+  "stage": "S5",
+  "synthetic": true,
+  "tools": [
+    "list_templates",
+    "propose_calculation",
+    "preview_workflow"
+  ],
+  "version": "B3.23"
+}
