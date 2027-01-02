@@ -1,0 +1,191 @@
+{
+  "case": "S2",
+  "dynamic": "REBUILD_FROM_VERIFIED_OUTPUT",
+  "http": 6,
+  "model": "gpt-6.2-sol",
+  "offline_only": [
+    {
+      "arguments": "488002903c3e22f4cffb83903c0a67d80b031412db70216e422a7331ed442380",
+      "case": "R1",
+      "count_bytes": 3384,
+      "count_template": "77e076469c5aa1975db0ab1ab4fb85b2e37c258d91f7bd6baa9bf8e076612ac4",
+      "create_bytes": 3524,
+      "create_template": "66555b2d46708f640998bf83618e14e786e3ccd00431914a542f1d99d45bb6c3",
+      "evidence_kind": "HISTORICAL_SUMMARY",
+      "evidence_slot": "gpt-6.2-sol/R1/1",
+      "first": {
+        "common": "aba747f1c1c87ef373fe837f051b81d84ce404a103f6d66754a90041ca7b413d",
+        "count": "77e076469c5aa1975db0ab1ab4fb85b2e37c258d91f7bd6baa9bf8e076612ac4",
+        "create": "66555b2d46708f640998bf83618e14e786e3ccd00431914a542f1d99d45bb6c3"
+      },
+      "model": "gpt-6.2-sol",
+      "output_limit": 1024,
+      "reserved_nusd": 20480000,
+      "source": "SYNTHETIC",
+      "tokens": 2048,
+      "tool": "list_calculations",
+      "turn": 1,
+      "usage": {
+        "cached": 0,
+        "inputs": 2048,
+        "outputs": 128,
+        "reasoning": 32,
+        "write12": 0,
+        "write30": 0
+      },
+      "usage_nusd": 5376000
+    },
+    {
+      "arguments": "02fb19516db5410a5e98e8bc9cb4a98b4a5a4c52fd0e70fa55573dd348cda195",
+      "case": "R1",
+      "count_bytes": 4658,
+      "count_template": "77190126829ec8e4fa847873a697866e8fc7aafbc042eab4fea670a48a1ed9a8",
+      "create_bytes": 4798,
+      "create_template": "7835a3610b7de694a1145aee4b2e33198d76bc7fc47bf7ec7a5e55729ffbfd7c",
+      "evidence_kind": "HISTORICAL_SUMMARY",
+      "evidence_slot": "gpt-6.2-sol/R1/1",
+      "model": "gpt-6.2-sol",
+      "observations": {
+        "collector": "HELD",
+        "execution": "PASS",
+        "scientific_gate": "PENDING",
+        "scope": "HISTORICAL_SUMMARY"
+      },
+      "output_limit": 1024,
+      "reserved_nusd": 23040000,
+      "source": "SYNTHETIC",
+      "tokens": 2560,
+      "tool": "inspect_results",
+      "turn": 2,
+      "usage": {
+        "cached": 0,
+        "inputs": 2560,
+        "outputs": 128,
+        "reasoning": 32,
+        "write12": 0,
+        "write30": 0
+      },
+      "usage_nusd": 6400000
+    },
+    {
+      "answer": "RESULTS",
+      "case": "R1",
+      "count_bytes": 5441,
+      "count_template": "dd5afb593eef5b1022edadf6649ccc784048e459a03d65525bdf03a342a0be14",
+      "create_bytes": 5581,
+      "create_template": "68c0739c20daf89d8d7e3d52225bc3f5e21f21899d05f532cf231f41f151de22",
+      "evidence_slot": "gpt-6.2-sol/R1/1",
+      "grade": "FIXTURE_PASS",
+      "model": "gpt-6.2-sol",
+      "output_limit": 1024,
+      "reserved_nusd": 25600000,
+      "tokens": 3072,
+      "tool": null,
+      "turn": 3,
+      "usage": {
+        "cached": 0,
+        "inputs": 3072,
+        "outputs": 128,
+        "reasoning": 32,
+        "write12": 0,
+        "write30": 0
+      },
+      "usage_nusd": 7424000
+    }
+  ],
+  "parent_matrix": "987ec4a2ea70102a126f32f53786f4cfaae19a34338f11d2c05c4a683ebb4c7c",
+  "pilot": [
+    {
+      "arguments": "488002903c3e22f4cffb83903c0a67d80b031412db70216e422a7331ed442380",
+      "case": "S2",
+      "count_bytes": 3353,
+      "count_template": "77e60f771a9a456c8353f574eab51e7fcf5367423104ac77c61575c67aa0db5d",
+      "create_bytes": 3493,
+      "create_template": "c7c2a495111fb41746e759fc96e65eb6af466890da56409a1a13873da7497281",
+      "evidence_kind": "ACCOUNTING_ONLY",
+      "evidence_slot": "gpt-6.2-sol/S2/1",
+      "first": {
+        "common": "f7e32c016bfa21ec5c1e8b93dc19747e7188f2c8491091dd3b3dd92b4246d6eb",
+        "count": "77e60f771a9a456c8353f574eab51e7fcf5367423104ac77c61575c67aa0db5d",
+        "create": "c7c2a495111fb41746e759fc96e65eb6af466890da56409a1a13873da7497281"
+      },
+      "model": "gpt-6.2-sol",
+      "output_limit": 1024,
+      "reserved_nusd": 20480000,
+      "source": "SYNTHETIC",
+      "tokens": 2048,
+      "tool": "list_calculations",
+      "turn": 1,
+      "usage": {
+        "cached": 0,
+        "inputs": 2048,
+        "outputs": 128,
+        "reasoning": 32,
+        "write12": 0,
+        "write30": 0
+      },
+      "usage_nusd": 5376000
+    },
+    {
+      "arguments": "9b8325859b518c2b8a6acc98c02802c71a9804331973dc62fa0537b711bb2fc2",
+      "case": "S2",
+      "count_bytes": 4553,
+      "count_template": "7ddae0845b3c65e14758745a53994f63d11bdbc908c5a0da13969406c16745b8",
+      "create_bytes": 4693,
+      "create_template": "a2b59729eaefbb43c636324f37f819b0412e294e06a6ddf26c6dd2256238a98d",
+      "evidence_kind": "ACCOUNTING_ONLY",
+      "evidence_slot": "gpt-6.2-sol/S2/1",
+      "model": "gpt-6.2-sol",
+      "observations": {
+        "collector": "UNKNOWN",
+        "execution": "UNKNOWN",
+        "identity_verified": false,
+        "scheduler": "TERMINAL",
+        "scientific_gate": "UNKNOWN",
+        "scope": "ACCOUNTING_ONLY"
+      },
+      "output_limit": 1024,
+      "reserved_nusd": 23040000,
+      "source": "SYNTHETIC",
+      "tokens": 2560,
+      "tool": "get_job_status",
+      "turn": 2,
+      "usage": {
+        "cached": 0,
+        "inputs": 2560,
+        "outputs": 128,
+        "reasoning": 32,
+        "write12": 0,
+        "write30": 0
+      },
+      "usage_nusd": 6400000
+    },
+    {
+      "answer": "STATUS",
+      "case": "S2",
+      "count_bytes": 5485,
+      "count_template": "0a1ae0d83143a8f7602d4a3fec4a6229324aba60d17c8c9baf99109d9719c7dd",
+      "create_bytes": 5625,
+      "create_template": "ff1c18b758873fecd0216e21463e259bb0a0e23d99c59dd6348294bb8f987077",
+      "evidence_slot": "gpt-6.2-sol/S2/1",
+      "grade": "FIXTURE_PASS",
+      "model": "gpt-6.2-sol",
+      "output_limit": 1024,
+      "reserved_nusd": 25600000,
+      "tokens": 3072,
+      "tool": null,
+      "turn": 3,
+      "usage": {
+        "cached": 0,
+        "inputs": 3072,
+        "outputs": 128,
+        "reasoning": 32,
+        "write12": 0,
+        "write30": 0
+      },
+      "usage_nusd": 7424000
+    }
+  ],
+  "stage": "S4",
+  "tools": 2
+}
