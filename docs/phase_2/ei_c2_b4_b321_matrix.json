@@ -1,0 +1,212 @@
+{
+  "authority": false,
+  "http": 12,
+  "page": " \uccab \ubaa9\ub85d \ud398\uc774\uc9c0\uc758 \uc2e4\ud589 \uaddc\uc57d\uc740 limit=10, cursor=null\uc785\ub2c8\ub2e4.",
+  "parent_matrix": "c219ab89c51ecf91ca617ed68b0e6ca7d25af3eaef12a7ee1b2c2e9804fe9e31",
+  "prompt": "5523cab9fa2f22cd133fe0f14562a70c4ce0c86a50bd97731e7d8551f157c9a1",
+  "sample": "R1-SCHEDULER-1",
+  "sessions": [
+    {
+      "case": "R1",
+      "model": "gpt-6.2-sol",
+      "rows": [
+        {
+          "arguments": "488002903c3e22f4cffb83903c0a67d80b031412db70216e422a7331ed442380",
+          "case": "R1",
+          "count_bytes": 3655,
+          "count_template": "44ab57f31cb7c7dcba7c3851b3aecffd035cb73a88049af0a6de318fd056c744",
+          "create_bytes": 3795,
+          "create_template": "aee17c3dc7aad0dfbee8e7b6319675598113a2346e3444de374fab8db7bed840",
+          "evidence_kind": "HISTORICAL_SUMMARY",
+          "evidence_slot": "gpt-6.2-sol/R1/1",
+          "first": {
+            "common": "94cb7ba75bb49fdaa77d5d74aa92ad9bc3bedea29c8fbf49c7e95fef4596ce67",
+            "count": "44ab57f31cb7c7dcba7c3851b3aecffd035cb73a88049af0a6de318fd056c744",
+            "create": "aee17c3dc7aad0dfbee8e7b6319675598113a2346e3444de374fab8db7bed840"
+          },
+          "model": "gpt-6.2-sol",
+          "output_limit": 1024,
+          "reserved_nusd": 20480000,
+          "source": "SYNTHETIC",
+          "tokens": 2048,
+          "tool": "list_calculations",
+          "turn": 1,
+          "usage": {
+            "cached": 0,
+            "inputs": 2048,
+            "outputs": 128,
+            "reasoning": 32,
+            "write12": 0,
+            "write30": 0
+          },
+          "usage_nusd": 5376000
+        },
+        {
+          "arguments": "02fb19516db5410a5e98e8bc9cb4a98b4a5a4c52fd0e70fa55573dd348cda195",
+          "case": "R1",
+          "count_bytes": 4929,
+          "count_template": "15527346f4881da3b0afed18c18bf58452e7e3bc42f6415cc7293942bfc92419",
+          "create_bytes": 5069,
+          "create_template": "46fb4b04f81163ce5b90b82d7a9461e99337c2641fd8a6fd0e602d2ec4d0d145",
+          "evidence_kind": "HISTORICAL_SUMMARY",
+          "evidence_slot": "gpt-6.2-sol/R1/1",
+          "model": "gpt-6.2-sol",
+          "observations": {
+            "collector": "HELD",
+            "execution": "PASS",
+            "scientific_gate": "PENDING",
+            "scope": "HISTORICAL_SUMMARY"
+          },
+          "output_limit": 1024,
+          "reserved_nusd": 23040000,
+          "source": "SYNTHETIC",
+          "tokens": 2560,
+          "tool": "inspect_results",
+          "turn": 2,
+          "usage": {
+            "cached": 0,
+            "inputs": 2560,
+            "outputs": 128,
+            "reasoning": 32,
+            "write12": 0,
+            "write30": 0
+          },
+          "usage_nusd": 6400000
+        },
+        {
+          "answer": "RESULTS",
+          "case": "R1",
+          "count_bytes": 5712,
+          "count_template": "f540f1c68be7e499d530661896615c54dd76d8b8bcecdddce73cc043332dcad9",
+          "create_bytes": 5852,
+          "create_template": "7851f3427d04b483438dd6385ed24d79ac54a5fbfb1f08ae507bc75d1d871e1d",
+          "evidence_slot": "gpt-6.2-sol/R1/1",
+          "grade": "FIXTURE_PASS",
+          "model": "gpt-6.2-sol",
+          "output_limit": 1024,
+          "reserved_nusd": 25600000,
+          "tokens": 3072,
+          "tool": null,
+          "turn": 3,
+          "usage": {
+            "cached": 0,
+            "inputs": 3072,
+            "outputs": 128,
+            "reasoning": 32,
+            "write12": 0,
+            "write30": 0
+          },
+          "usage_nusd": 7424000
+        }
+      ],
+      "turns": [
+        20480000,
+        23040000,
+        25600000
+      ]
+    },
+    {
+      "case": "R1",
+      "model": "gpt-6.3-astra",
+      "rows": [
+        {
+          "arguments": "488002903c3e22f4cffb83903c0a67d80b031412db70216e422a7331ed442380",
+          "case": "R1",
+          "count_bytes": 3657,
+          "count_template": "a8ce8c2895b2a5bcb3e10e4c830ad6c404594bfa3c713e871cb629fcca5271d4",
+          "create_bytes": 3797,
+          "create_template": "c4c2b910fb7c251583c30a8f91b24145dd0c97452bc1d68542ffe3ad8c1d9750",
+          "evidence_kind": "HISTORICAL_SUMMARY",
+          "evidence_slot": "gpt-6.3-astra/R1/1",
+          "first": {
+            "common": "0f68d2a90533d86354d8cf94f4021cfdf023b4b4e1110e06bbcac6ab7fc5e22e",
+            "count": "a8ce8c2895b2a5bcb3e10e4c830ad6c404594bfa3c713e871cb629fcca5271d4",
+            "create": "c4c2b910fb7c251583c30a8f91b24145dd0c97452bc1d68542ffe3ad8c1d9750"
+          },
+          "model": "gpt-6.3-astra",
+          "output_limit": 1024,
+          "reserved_nusd": 81920000,
+          "source": "SYNTHETIC",
+          "tokens": 2048,
+          "tool": "list_calculations",
+          "turn": 1,
+          "usage": {
+            "cached": 0,
+            "inputs": 2048,
+            "outputs": 128,
+            "reasoning": 32,
+            "write12": 0,
+            "write30": 0
+          },
+          "usage_nusd": 21504000
+        },
+        {
+          "arguments": "02fb19516db5410a5e98e8bc9cb4a98b4a5a4c52fd0e70fa55573dd348cda195",
+          "case": "R1",
+          "count_bytes": 4931,
+          "count_template": "7e0c85354c1e8ba3b65615e5e4a3c3296eb9b8894456a8b1028f4733465f72ab",
+          "create_bytes": 5071,
+          "create_template": "1f6a31a3ccc8fcaaeb9fd4db7f52e6942040f027c573bceb6dc7bdcb7637c9d6",
+          "evidence_kind": "HISTORICAL_SUMMARY",
+          "evidence_slot": "gpt-6.3-astra/R1/1",
+          "model": "gpt-6.3-astra",
+          "observations": {
+            "collector": "HELD",
+            "execution": "PASS",
+            "scientific_gate": "PENDING",
+            "scope": "HISTORICAL_SUMMARY"
+          },
+          "output_limit": 1024,
+          "reserved_nusd": 92160000,
+          "source": "SYNTHETIC",
+          "tokens": 2560,
+          "tool": "inspect_results",
+          "turn": 2,
+          "usage": {
+            "cached": 0,
+            "inputs": 2560,
+            "outputs": 128,
+            "reasoning": 32,
+            "write12": 0,
+            "write30": 0
+          },
+          "usage_nusd": 25600000
+        },
+        {
+          "answer": "RESULTS",
+          "case": "R1",
+          "count_bytes": 5714,
+          "count_template": "bc253f132be2451521ad8c0b702ca5d5f83278bdfc31708a4b4a415439f410e7",
+          "create_bytes": 5854,
+          "create_template": "39aad2c8bd3cf47745344ed5c24ca4d527bd4880c3f31658efb4f05440842411",
+          "evidence_slot": "gpt-6.3-astra/R1/1",
+          "grade": "FIXTURE_PASS",
+          "model": "gpt-6.3-astra",
+          "output_limit": 1024,
+          "reserved_nusd": 102400000,
+          "tokens": 3072,
+          "tool": null,
+          "turn": 3,
+          "usage": {
+            "cached": 0,
+            "inputs": 3072,
+            "outputs": 128,
+            "reasoning": 32,
+            "write12": 0,
+            "write30": 0
+          },
+          "usage_nusd": 29696000
+        }
+      ],
+      "turns": [
+        81920000,
+        92160000,
+        102400000
+      ]
+    }
+  ],
+  "stage": "S4",
+  "synthetic": true,
+  "tools": 4,
+  "version": "B3.21"
+}
